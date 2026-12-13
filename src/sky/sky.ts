@@ -15,6 +15,7 @@ const GALACTIC_CENTER = { ra: 266.405, dec: -28.936 };
 const VERTEX_SHADER = /* glsl */ `
   uniform float uPixelRatio;
   uniform float uLimitMagnitude;
+  uniform float uTime;
 
   attribute float aMag;
   attribute float aSize;
@@ -27,11 +28,13 @@ const VERTEX_SHADER = /* glsl */ `
   void main() {
     float t = clamp((uLimitMagnitude - aMag) / 6.5, 0.0, 1.0);
     float brightness = pow(t, 0.8);
-    vAlpha = brightness * aVisible;
+    // 极轻的闪烁，靠位置错开相位，像有薄薄一层大气在抖
+    float twinkle = 0.94 + 0.06 * sin(uTime * 1.3 + position.x * 0.7 + position.y * 1.1 + position.z * 0.9);
+    vAlpha = brightness * aVisible * twinkle;
     vColor = aColor;
 
-    // 暗星保持一个像素左右的锐点，只有真正的亮星才长出一点光晕
-    float sizeBoost = 0.9 + 2.2 * brightness + 2.4 * pow(brightness, 4.0);
+    // 暗星保持一个像素左右的锐点，只有真正的亮星才长出光晕和星芒
+    float sizeBoost = 0.9 + 2.2 * brightness + 3.0 * pow(brightness, 5.0);
     gl_PointSize = sizeBoost * aSize * uPixelRatio;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
@@ -48,7 +51,13 @@ const FRAGMENT_SHADER = /* glsl */ `
 
     float core = 1.0 - smoothstep(0.0, 0.56, distance);
     float halo = 1.0 - smoothstep(0.0, 1.0, distance);
-    float alpha = clamp(core + halo * halo * 0.24, 0.0, 1.0) * vAlpha;
+
+    // 最亮的几颗星带一点十字星芒，口径越小越像肉眼看到的样子
+    float spikeH = exp(-abs(offset.y) * 26.0) * exp(-abs(offset.x) * 4.0);
+    float spikeV = exp(-abs(offset.x) * 26.0) * exp(-abs(offset.y) * 4.0);
+    float spikes = (spikeH + spikeV) * pow(vAlpha, 3.0) * 0.5;
+
+    float alpha = clamp(core + halo * halo * 0.24 + spikes, 0.0, 1.0) * vAlpha;
     if (alpha < 0.004) discard;
 
     gl_FragColor = vec4(vColor * alpha, alpha);
@@ -126,8 +135,8 @@ function makeHorizonGlowTexture(): THREE.CanvasTexture {
 
 /** 银河的弥散底光：核心亮团、宽窄两层光带和几道暗尘带。 */
 function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
-  const width = 512;
-  const height = 256;
+  const width = 1024;
+  const height = 512;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -165,6 +174,12 @@ function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
 
       let intensity = (narrow * 0.6 + wide + bulge) * (0.55 + 0.45 * clouds);
       intensity *= 0.55 + 0.45 * towardsCenter;
+
+      // 高处的丝状结构：很轻的一层，让光带不是完全平滑的色块
+      const grain =
+        Math.sin(longitude * 37 + latitude * 21 + 0.7) *
+        Math.sin(longitude * 19 - latitude * 33 + 1.9);
+      intensity *= 0.9 + 0.1 * grain;
 
       // 两道暗尘带：靠中心的一道窄而黑，外侧一道宽而淡
       const lane1 = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
@@ -211,7 +226,7 @@ function makeDotTexture(): THREE.CanvasTexture {
  * 而不是一张拉糊的贴图。
  */
 export function buildMilkyWayPoints(): THREE.Points {
-  const count = 62_000;
+  const count = 72_000;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
 
@@ -290,6 +305,7 @@ export function buildMilkyWayPoints(): THREE.Points {
 const FAINT_VERTEX_SHADER = /* glsl */ `
   uniform float uPixelRatio;
   uniform float uLimitMagnitude;
+  uniform float uTime;
 
   attribute float aMag;
   attribute vec3 aColor;
@@ -306,7 +322,11 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
     float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
     float horizonFade = smoothstep(-0.04, 0.16, altitude);
 
-    vAlpha = brightness * horizonFade * 0.75;
+    // 暗星闪烁更明显，越靠近地平线抖得越厉害
+    float low = 1.0 - smoothstep(0.02, 0.5, altitude);
+    float twinkle = 1.0 - (0.06 + 0.12 * low) * (0.5 + 0.5 * sin(uTime * 2.3 + position.x * 0.4 + position.y * 0.7 + position.z * 0.5));
+
+    vAlpha = brightness * horizonFade * 0.75 * twinkle;
     vColor = aColor;
     gl_PointSize = (0.9 + 1.7 * brightness) * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
@@ -368,6 +388,7 @@ function buildFaintStars(count = 24_000): THREE.Points {
     uniforms: {
       uPixelRatio: { value: 1 },
       uLimitMagnitude: { value: 7 },
+      uTime: { value: 0 },
     },
     vertexShader: FAINT_VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -437,6 +458,7 @@ export class SkyRenderer {
       uniforms: {
         uPixelRatio: { value: 1 },
         uLimitMagnitude: { value: 6 },
+        uTime: { value: 0 },
       },
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
@@ -529,6 +551,10 @@ export class SkyRenderer {
 
   /** 按观测时刻与地点重算每颗星的方位高度。 */
   update(jd: number, latitude: number, longitude: number): void {
+    const time = performance.now() * 0.001;
+    this.material.uniforms.uTime.value = time;
+    this.faintMaterial.uniforms.uTime.value = time;
+
     const lst = localSiderealTime(jd, longitude);
     const positionAttr = this.geometry.getAttribute('position') as THREE.BufferAttribute;
     const visibilityAttr = this.geometry.getAttribute('aVisible') as THREE.BufferAttribute;

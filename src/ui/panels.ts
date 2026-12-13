@@ -4,7 +4,7 @@ import { resolveOptics } from '../core/optics';
 import type { Star } from '../core/catalog';
 import { MISSIONS, type LogEntry, type Session } from '../game/session';
 import { EYEPIECES } from '../game/telescope';
-import { kindLabel, type SkyTarget } from '../game/targets';
+import { kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
 
 function must<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -700,46 +700,99 @@ export function openStarChartPanel(context: StarChartContext): void {
     ctx?.setTransform(ratio, 0, 0, ratio, 0, 0);
 
     const list = element('div', 'target-list');
-    list.append(element('h3', undefined, '今晚可选目标'));
+    const heading = element('h3', undefined, '今晚可选目标');
+    const filters = element('div', 'chip-row');
+    const items = element('div', 'target-items');
 
     const draw = (selected: string | null) => {
       drawStarChart(canvas, { ...context, selectedId: selected });
     };
 
-    let selected = context.selectedId;
-    for (const target of context.targets) {
-      const position =
-        target.kind === 'moon' && context.moon ? context.moon : { ra: target.ra, dec: target.dec };
-      const horizontal = equatorialToHorizontal(
-        position.ra,
-        position.dec,
-        localSiderealTime(context.jd, context.longitude),
-        context.latitude,
+    const lst = localSiderealTime(context.jd, context.longitude);
+    const entries = context.targets
+      .map((target) => {
+        const position =
+          target.kind === 'moon' && context.moon ? context.moon : { ra: target.ra, dec: target.dec };
+        const horizontal = equatorialToHorizontal(
+          position.ra,
+          position.dec,
+          lst,
+          context.latitude,
+        );
+        return { target, horizontal, visible: horizontal.altitude > 0 };
+      })
+      .sort(
+        (a, b) =>
+          Number(b.visible) - Number(a.visible) || b.horizontal.altitude - a.horizontal.altitude,
       );
-      const visible = horizontal.altitude > 0;
 
-      const item = element('button', `target${visible ? '' : ' below'}${target.id === selected ? ' active' : ''}`);
-      item.type = 'button';
-      const name = element('span', 'target-name', target.name);
-      const meta = element(
-        'span',
-        'target-meta',
-        visible
-          ? `${kindLabel(target.kind)} · ${horizontal.altitude.toFixed(0)}° 高度`
-          : `${kindLabel(target.kind)} · 在地平线下`,
+    heading.textContent = `今晚可选目标 · ${entries.filter((entry) => entry.visible).length}`;
+
+    let selected = context.selectedId;
+    let filter: TargetKind | 'all' = 'all';
+
+    const renderItems = () => {
+      items.replaceChildren();
+      const shown = entries.filter((entry) => filter === 'all' || entry.target.kind === filter);
+      if (shown.length === 0) {
+        items.append(element('p', 'muted', '这个分类今晚没有可显示的目标'));
+        return;
+      }
+      for (const entry of shown) {
+        const { target, horizontal, visible } = entry;
+        const item = element(
+          'button',
+          `target${visible ? '' : ' below'}${target.id === selected ? ' active' : ''}`,
+        );
+        item.type = 'button';
+        const name = element('span', 'target-name', target.name);
+        const meta = element(
+          'span',
+          'target-meta',
+          visible
+            ? `${kindLabel(target.kind)} · ${horizontal.altitude.toFixed(0)}° 高度 · ${target.magnitude.toFixed(1)} 等`
+            : `${kindLabel(target.kind)} · 在地平线下`,
+        );
+        item.append(name, meta);
+        item.addEventListener('click', () => {
+          selected = target.id;
+          context.onSelect(target.id);
+          items.querySelectorAll('.target').forEach((node) => node.classList.remove('active'));
+          item.classList.add('active');
+          draw(selected);
+        });
+        items.append(item);
+      }
+    };
+
+    const filterKinds: Array<TargetKind | 'all'> = [
+      'all',
+      'star',
+      'nebula',
+      'cluster',
+      'galaxy',
+      'planetary',
+      'moon',
+    ];
+    for (const kind of filterKinds) {
+      const button = element(
+        'button',
+        `chip${filter === kind ? ' active' : ''}`,
+        kind === 'all' ? '全部' : kindLabel(kind),
       );
-      item.append(name, meta);
-      item.addEventListener('click', () => {
-        selected = target.id;
-        context.onSelect(target.id);
-        list.querySelectorAll('.target').forEach((node) => node.classList.remove('active'));
-        item.classList.add('active');
-        draw(selected);
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        filter = kind;
+        filters.querySelectorAll('.chip').forEach((node) => node.classList.remove('active'));
+        button.classList.add('active');
+        renderItems();
       });
-      list.append(item);
+      filters.append(button);
     }
 
+    renderItems();
     draw(selected);
+    list.append(heading, filters, items);
     layout.append(canvas, list);
     body.append(layout);
     body.append(
