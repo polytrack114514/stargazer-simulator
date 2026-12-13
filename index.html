@@ -262,6 +262,106 @@
         white-space: nowrap;
       }
 
+      /* ------------------------------------------------------ 相机模式 */
+
+      #photo {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .photo-frame {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(78vw, 1060px);
+        aspect-ratio: 3 / 2;
+        transform: translate(-50%, -50%);
+        border: 1px solid rgba(176, 198, 228, 0.16);
+        box-shadow: 0 0 0 100vmax #000, inset 0 0 60px rgba(0, 0, 0, 0.55);
+      }
+
+      #photo.fisheye .photo-frame {
+        width: min(68vmin, 660px);
+        aspect-ratio: 1 / 1;
+        border-radius: 50%;
+        border-color: rgba(176, 198, 228, 0.1);
+      }
+
+      .pc {
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        border: 1px solid rgba(200, 220, 255, 0.45);
+      }
+
+      #photo.fisheye .pc { display: none; }
+      .pc.tl { left: 9px; top: 9px; border-right: none; border-bottom: none; }
+      .pc.tr { right: 9px; top: 9px; border-left: none; border-bottom: none; }
+      .pc.bl { left: 9px; bottom: 9px; border-right: none; border-top: none; }
+      .pc.br { right: 9px; bottom: 9px; border-left: none; border-top: none; }
+
+      .photo-bar {
+        position: absolute;
+        left: 50%;
+        bottom: 26px;
+        transform: translateX(-50%);
+        width: min(78vw, 460px);
+        padding: 10px 14px 12px;
+        display: grid;
+        gap: 6px;
+        font-size: 12px;
+        background: rgba(8, 12, 20, 0.82);
+        border: 1px solid rgba(150, 180, 230, 0.22);
+        border-radius: 10px;
+        backdrop-filter: blur(8px);
+      }
+
+      .photo-line {
+        display: flex;
+        justify-content: space-between;
+        gap: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #photo-lens { color: var(--accent); font-weight: 600; }
+
+      .photo-progress {
+        height: 3px;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.14);
+        overflow: hidden;
+      }
+
+      #photo-fill {
+        width: 0;
+        height: 100%;
+        background: linear-gradient(90deg, #7fb2ff, #b6d6ff);
+        transition: width 0.1s linear;
+      }
+
+      .photo-help {
+        position: absolute;
+        left: 50%;
+        bottom: 6px;
+        transform: translateX(-50%);
+        font-size: 11px;
+        color: rgba(160, 175, 200, 0.7);
+        white-space: nowrap;
+      }
+
+      #fade {
+        position: fixed;
+        inset: 0;
+        background: #000;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.4s ease;
+        z-index: 60;
+      }
+
+      #fade.on { opacity: 1; }
+
       /* ---------------------------------------------------------- 模态 */
 
       #dialog[hidden] { display: none; }
@@ -691,6 +791,27 @@
       <div class="scope-help">拖动鼠标转动镜筒 · F 切换寻星镜 · R 记录本次观测 · E 退出目镜</div>
     </div>
 
+    <div id="photo" hidden>
+      <div class="photo-frame">
+        <span class="pc tl"></span>
+        <span class="pc tr"></span>
+        <span class="pc bl"></span>
+        <span class="pc br"></span>
+      </div>
+      <div class="photo-bar">
+        <div class="photo-line">
+          <span id="photo-lens">50 mm</span>
+          <span id="photo-exif" class="muted">f/2.8 · ISO 1600</span>
+        </div>
+        <div class="photo-line">
+          <span id="photo-status">按 空格 开始曝光</span>
+          <span id="photo-trails" class="muted"></span>
+        </div>
+        <div class="photo-progress"><div id="photo-fill"></div></div>
+      </div>
+      <div class="photo-help">拖动鼠标取景 · 1–4 换镜头 · 空格 曝光 · E 退出</div>
+    </div>
+
     <div id="dialog" hidden>
       <div class="dialog-card">
         <header>
@@ -700,6 +821,8 @@
         <div id="dialog-body"></div>
       </div>
     </div>
+
+    <div id="fade"></div>
 
     <div id="start">
       <div class="start-card">
@@ -713,8 +836,9 @@
         </div>
         <ul class="keys">
           <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 走动　<kbd>Shift</kbd> 快走</li>
-          <li><kbd>E</kbd> 交互 / 进入目镜　<kbd>Esc</kbd> 松开鼠标</li>
+          <li><kbd>E</kbd> 交互 / 进出目镜　<kbd>Esc</kbd> 松开鼠标</li>
           <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
+          <li><kbd>1</kbd>–<kbd>4</kbd> 换镜头　<kbd>空格</kbd> 相机曝光</li>
         </ul>
       </div>
     </div>

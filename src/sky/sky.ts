@@ -181,6 +181,11 @@ export class SkyRenderer {
     this.material.uniforms.uLimitMagnitude.value = mag;
   }
 
+  /** 银河的亮度，长曝光时逐渐显现。 */
+  setMilkyWayOpacity(value: number): void {
+    (this.milkyWay.material as THREE.MeshBasicMaterial).opacity = value;
+  }
+
   /** 按观测时刻与地点重算每颗星的方位高度。 */
   update(jd: number, latitude: number, longitude: number): void {
     const lst = localSiderealTime(jd, longitude);

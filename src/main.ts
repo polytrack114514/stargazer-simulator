@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEG, equatorialToHorizontal, horizontalToEquatorial, localSiderealTime, toJulianDate } from './core/astro';
+import { DEG, clamp, equatorialToHorizontal, horizontalToEquatorial, localSiderealTime, toJulianDate } from './core/astro';
 import { loadCatalog, type Star } from './core/catalog';
 import { resolveOptics, type Eyepiece } from './core/optics';
 import { moonState } from './core/moon';
@@ -8,6 +8,7 @@ import { DeepSkyRenderer, MoonRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
 import { Player } from './game/player';
 import { buildWorld } from './game/world';
+import { buildRoom } from './game/room';
 import {
   EYEPIECES,
   FINDER_FOV_DEG,
@@ -54,6 +55,13 @@ const scopeTitleEl = must<HTMLSpanElement>('scope-title');
 const scopeCoordEl = must<HTMLSpanElement>('scope-distance');
 const scopeMetaEl = must<HTMLSpanElement>('scope-meta');
 const scopeGuideEl = must<HTMLSpanElement>('scope-guide');
+const photoEl = must<HTMLDivElement>('photo');
+const photoLensEl = must<HTMLSpanElement>('photo-lens');
+const photoExifEl = must<HTMLSpanElement>('photo-exif');
+const photoStatusEl = must<HTMLSpanElement>('photo-status');
+const photoTrailsEl = must<HTMLSpanElement>('photo-trails');
+const photoFillEl = must<HTMLDivElement>('photo-fill');
+const fadeEl = must<HTMLDivElement>('fade');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -68,7 +76,17 @@ camera.rotation.order = 'YXZ';
 const world = buildWorld();
 scene.add(world.group);
 
+const room = buildRoom();
+scene.add(room.group);
+room.group.visible = true;
+world.group.visible = false;
+
 const player = new Player();
+player.position.set(0, 0, 2.5);
+player.yaw = 0;
+player.pitch = -0.08;
+player.setRectBounds(room.bounds);
+
 const mount = new TelescopeMount();
 const session = new Session();
 
@@ -89,7 +107,8 @@ const state = {
   eyepieceMm: 25,
 };
 
-let mode: 'walk' | 'scope' = 'walk';
+let mode: 'walk' | 'scope' | 'camera' = 'walk';
+let sceneMode: 'room' | 'field' = 'room';
 let finderMode = false;
 let selectedTargetId: string | null = null;
 let sky: SkyRenderer | null = null;
@@ -99,6 +118,28 @@ let meteors: MeteorField | null = null;
 let stars: Star[] = [];
 let pendingMountRefresh = false;
 let hasEntered = false;
+
+/** 装备间的进度 */
+const roomState = { opened: false, taken: false };
+
+const LENSES = [
+  { mm: 8, fov: 112, label: '8 mm 全天' },
+  { mm: 25, fov: 51, label: '25 mm' },
+  { mm: 50, fov: 27, label: '50 mm' },
+  { mm: 85, fov: 16, label: '85 mm' },
+];
+
+const PHOTO_POS = new THREE.Vector3(6.4, 1.22, -3.4);
+const EXPOSURE_TARGET = 20;
+
+/** 相机状态：镜头、取景方向、曝光进度 */
+const photo = {
+  lens: 2,
+  yaw: 0,
+  pitch: 40,
+  exposing: false,
+  exposure: 0,
+};
 
 /* ---------------------------------------------------------------- 界面反馈 */
 
@@ -176,13 +217,13 @@ function formatDec(dec: number): string {
 /* ---------------------------------------------------------------- 交互对象 */
 
 interface Interactable {
-  id: 'telescope' | 'table' | 'board' | 'notebook';
+  id: 'telescope' | 'table' | 'board' | 'notebook' | 'camera' | 'case' | 'door';
   x: number;
   z: number;
   label(): string;
 }
 
-const interactables: Interactable[] = [
+const fieldInteractables: Interactable[] = [
   {
     id: 'telescope',
     x: 0,
@@ -197,16 +238,41 @@ const interactables: Interactable[] = [
   { id: 'table', x: 3.1, z: 2.2, label: () => '查看星图' },
   { id: 'board', x: -3.4, z: 2.0, label: () => '查看社团任务' },
   { id: 'notebook', x: -1.5, z: 3.0, label: () => '翻阅观测日志' },
+  { id: 'camera', x: 6.4, z: -3.4, label: () => '使用相机拍星野' },
+];
+
+const roomInteractables: Interactable[] = [
+  {
+    id: 'case',
+    x: 0,
+    z: 0.1,
+    label: () =>
+      !roomState.opened
+        ? '打开铝箱'
+        : roomState.taken
+          ? '装备已经取完'
+          : '取出镜筒与目镜',
+  },
+  {
+    id: 'door',
+    x: 0,
+    z: -3.5,
+    label: () => (roomState.taken ? '推门出去，到观测点' : '先取装备再出门'),
+  },
 ];
 
 let nearby: Interactable | null = null;
+
+function activeInteractables(): Interactable[] {
+  return sceneMode === 'room' ? roomInteractables : fieldInteractables;
+}
 
 function findNearby(): Interactable | null {
   const view = player.viewDirection();
   let best: Interactable | null = null;
   let bestDistance = Infinity;
 
-  for (const item of interactables) {
+  for (const item of activeInteractables()) {
     const dx = item.x - player.position.x;
     const dz = item.z - player.position.z;
     const distance = Math.hypot(dx, dz);
@@ -238,7 +304,45 @@ function interact(): void {
     case 'notebook':
       openLogPanel(session);
       break;
+    case 'camera':
+      enterCamera();
+      break;
+    case 'case':
+      if (!roomState.opened) {
+        roomState.opened = true;
+        room.openCase();
+        toast('铝箱里是 150 mm 镜筒、赤道仪和两只目镜');
+      } else if (!roomState.taken) {
+        roomState.taken = true;
+        toast('把镜筒、脚架和目镜都装好，可以出门了', true);
+      } else {
+        toast('装备已经全部取出来了');
+      }
+      break;
+    case 'door':
+      if (roomState.taken) leaveRoom();
+      else toast('先把铝箱里的装备取出来');
+      break;
   }
+}
+
+/** 从装备间走到野外观测点。 */
+function leaveRoom(): void {
+  fadeEl.classList.add('on');
+  window.setTimeout(() => {
+    sceneMode = 'field';
+    room.group.visible = false;
+    world.group.visible = true;
+    if (sky) sky.group.visible = true;
+    if (moon) moon.group.visible = true;
+    if (meteors) meteors.group.visible = true;
+    player.position.set(0.4, 0, 6.2);
+    player.yaw = 0;
+    player.pitch = 0.12;
+    player.setCircleBounds(17);
+    fadeEl.classList.remove('on');
+    toast('把望远镜架在空地上，走近按 E 开始装配');
+  }, 420);
 }
 
 function openAssembly(): void {
@@ -311,6 +415,106 @@ function exitScope(): void {
   const { yaw, pitch } = directionToYawPitch(x, y, z);
   player.yaw = yaw * DEG;
   player.pitch = Math.max(-0.5, Math.min(0.7, pitch * DEG));
+}
+
+/* ---------------------------------------------------------------- 相机模式 */
+
+function applyLens(index: number): void {
+  if (index < 0 || index >= LENSES.length || index === photo.lens) return;
+  if (photo.exposing) finishExposure();
+  photo.lens = index;
+  photoEl.classList.toggle('fisheye', LENSES[index].mm === 8);
+}
+
+function enterCamera(): void {
+  if (mode === 'camera') return;
+  mode = 'camera';
+  world.cameraRig.visible = false;
+  photoEl.hidden = false;
+  photoEl.classList.toggle('fisheye', LENSES[photo.lens].mm === 8);
+  crosshair.hidden = true;
+  promptEl.hidden = true;
+  requestLock();
+}
+
+function exitCamera(): void {
+  if (mode !== 'camera') return;
+  if (photo.exposing) finishExposure();
+  mode = 'walk';
+  world.cameraRig.visible = true;
+  photoEl.hidden = true;
+  crosshair.hidden = false;
+  meteors?.clearTrails();
+  sky?.setLimitMagnitude(6.2);
+  sky?.setMilkyWayOpacity(0.8);
+  photo.exposure = 0;
+}
+
+function toggleExposure(): void {
+  if (photo.exposing) {
+    finishExposure();
+    return;
+  }
+  photo.exposing = true;
+  photo.exposure = 0;
+  meteors?.clearTrails();
+  meteors?.startRecording();
+}
+
+function finishExposure(): void {
+  if (!photo.exposing) return;
+  photo.exposing = false;
+  meteors?.stopRecording();
+
+  const seconds = Math.max(1, photo.exposure);
+  const trails = meteors?.trailCount ?? 0;
+  const lens = LENSES[photo.lens];
+
+  sky?.setLimitMagnitude(6.2);
+  sky?.setMilkyWayOpacity(0.8);
+  photo.exposure = 0;
+
+  session.addEntry({
+    targetId: `photo-${lens.mm}`,
+    targetName: `${lens.mm} mm 星空`,
+    catalog: `ISO 1600 · ${seconds.toFixed(0)} s`,
+    kind: '星空照片',
+    isoTime: state.time.toISOString(),
+    site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
+    gear: `三脚架相机 · ${lens.label}`,
+    magnitude: 0,
+    note: `长曝光 ${seconds.toFixed(1)} 秒，记录到 ${trails} 条流星轨迹。`,
+  });
+
+  if (session.complete('photo')) {
+    toast('任务完成：拍下第一张星空照片', true);
+    refreshMissionBanner();
+  } else {
+    toast(`已拍下 ${lens.mm} mm · ${seconds.toFixed(1)} 秒`, true);
+  }
+}
+
+let photoHudTimer = 0;
+
+function updatePhotoHud(dt: number): void {
+  photoHudTimer -= dt;
+  if (photoHudTimer > 0) return;
+  photoHudTimer = 0.08;
+
+  const lens = LENSES[photo.lens];
+  photoLensEl.textContent = lens.label;
+  photoExifEl.textContent = `f/2.8 · ISO 1600 · 视场 ${lens.fov}°`;
+
+  if (photo.exposing) {
+    const t = Math.min(1, photo.exposure / EXPOSURE_TARGET);
+    photoStatusEl.textContent = `曝光中 ${photo.exposure.toFixed(1)} s / ${EXPOSURE_TARGET} s`;
+    photoFillEl.style.width = `${(t * 100).toFixed(1)}%`;
+    photoTrailsEl.textContent = `流星 ${meteors?.trailCount ?? 0} 条`;
+  } else {
+    photoStatusEl.textContent = '按 空格 开始曝光';
+    photoFillEl.style.width = '0%';
+    photoTrailsEl.textContent = '';
+  }
 }
 
 function toggleFinder(): void {
@@ -453,10 +657,15 @@ window.addEventListener('mousemove', (event) => {
   if (!isLocked()) return;
   if (mode === 'walk') {
     player.look(event.movementX, event.movementY);
-  } else {
+  } else if (mode === 'scope') {
     const fov = currentFov();
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
     mount.slew(-event.movementX * perPixel, -event.movementY * perPixel);
+  } else {
+    const fov = LENSES[photo.lens].fov;
+    const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
+    photo.yaw -= event.movementX * perPixel;
+    photo.pitch = clamp(photo.pitch - event.movementY * perPixel, -3, 88);
   }
 });
 
@@ -472,6 +681,8 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'KeyE') {
     if (mode === 'scope') {
       exitScope();
+    } else if (mode === 'camera') {
+      exitCamera();
     } else {
       interact();
     }
@@ -480,6 +691,11 @@ window.addEventListener('keydown', (event) => {
     toggleFinder();
   } else if (event.code === 'KeyR' && mode === 'scope') {
     recordObservation();
+  } else if (event.code === 'Space' && mode === 'camera') {
+    toggleExposure();
+    event.preventDefault();
+  } else if (mode === 'camera' && /^Digit[1-4]$/.test(event.code)) {
+    applyLens(Number(event.code.slice(5)) - 1);
   }
 });
 
@@ -496,7 +712,7 @@ canvas.addEventListener('click', () => {
 resumeButton.addEventListener('click', () => {
   requestLock();
   if (!hasEntered) {
-    window.setTimeout(() => toast('走到三脚架旁边按 E，开始装配望远镜'), 500);
+    window.setTimeout(() => toast('走到铝箱前按 E，把望远镜取出来'), 500);
   }
 });
 
@@ -574,11 +790,14 @@ function animate(): void {
   }
 
   const jd = toJulianDate(state.time);
-  sky?.update(jd, state.latitude, state.longitude);
-  moon?.update(jd, state.latitude, state.longitude);
-  deepSky?.update(jd, state.latitude, state.longitude);
-  meteors?.update(dt);
+  if (sceneMode === 'field') {
+    sky?.update(jd, state.latitude, state.longitude);
+    moon?.update(jd, state.latitude, state.longitude);
+    deepSky?.update(jd, state.latitude, state.longitude);
+    meteors?.update(dt);
+  }
   world.update(elapsed);
+  room.update(elapsed, dt);
 
   if (mode === 'walk') {
     const locked = isLocked();
@@ -591,15 +810,17 @@ function animate(): void {
         right: locked && (keys.has('KeyD') || keys.has('ArrowRight')),
         run: locked && (keys.has('ShiftLeft') || keys.has('ShiftRight')),
       },
-      world.obstacles,
+      sceneMode === 'room' ? room.obstacles : world.obstacles,
     );
     player.applyTo(camera);
     if (camera.fov !== 62) camera.fov = 62;
     camera.updateProjectionMatrix();
 
     // 红光头灯跟着人走，低头能看到脚边的装备
-    world.headlamp.position.set(camera.position.x, 1.72, camera.position.z);
-    world.headlamp.intensity = 4.2;
+    if (sceneMode === 'field') {
+      world.headlamp.position.set(camera.position.x, 1.72, camera.position.z);
+      world.headlamp.intensity = 4.2;
+    }
 
     const found = isLocked() ? findNearby() : null;
     if (found !== nearby) {
@@ -613,7 +834,7 @@ function animate(): void {
     } else if (found) {
       promptText.textContent = found.label();
     }
-  } else {
+  } else if (mode === 'scope') {
     mount.tick(dt);
     world.headlamp.intensity = 0;
     const [x, y, z] = mount.pointing();
@@ -624,6 +845,25 @@ function animate(): void {
     if (Math.abs(camera.fov - fov) > 1e-4) camera.fov = fov;
     camera.updateProjectionMatrix();
     updateScopeHud(dt);
+    nearby = null;
+  } else {
+    // 相机模式
+    world.headlamp.intensity = 0;
+    camera.position.copy(PHOTO_POS);
+    camera.rotation.set(photo.pitch * DEG, photo.yaw * DEG, 0, 'YXZ');
+    const fov = LENSES[photo.lens].fov;
+    if (Math.abs(camera.fov - fov) > 1e-4) camera.fov = fov;
+    camera.updateProjectionMatrix();
+
+    if (photo.exposing) {
+      photo.exposure += dt;
+      const progress = Math.min(1, photo.exposure / EXPOSURE_TARGET);
+      sky?.setLimitMagnitude(6.2 + progress * 1.6);
+      sky?.setMilkyWayOpacity(Math.min(1, 0.8 + progress * 0.2));
+      if (photo.exposure >= EXPOSURE_TARGET) finishExposure();
+    }
+
+    updatePhotoHud(dt);
     nearby = null;
   }
 
@@ -656,11 +896,16 @@ async function init(): Promise<void> {
   meteors = new MeteorField();
   scene.add(meteors.group);
 
+  // 开局在装备间里，星空先藏起来
+  sky.group.visible = false;
+  moon.group.visible = false;
+  meteors.group.visible = false;
+
   refreshMissionBanner();
   updateStartOverlay();
   animate();
 
-  toast('按 E 靠近三脚架开始装配望远镜');
+  toast('开局在装备间：走到铝箱前按 E，把望远镜取出来');
 }
 
 void init();

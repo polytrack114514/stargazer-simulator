@@ -8,6 +8,13 @@ export interface Obstacle {
   radius: number;
 }
 
+export interface RectBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export interface MoveInput {
   forward: boolean;
   back: boolean;
@@ -35,6 +42,18 @@ export class Player {
   private readonly velocity = new THREE.Vector3();
   private bobPhase = 0;
   private bobAmount = 0;
+  private bounds: { kind: 'circle'; radius: number } | { kind: 'rect'; rect: RectBounds } = {
+    kind: 'circle',
+    radius: FIELD_RADIUS,
+  };
+
+  setCircleBounds(radius: number): void {
+    this.bounds = { kind: 'circle', radius };
+  }
+
+  setRectBounds(rect: RectBounds): void {
+    this.bounds = { kind: 'rect', rect };
+  }
 
   /** 鼠标移动换算成视角旋转。 */
   look(dx: number, dy: number, sensitivity = 0.0022): void {
@@ -84,11 +103,17 @@ export class Player {
       }
     }
 
-    const distanceFromCenter = Math.hypot(this.position.x, this.position.z);
-    if (distanceFromCenter > FIELD_RADIUS) {
-      const scale = FIELD_RADIUS / distanceFromCenter;
-      this.position.x *= scale;
-      this.position.z *= scale;
+    if (this.bounds.kind === 'circle') {
+      const distanceFromCenter = Math.hypot(this.position.x, this.position.z);
+      if (distanceFromCenter > this.bounds.radius) {
+        const scale = this.bounds.radius / distanceFromCenter;
+        this.position.x *= scale;
+        this.position.z *= scale;
+      }
+    } else {
+      const { minX, maxX, minZ, maxZ } = this.bounds.rect;
+      this.position.x = clamp(this.position.x, minX, maxX);
+      this.position.z = clamp(this.position.z, minZ, maxZ);
     }
   }
 

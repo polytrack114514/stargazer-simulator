@@ -15,6 +15,8 @@ export interface World {
   parts: TelescopeParts;
   /** 红光头灯，跟随玩家，模拟观星时保护暗适应的照明 */
   headlamp: THREE.PointLight;
+  /** 三脚架上的相机，可以进入相机模式拍星野 */
+  cameraRig: THREE.Group;
   /** 按装配进度显示部件：0 只有脚架，1 装上赤道仪与镜筒，2 支配重，3 装寻星镜 */
   setAssemblyStage(stage: number): void;
   update(elapsed: number): void;
@@ -283,6 +285,37 @@ export function buildWorld(): World {
     group.add(rock);
   }
 
+  // 三脚架上的相机
+  const cameraRig = new THREE.Group();
+  cameraRig.position.set(6.4, 0, -3.4);
+  cameraRig.rotation.y = 0.6;
+  for (let i = 0; i < 3; i += 1) {
+    const angle = (i / 3) * Math.PI * 2 + Math.PI / 6;
+    const foot = new THREE.Vector3(Math.cos(angle) * 0.42, 0, Math.sin(angle) * 0.42);
+    cameraRig.add(strut(new THREE.Vector3(0, 1.04, 0), foot, 0.017, METAL));
+  }
+  const ballHead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), DARK_METAL);
+  ballHead.position.y = 1.06;
+  cameraRig.add(ballHead);
+  const cameraBody = new THREE.Group();
+  cameraBody.position.set(0, 1.14, 0);
+  cameraBody.rotation.x = -0.75;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.13, 0.1), DARK_METAL);
+  cameraBody.add(body);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.052, 0.17, 16), DARK_METAL);
+  lens.rotation.x = Math.PI / 2;
+  lens.position.z = -0.13;
+  cameraBody.add(lens);
+  const lensGlass = new THREE.Mesh(
+    new THREE.CircleGeometry(0.042, 16),
+    new THREE.MeshBasicMaterial({ color: 0x2a4a6a }),
+  );
+  lensGlass.position.set(0, 0, -0.216);
+  lensGlass.rotation.y = Math.PI;
+  cameraBody.add(lensGlass);
+  cameraRig.add(cameraBody);
+  group.add(cameraRig);
+
   const ambient = new THREE.AmbientLight(0x4a1c18, 0.7);
   group.add(ambient);
   const moonlight = new THREE.DirectionalLight(0x2e3c58, 0.35);
@@ -299,6 +332,7 @@ export function buildWorld(): World {
     { x: 3.1, z: 2.2, radius: 0.95 },
     { x: -3.4, z: 2.0, radius: 0.8 },
     { x: -1.5, z: 3.0, radius: 0.45 },
+    { x: 6.4, z: -3.4, radius: 0.6 },
   ];
 
   const setAssemblyStage = (stage: number): void => {
@@ -315,6 +349,7 @@ export function buildWorld(): World {
     telescope,
     parts,
     headlamp,
+    cameraRig,
     setAssemblyStage,
     update(elapsed: number): void {
       // 灯火轻微摇曳，夜里看起来更真实

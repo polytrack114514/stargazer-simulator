@@ -21,6 +21,15 @@ export class MeteorField {
   readonly group = new THREE.Group();
 
   private readonly streaks: Streak[] = [];
+  private readonly frozen: THREE.Line[] = [];
+  private readonly frozenMaterial = new THREE.LineBasicMaterial({
+    color: 0xd6e4ff,
+    transparent: true,
+    opacity: 0.38,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  private recording = false;
 
   constructor(count = 4) {
     for (let i = 0; i < count; i += 1) {
@@ -63,6 +72,7 @@ export class MeteorField {
       streak.age += dt;
       const progress = streak.age / streak.duration;
       if (progress >= 1) {
+        if (this.recording) this.freeze(streak);
         streak.material.opacity = 0;
         streak.cooldown = 3 + Math.random() * 7;
         continue;
@@ -90,6 +100,45 @@ export class MeteorField {
       positions.needsUpdate = true;
 
       streak.material.opacity = Math.sin(Math.PI * progress) * 0.85;
+    }
+  }
+
+  get trailCount(): number {
+    return this.frozen.length;
+  }
+
+  /** 开始记录：之后结束的流星会留在天上，模拟长曝光叠片。 */
+  startRecording(): void {
+    this.recording = true;
+  }
+
+  stopRecording(): void {
+    this.recording = false;
+  }
+
+  clearTrails(): void {
+    for (const line of this.frozen) {
+      this.group.remove(line);
+      line.geometry.dispose();
+    }
+    this.frozen.length = 0;
+  }
+
+  private freeze(streak: Streak): void {
+    const source = streak.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', source.clone());
+    const line = new THREE.Line(geometry, this.frozenMaterial);
+    line.frustumCulled = false;
+    this.group.add(line);
+    this.frozen.push(line);
+
+    if (this.frozen.length > 26) {
+      const oldest = this.frozen.shift();
+      if (oldest) {
+        this.group.remove(oldest);
+        oldest.geometry.dispose();
+      }
     }
   }
 

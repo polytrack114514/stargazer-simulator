@@ -44,6 +44,11 @@ export const MISSIONS: readonly Mission[] = [
     title: '第一次深空天体',
     detail: '记录任意一个星系、星云或星团。这类目标表面亮度低，需要低倍率和大视场。',
   },
+  {
+    id: 'photo',
+    title: '拍一张星空照片',
+    detail: '场地里有一台架在三脚架上的相机。换一支镜头，长曝光一段时间，把流星轨迹叠进同一张照片。',
+  },
 ];
 
 const STORAGE_KEY = 'stargazer.log.v1';

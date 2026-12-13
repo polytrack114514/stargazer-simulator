@@ -336,6 +336,32 @@ export function drawSketchCard(canvas: HTMLCanvasElement, entry: LogEntry): void
     ctx.arc(cx, cy, radius * 0.34, 0, Math.PI * 2);
     ctx.stroke();
     smudge(cx, cy, 8, 0.2);
+  } else if (entry.kind === '星空照片') {
+    // 一片暗色天空，外加几条叠上去的流星
+    ctx.fillStyle = 'rgba(36, 42, 56, 0.9)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 110; i += 1) {
+      const angle = random() * Math.PI * 2;
+      const distance = Math.sqrt(random()) * radius;
+      ctx.fillStyle = `rgba(226, 233, 245, ${0.25 + random() * 0.6})`;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(angle) * distance, cy + Math.sin(angle) * distance, 0.4 + random() * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 4; i += 1) {
+      const angle = random() * Math.PI * 2;
+      const startX = cx + (random() - 0.5) * radius * 1.2;
+      const startY = cy + (random() - 0.5) * radius * 1.2;
+      const length = 14 + random() * 16;
+      ctx.strokeStyle = `rgba(236, 242, 255, ${0.5 + random() * 0.35})`;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(startX + Math.cos(angle) * length, startY + Math.sin(angle) * length);
+      ctx.stroke();
+    }
   } else if (entry.kind === '月球') {
     ctx.fillStyle = 'rgba(58, 50, 40, 0.5)';
     ctx.beginPath();
