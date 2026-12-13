@@ -8,7 +8,7 @@ import { DeepSkyRenderer, MoonRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
 import { Player } from './game/player';
 import { buildWorld } from './game/world';
-import { buildRoom } from './game/room';
+import { buildRoom, ROOM_POINTS } from './game/room';
 import {
   EYEPIECES,
   FINDER_FOV_DEG,
@@ -82,8 +82,8 @@ room.group.visible = true;
 world.group.visible = false;
 
 const player = new Player();
-player.position.set(0, 0, 2.5);
-player.yaw = 0;
+player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
+player.yaw = Math.PI;
 player.pitch = -0.08;
 player.setRectBounds(room.bounds);
 
@@ -92,10 +92,14 @@ const session = new Session();
 
 const assembly: AssemblyState = { setup: mount.setup, installed: false };
 
+/**
+ * 默认观测时刻：七月的夏夜。这时银河最亮的一段（人马座方向）正挂在南天，
+ * 是看起来最漂亮的一晚；想回到今天可以在设置里点「回到此刻」。
+ */
 function defaultObservingTime(): Date {
   const now = new Date();
-  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 30, 0);
-  if (now.getHours() >= 21) date.setDate(date.getDate() + 1);
+  const date = new Date(now.getFullYear(), 6, 20, 22, 30, 0);
+  if (date.getTime() < now.getTime()) date.setFullYear(now.getFullYear() + 1);
   return date;
 }
 
@@ -217,7 +221,7 @@ function formatDec(dec: number): string {
 /* ---------------------------------------------------------------- 交互对象 */
 
 interface Interactable {
-  id: 'telescope' | 'table' | 'board' | 'notebook' | 'camera' | 'case' | 'door';
+  id: 'telescope' | 'table' | 'camera' | 'houseDoor' | 'case' | 'door' | 'board' | 'notebook';
   x: number;
   z: number;
   label(): string;
@@ -236,16 +240,15 @@ const fieldInteractables: Interactable[] = [
         : '装配望远镜',
   },
   { id: 'table', x: 3.1, z: 2.2, label: () => '查看星图' },
-  { id: 'board', x: -3.4, z: 2.0, label: () => '查看社团任务' },
-  { id: 'notebook', x: -1.5, z: 3.0, label: () => '翻阅观测日志' },
   { id: 'camera', x: 6.4, z: -3.4, label: () => '使用相机拍星野' },
+  { id: 'houseDoor', x: -5.9, z: 8.2, label: () => '回到装备间' },
 ];
 
 const roomInteractables: Interactable[] = [
   {
     id: 'case',
-    x: 0,
-    z: 0.1,
+    x: ROOM_POINTS.case.x,
+    z: ROOM_POINTS.case.z,
     label: () =>
       !roomState.opened
         ? '打开铝箱'
@@ -254,9 +257,21 @@ const roomInteractables: Interactable[] = [
           : '取出镜筒与目镜',
   },
   {
+    id: 'board',
+    x: ROOM_POINTS.board.x,
+    z: ROOM_POINTS.board.z,
+    label: () => '查看社团任务',
+  },
+  {
+    id: 'notebook',
+    x: ROOM_POINTS.notebook.x,
+    z: ROOM_POINTS.notebook.z,
+    label: () => '翻阅观测日志',
+  },
+  {
     id: 'door',
-    x: 0,
-    z: -3.5,
+    x: ROOM_POINTS.door.x,
+    z: ROOM_POINTS.door.z,
     label: () => (roomState.taken ? '推门出去，到观测点' : '先取装备再出门'),
   },
 ];
@@ -323,6 +338,9 @@ function interact(): void {
       if (roomState.taken) leaveRoom();
       else toast('先把铝箱里的装备取出来');
       break;
+    case 'houseDoor':
+      enterRoom();
+      break;
   }
 }
 
@@ -336,12 +354,31 @@ function leaveRoom(): void {
     if (sky) sky.group.visible = true;
     if (moon) moon.group.visible = true;
     if (meteors) meteors.group.visible = true;
-    player.position.set(0.4, 0, 6.2);
-    player.yaw = 0;
+    player.position.set(-5.3, 0, 8.2);
+    player.yaw = -Math.PI / 2;
     player.pitch = 0.12;
     player.setCircleBounds(17);
     fadeEl.classList.remove('on');
-    toast('把望远镜架在空地上，走近按 E 开始装配');
+    toast('把望远镜架在空地上，走近按 E 开始装配；房子随时可以回去');
+  }, 420);
+}
+
+/** 从野外回到装备间。 */
+function enterRoom(): void {
+  fadeEl.classList.add('on');
+  window.setTimeout(() => {
+    sceneMode = 'room';
+    room.group.visible = true;
+    world.group.visible = false;
+    if (sky) sky.group.visible = false;
+    if (moon) moon.group.visible = false;
+    if (meteors) meteors.group.visible = false;
+    room.openCase();
+    player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
+    player.yaw = Math.PI;
+    player.pitch = -0.05;
+    player.setRectBounds(room.bounds);
+    fadeEl.classList.remove('on');
   }, 420);
 }
 
@@ -811,6 +848,7 @@ function animate(): void {
         run: locked && (keys.has('ShiftLeft') || keys.has('ShiftRight')),
       },
       sceneMode === 'room' ? room.obstacles : world.obstacles,
+      sceneMode === 'room' ? [] : world.boxes,
     );
     player.applyTo(camera);
     if (camera.fov !== 62) camera.fov = 62;

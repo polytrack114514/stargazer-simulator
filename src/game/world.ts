@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Obstacle } from './player';
+import type { BoxObstacle, Obstacle } from './player';
 
 export interface TelescopeParts {
   mount: THREE.Object3D;
@@ -11,6 +11,8 @@ export interface TelescopeParts {
 export interface World {
   group: THREE.Group;
   obstacles: Obstacle[];
+  /** 房子这类矩形障碍 */
+  boxes: BoxObstacle[];
   telescope: THREE.Group;
   parts: TelescopeParts;
   /** 红光头灯，跟随玩家，模拟观星时保护暗适应的照明 */
@@ -223,50 +225,73 @@ export function buildWorld(): World {
   table.add(lanternBody);
   group.add(table);
 
-  // 社团公告板
-  const board = new THREE.Group();
-  board.position.set(-3.4, 0, 2.0);
-  board.rotation.y = THREE.MathUtils.degToRad(-28);
-  for (const x of [-0.62, 0.62]) {
-    const post = box(0.08, 1.9, 0.08, WOOD);
-    post.position.set(x, 0.95, 0);
-    board.add(post);
-  }
-  const panel = box(1.5, 0.95, 0.05, DARK_METAL);
-  panel.position.set(0, 1.38, 0.02);
-  board.add(panel);
-  for (let i = 0; i < 3; i += 1) {
-    const paper = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.34, 0.24),
-      new THREE.MeshBasicMaterial({ color: 0x7a6a5e }),
-    );
-    paper.position.set(-0.44 + i * 0.44, 1.36 + (i % 2) * 0.16 - 0.08, 0.055);
-    paper.rotation.z = (i - 1) * 0.05;
-    board.add(paper);
-  }
-  const boardLight = new THREE.PointLight(0xff4a38, 2.6, 6, 2);
-  boardLight.position.set(0, 2.15, 0.5);
-  board.add(boardLight);
-  group.add(board);
+  // 小屋：野外能看见房子，推门可以回到室内
+  const house = new THREE.Group();
+  house.position.set(-8.6, 0, 8.2);
+  const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x33373f, roughness: 0.95 });
+  const roofMaterial = new THREE.MeshStandardMaterial({ color: 0x1d2026, roughness: 0.9 });
+  const halfW = 2.6;
+  const halfD = 2.2;
+  const wallH = 2.9;
 
-  // 观测笔记本，立在小台子上
-  const notebook = new THREE.Group();
-  notebook.position.set(-1.5, 0, 3.0);
-  const podium = box(0.34, 0.95, 0.34, WOOD);
-  podium.position.y = 0.475;
-  notebook.add(podium);
-  const desk = box(0.42, 0.04, 0.36, WOOD);
-  desk.position.y = 0.97;
-  desk.rotation.x = THREE.MathUtils.degToRad(-14);
-  notebook.add(desk);
-  const pages = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.3, 0.26),
-    new THREE.MeshBasicMaterial({ color: 0xd9d2bd }),
+  // 左右两面长墙
+  for (const z of [-halfD, halfD]) {
+    const panel = box(halfW * 2, wallH, 0.12, wallMaterial);
+    panel.position.set(0, wallH / 2, z);
+    house.add(panel);
+  }
+  // 后墙
+  const backWall = box(0.12, wallH, halfD * 2, wallMaterial);
+  backWall.position.set(-halfW, wallH / 2, 0);
+  house.add(backWall);
+  // 前墙：留出门洞
+  const doorHalf = 0.55;
+  const sideLength = halfD - doorHalf;
+  for (const sign of [-1, 1]) {
+    const panel = box(0.12, wallH, sideLength, wallMaterial);
+    panel.position.set(halfW, wallH / 2, sign * (halfD - sideLength / 2));
+    house.add(panel);
+  }
+  const header = box(0.12, wallH - 2.1, 1.1, wallMaterial);
+  header.position.set(halfW, 2.1 + (wallH - 2.1) / 2, 0);
+  house.add(header);
+
+  // 门
+  const doorPanel = box(0.08, 2.06, 1.04, WOOD);
+  doorPanel.position.set(halfW + 0.02, 1.03, 0);
+  house.add(doorPanel);
+  const doorFrame = box(0.1, 0.1, 1.24, WOOD);
+  doorFrame.position.set(halfW + 0.04, 2.12, 0);
+  house.add(doorFrame);
+
+  // 屋顶
+  const roofAngle = THREE.MathUtils.degToRad(34);
+  for (const side of [-1, 1]) {
+    const slope = box(halfW * 2 + 0.5, 0.12, halfD / Math.cos(roofAngle) + 0.3, roofMaterial);
+    slope.position.set(0, wallH + 0.62, (side * halfD) / 2);
+    slope.rotation.x = side * roofAngle;
+    house.add(slope);
+  }
+
+  // 门里透出来的暖光，夜里远远就能看见
+  const porchLight = new THREE.PointLight(0xffb066, 6, 9, 2);
+  porchLight.position.set(halfW - 0.1, 1.7, 0);
+  house.add(porchLight);
+  const porchLamp = new THREE.Mesh(
+    new THREE.SphereGeometry(0.07, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffc98a }),
   );
-  pages.position.set(0, 1.0, 0.01);
-  pages.rotation.x = THREE.MathUtils.degToRad(-14) - Math.PI / 2;
-  notebook.add(pages);
-  group.add(notebook);
+  porchLamp.position.set(halfW - 0.1, 2.2, 0);
+  house.add(porchLamp);
+
+  // 一扇透着灯的窗
+  const windowGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.9, 0.7),
+    new THREE.MeshBasicMaterial({ color: 0x8a5a34 }),
+  );
+  windowGlow.position.set(0.9, 1.75, halfD + 0.03);
+  house.add(windowGlow);
+  group.add(house);
 
   // 几块石头，纯装饰，提供空间参照
   const rockMaterial = new THREE.MeshStandardMaterial({ color: 0x1b232e, roughness: 1 });
@@ -330,10 +355,10 @@ export function buildWorld(): World {
   const obstacles: Obstacle[] = [
     { x: 0, z: 0, radius: 1.0 },
     { x: 3.1, z: 2.2, radius: 0.95 },
-    { x: -3.4, z: 2.0, radius: 0.8 },
-    { x: -1.5, z: 3.0, radius: 0.45 },
     { x: 6.4, z: -3.4, radius: 0.6 },
   ];
+
+  const boxes: BoxObstacle[] = [{ minX: -11.2, maxX: -6.0, minZ: 6.0, maxZ: 10.4 }];
 
   const setAssemblyStage = (stage: number): void => {
     parts.mount.visible = stage >= 1;
@@ -346,6 +371,7 @@ export function buildWorld(): World {
   return {
     group,
     obstacles,
+    boxes,
     telescope,
     parts,
     headlamp,

@@ -15,6 +15,9 @@ export interface RectBounds {
   maxZ: number;
 }
 
+/** 轴对齐的矩形障碍，用来挡住房子这类方方正正的东西。 */
+export interface BoxObstacle extends RectBounds {}
+
 export interface MoveInput {
   forward: boolean;
   back: boolean;
@@ -61,7 +64,7 @@ export class Player {
     this.pitch = clamp(this.pitch - dy * sensitivity, -1.15, 1.15);
   }
 
-  update(dt: number, input: MoveInput, obstacles: readonly Obstacle[]): void {
+  update(dt: number, input: MoveInput, obstacles: readonly Obstacle[], boxes: readonly BoxObstacle[] = []): void {
     const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
 
@@ -81,14 +84,14 @@ export class Player {
     this.position.addScaledVector(this.velocity, dt);
     this.position.y = 0;
 
-    this.resolveCollisions(obstacles);
+    this.resolveCollisions(obstacles, boxes);
 
     const moving = this.velocity.length();
     this.bobPhase += moving * dt * 2.2;
     this.bobAmount += ((moving > 0.2 ? 1 : 0) - this.bobAmount) * blend;
   }
 
-  private resolveCollisions(obstacles: readonly Obstacle[]): void {
+  private resolveCollisions(obstacles: readonly Obstacle[], boxes: readonly BoxObstacle[]): void {
     for (const obstacle of obstacles) {
       const dx = this.position.x - obstacle.x;
       const dz = this.position.z - obstacle.z;
@@ -101,6 +104,25 @@ export class Player {
       } else if (distance <= 1e-4) {
         this.position.x += minDistance;
       }
+    }
+
+    for (const box of boxes) {
+      const minX = box.minX - PLAYER_RADIUS;
+      const maxX = box.maxX + PLAYER_RADIUS;
+      const minZ = box.minZ - PLAYER_RADIUS;
+      const maxZ = box.maxZ + PLAYER_RADIUS;
+      const { x, z } = this.position;
+      if (x <= minX || x >= maxX || z <= minZ || z >= maxZ) continue;
+
+      const left = x - minX;
+      const right = maxX - x;
+      const back = z - minZ;
+      const front = maxZ - z;
+      const smallest = Math.min(left, right, back, front);
+      if (smallest === left) this.position.x = minX;
+      else if (smallest === right) this.position.x = maxX;
+      else if (smallest === back) this.position.z = minZ;
+      else this.position.z = maxZ;
     }
 
     if (this.bounds.kind === 'circle') {

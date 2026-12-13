@@ -8,6 +8,15 @@ export interface RoomBounds {
   maxZ: number;
 }
 
+/** 室内几个可交互点的位置，和几何体保持一致 */
+export const ROOM_POINTS = {
+  case: { x: 0, z: 0.1 },
+  door: { x: 0, z: -3.5 },
+  board: { x: 3.0, z: 0.6 },
+  notebook: { x: 1.8, z: 2.7 },
+  spawn: { x: 0, z: -2.1 },
+} as const;
+
 export interface Room {
   group: THREE.Group;
   obstacles: Obstacle[];
@@ -163,6 +172,61 @@ export function buildRoom(): Room {
   }
   group.add(caseGroup);
 
+  // 社团公告板（软木板），挂在右墙上
+  const board = new THREE.Group();
+  board.position.set(half - 0.06, 0, 0.6);
+  board.rotation.y = -Math.PI / 2;
+  const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(1.72, 1.2, 0.07), WOOD);
+  boardFrame.position.y = 1.6;
+  board.add(boardFrame);
+  const cork = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.52, 1.02),
+    new THREE.MeshStandardMaterial({ color: 0x6d4026, roughness: 1 }),
+  );
+  cork.position.set(0, 1.6, 0.045);
+  board.add(cork);
+  for (let i = 0; i < 6; i += 1) {
+    const note = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.3, 0.22),
+      new THREE.MeshStandardMaterial({
+        color: i % 3 === 0 ? 0xd9cfae : 0xe4dcc4,
+        roughness: 1,
+      }),
+    );
+    note.position.set(-0.5 + (i % 3) * 0.5, 1.82 - Math.floor(i / 3) * 0.42, 0.055);
+    note.rotation.z = ((i % 5) - 2) * 0.04;
+    board.add(note);
+  }
+  group.add(board);
+
+  // 观测笔记本，摆在靠窗的小桌上
+  const desk = new THREE.Group();
+  desk.position.set(1.8, 0, 2.95);
+  const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.06, 0.55), WOOD);
+  deskTop.position.y = 0.74;
+  desk.add(deskTop);
+  for (const sx of [-0.42, 0.42]) {
+    for (const sz of [-0.2, 0.2]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.74, 0.06), WOOD);
+      leg.position.set(sx, 0.37, sz);
+      desk.add(leg);
+    }
+  }
+  const bookCover = new THREE.Mesh(
+    new THREE.BoxGeometry(0.36, 0.04, 0.28),
+    new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.9 }),
+  );
+  bookCover.position.set(0, 0.79, 0);
+  desk.add(bookCover);
+  const bookPages = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.3, 0.24),
+    new THREE.MeshStandardMaterial({ color: 0xded7c2, roughness: 1 }),
+  );
+  bookPages.rotation.x = -Math.PI / 2;
+  bookPages.position.set(0, 0.812, 0);
+  desk.add(bookPages);
+  group.add(desk);
+
   const ambient = new THREE.AmbientLight(0xffdcb0, 0.55);
   group.add(ambient);
   const lamp = new THREE.PointLight(0xffc27a, 14, 14, 2);
@@ -177,7 +241,10 @@ export function buildRoom(): Room {
 
   return {
     group,
-    obstacles: [{ x: 0, z: 0.1, radius: 0.82 }],
+    obstacles: [
+      { x: 0, z: 0.1, radius: 0.82 },
+      { x: 1.8, z: 2.95, radius: 0.42 },
+    ],
     bounds: { minX: -3.1, maxX: 3.1, minZ: -3.1, maxZ: 3.1 },
     isCaseOpen: () => lidAngle < -1,
     openCase(): void {
