@@ -29,7 +29,10 @@ const VERTEX_SHADER = /* glsl */ `
     float brightness = pow(t, 0.8);
     vAlpha = brightness * aVisible;
     vColor = aColor;
-    gl_PointSize = (1.0 + 2.6 * brightness) * aSize * uPixelRatio;
+
+    // 暗星保持一个像素左右的锐点，只有真正的亮星才长出一点光晕
+    float sizeBoost = 0.9 + 2.2 * brightness + 2.4 * pow(brightness, 4.0);
+    gl_PointSize = sizeBoost * aSize * uPixelRatio;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
@@ -43,9 +46,9 @@ const FRAGMENT_SHADER = /* glsl */ `
     float distance = length(offset) * 2.0;
     if (distance > 1.0) discard;
 
-    float core = 1.0 - smoothstep(0.0, 0.68, distance);
-    float halo = (1.0 - smoothstep(0.0, 1.0, distance)) * 0.3;
-    float alpha = clamp(core + halo, 0.0, 1.0) * vAlpha;
+    float core = 1.0 - smoothstep(0.0, 0.56, distance);
+    float halo = 1.0 - smoothstep(0.0, 1.0, distance);
+    float alpha = clamp(core + halo * halo * 0.24, 0.0, 1.0) * vAlpha;
     if (alpha < 0.004) discard;
 
     gl_FragColor = vec4(vColor * alpha, alpha);
@@ -121,7 +124,7 @@ function makeHorizonGlowTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-/** 银河的弥散底光：一层很软的光带，颗粒感交给星点云。 */
+/** 银河的弥散底光：核心亮团、宽窄两层光带和几道暗尘带。 */
 function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
   const width = 512;
   const height = 256;
@@ -142,22 +145,39 @@ function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
     for (let x = 0; x < width; x += 1) {
       const longitude = (x / width) * Math.PI * 2;
       const towardsCenter = Math.max(0, Math.cos(longitude));
+      const core = Math.pow(towardsCenter, 5);
 
       const wobble = 0.075 * Math.sin(longitude * 2 + 0.5) + 0.03 * Math.sin(longitude * 5 + 1.9);
-      const bandWidth = 0.085 + 0.04 * towardsCenter;
+      const bandWidth = 0.08 + 0.045 * towardsCenter;
       const offset = latitude - wobble;
-      let intensity = Math.exp(-(offset * offset) / (2 * bandWidth * bandWidth));
-      intensity *= 0.5 + 0.5 * Math.cos(longitude);
 
-      // 暗尘带
-      const lane = 0.03 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
-      intensity *= 1 - 0.55 * Math.exp(-Math.pow((offset - lane) / 0.02, 2));
+      // 窄的亮带 + 很宽的暗晕，避免整条银河像一根均匀的荧光灯管
+      const narrow = Math.exp(-(offset * offset) / (2 * bandWidth * bandWidth));
+      const wide = Math.exp(-(offset * offset) / (2 * (bandWidth * 2.7) ** 2)) * 0.34;
+      // 人马座方向的银心亮团
+      const bulge = Math.exp(-(offset * offset) / (2 * 0.075 * 0.075)) * core * 1.15;
 
-      const alpha = Math.max(0, Math.min(1, intensity)) * 0.5;
+      // 沿银经的云团，让光带一坨一坨地亮
+      const clouds =
+        0.55 +
+        0.28 * Math.sin(longitude * 4.3 + 1.1) * Math.sin(longitude * 7.7 + 2.3) +
+        0.17 * Math.sin(longitude * 13.1 + 0.4);
+
+      let intensity = (narrow * 0.6 + wide + bulge) * (0.55 + 0.45 * clouds);
+      intensity *= 0.55 + 0.45 * towardsCenter;
+
+      // 两道暗尘带：靠中心的一道窄而黑，外侧一道宽而淡
+      const lane1 = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
+      const lane2 = 0.035 + 0.055 * Math.sin(longitude * 2 + 2.4);
+      intensity *= 1 - 0.68 * Math.exp(-Math.pow((offset - lane1) / 0.024, 2));
+      intensity *= 1 - 0.3 * Math.exp(-Math.pow((offset - lane2) / 0.04, 2));
+
+      const alpha = Math.max(0, Math.min(1, intensity)) * 0.62;
       const index = (y * width + x) * 4;
-      data[index] = 214 + 26 * towardsCenter;
-      data[index + 1] = 220;
-      data[index + 2] = 240 - 26 * towardsCenter;
+      // 银心偏暖，外围偏冷，星点云的冷色压在上面
+      data[index] = 206 + 46 * core;
+      data[index + 1] = 214 + 24 * core;
+      data[index + 2] = 244 - 28 * core;
       data[index + 3] = alpha * 255;
     }
   }
@@ -191,7 +211,7 @@ function makeDotTexture(): THREE.CanvasTexture {
  * 而不是一张拉糊的贴图。
  */
 export function buildMilkyWayPoints(): THREE.Points {
-  const count = 46_000;
+  const count = 62_000;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
 
@@ -202,22 +222,30 @@ export function buildMilkyWayPoints(): THREE.Points {
   };
 
   let written = 0;
-  while (written < count) {
+  let guard = 0;
+  while (written < count && guard < count * 24) {
+    guard += 1;
     const longitude = random() * Math.PI * 2;
     const towardsCenter = Math.cos(longitude);
+    const core = Math.pow(Math.max(0, towardsCenter), 5);
 
     const wobble = 0.075 * Math.sin(longitude * 2 + 0.5) + 0.03 * Math.sin(longitude * 5 + 1.9);
-    const bandWidth = 0.11 + 0.06 * Math.max(0, towardsCenter);
+    const bandWidth = 0.085 + 0.05 * Math.max(0, towardsCenter) + 0.02 * core;
     const offset = (random() + random() + random() - 1.5) * bandWidth;
     const latitude = wobble + offset;
 
-    // 暗尘带：贴近带中心的暗缝，大部分星点被吃掉
+    // 主暗尘带：贴近带中心的暗缝，大部分星点被吃掉
     const lane = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
-    if (Math.abs(latitude - lane) < 0.024 && random() < 0.88) continue;
+    if (Math.abs(latitude - lane) < 0.026 && random() < 0.9) continue;
+    // 外侧一条更淡的暗带
+    const outerLane = 0.035 + 0.055 * Math.sin(longitude * 2 + 2.4);
+    if (Math.abs(latitude - outerLane) < 0.012 && random() < 0.55) continue;
 
-    // 沿银经的星云团块，让光带明暗不均
+    // 沿银经的星云团块：两套不同尺度的明暗，叠出层次
     const cloud = 0.5 + 0.5 * Math.sin(longitude * 2 + 1.1) * Math.sin(longitude * 5 + 2.3);
-    if (random() > 0.38 + 0.62 * cloud) continue;
+    const knot = 0.5 + 0.5 * Math.sin(longitude * 9 + 0.7);
+    const accept = 0.2 + 0.42 * cloud + 0.18 * knot + 0.55 * core;
+    if (random() > accept) continue;
 
     const cosLat = Math.cos(latitude);
     const radius = 96.5;
@@ -227,10 +255,10 @@ export function buildMilkyWayPoints(): THREE.Points {
     positions[index + 2] = Math.sin(latitude) * radius;
 
     const warm = Math.max(0, towardsCenter);
-    const brightness = (0.2 + 0.8 * Math.pow(random(), 1.7)) * (0.7 + 0.3 * cloud);
-    colors[index] = (0.9 + 0.1 * warm) * brightness;
-    colors[index + 1] = (0.92 + 0.01 * warm) * brightness;
-    colors[index + 2] = (1.0 - 0.16 * warm) * brightness;
+    const brightness = (0.16 + 0.84 * Math.pow(random(), 1.9)) * (0.62 + 0.38 * cloud);
+    colors[index] = (0.88 + 0.12 * warm) * brightness;
+    colors[index + 1] = (0.9 + 0.06 * warm) * brightness;
+    colors[index + 2] = (1.0 - 0.22 * warm) * brightness;
 
     written += 1;
   }
@@ -240,12 +268,12 @@ export function buildMilkyWayPoints(): THREE.Points {
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
   const material = new THREE.PointsMaterial({
-    size: 1.8,
+    size: 1.9,
     sizeAttenuation: false,
     map: makeDotTexture(),
     vertexColors: true,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.82,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -311,11 +339,24 @@ function buildFaintStars(count = 24_000): THREE.Points {
     // 越暗的星越多
     magnitudes[i] = 5.9 + 2.0 * Math.pow(random(), 0.65);
 
-    const warmth = random();
-    const tint = 0.88 + random() * 0.12;
-    colors[i * 3] = (0.82 + warmth * 0.18) * tint;
-    colors[i * 3 + 1] = (0.86 + warmth * 0.08) * tint;
-    colors[i * 3 + 2] = (1.0 - warmth * 0.12) * tint;
+    // 蓝白 / 纯白 / 橙黄三种色调，暗星看起来才有层次
+    const tint = random();
+    let r = 0.92;
+    let g = 0.94;
+    let b = 1.0;
+    if (tint < 0.2) {
+      r = 0.74;
+      g = 0.83;
+      b = 1.0;
+    } else if (tint > 0.82) {
+      r = 1.0;
+      g = 0.87;
+      b = 0.7;
+    }
+    const dim = 0.84 + random() * 0.16;
+    colors[i * 3] = r * dim;
+    colors[i * 3 + 1] = g * dim;
+    colors[i * 3 + 2] = b * dim;
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -471,7 +512,7 @@ export class SkyRenderer {
   setPixelRatio(ratio: number): void {
     this.material.uniforms.uPixelRatio.value = ratio;
     this.faintMaterial.uniforms.uPixelRatio.value = ratio;
-    (this.milkyWayPoints.material as THREE.PointsMaterial).size = 1.8 * ratio;
+    (this.milkyWayPoints.material as THREE.PointsMaterial).size = 1.9 * ratio;
   }
 
   /** 当前观测设备能看到的极限星等。 */

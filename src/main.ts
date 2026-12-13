@@ -6,7 +6,7 @@ import { moonState } from './core/moon';
 import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
-import { Player } from './game/player';
+import { Player, EYE_HEIGHT } from './game/player';
 import { buildWorld, createFlashlight, type TelescopeRig } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
 import {
@@ -31,13 +31,11 @@ import { MISSIONS, Session } from './game/session';
 import {
   closeDialog,
   isDialogOpen,
-  openAssemblyPanel,
   openLogPanel,
   openMissionsPanel,
   openSettingsPanel,
   openStarChartPanel,
   setDialogStateListener,
-  type AssemblyState,
 } from './ui/panels';
 
 /* ---------------------------------------------------------------- 基础设置 */
@@ -72,6 +70,7 @@ const photoFillEl = must<HTMLDivElement>('photo-fill');
 const cameraStatusEl = must<HTMLDivElement>('camera-status');
 const cameraStatusText = must<HTMLSpanElement>('camera-status-text');
 const fadeEl = must<HTMLDivElement>('fade');
+const loaderEl = must<HTMLDivElement>('loader');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -112,34 +111,66 @@ interface Rig {
   spec: TelescopeSpec;
   view: TelescopeRig;
   mount: TelescopeMount;
-  assembly: AssemblyState;
+  state: 'placed' | 'assembled';
   x: number;
   z: number;
+  rotation: number;
+  assembling: boolean;
 }
 
 const rigs: Rig[] = [];
 let activeRig: Rig | null = null;
 
-/** 在下一个空机位摆一台新望远镜，并初始化它自己的赤道仪与装配进度 */
-function createRig(spec: TelescopeSpec): Rig {
-  const view = world.addTelescope(spec, rigs.length);
+/** 没有望远镜时的备用赤道仪，给星图 / HUD 一个默认指向 */
+const spareMount = new TelescopeMount();
+Object.assign(spareMount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
+spareMount.refresh();
+
+function aimingMount(): TelescopeMount {
+  return activeRig?.mount ?? rigs[0]?.mount ?? spareMount;
+}
+
+/** 在指定位置立起一台望远镜 */
+function createRig(
+  spec: TelescopeSpec,
+  x: number,
+  z: number,
+  rotation: number,
+  assembled: boolean,
+): Rig {
+  const view = world.addTelescope(spec, x, z, rotation);
   const mount = new TelescopeMount();
   const rig: Rig = {
     id: spec.id,
     spec,
     view,
     mount,
-    assembly: {
-      setup: mount.setup,
-      installed: false,
-      telescopeLabel: `${spec.apertureMm} mm ${typeLabel(spec.type)}镜筒`,
-    },
-    x: view.x,
-    z: view.z,
+    state: assembled ? 'assembled' : 'placed',
+    x,
+    z,
+    rotation,
+    assembling: false,
   };
+  if (assembled) {
+    Object.assign(mount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
+    mount.refresh();
+    world.setRigStage(spec.id, 3);
+  }
   rigs.push(rig);
   return rig;
 }
+
+/** 已拥有但还装在铝箱里的望远镜 */
+function packedSpecs(): TelescopeSpec[] {
+  return TELESCOPES.filter((spec) => {
+    if (!session.isOwned(spec.id)) return false;
+    const deployment = session.getDeployment(spec.id);
+    return !deployment || deployment.state === 'packed';
+  });
+}
+
+/** 铝箱在场地上的位置 */
+const fieldCase = { visible: false, x: 0, z: 0, rotation: 0 };
 
 /**
  * 默认观测时刻：七月的夏夜。这时银河最亮的一段（人马座方向）正挂在南天，
@@ -171,11 +202,10 @@ let moon: MoonRenderer | null = null;
 let deepSky: DeepSkyRenderer | null = null;
 let meteors: MeteorField | null = null;
 let stars: Star[] = [];
-let pendingRigRefresh: Rig | null = null;
 let hasEntered = false;
 
 /** 装备间的进度 */
-const roomState = { opened: false, taken: false };
+const roomState = { opened: false };
 
 const WALK_LIMIT = 7.15;
 
@@ -260,25 +290,14 @@ function currentFov(): number {
   return currentOptics().trueFovDeg;
 }
 
-function syncRigStage(rig: Rig): void {
-  const setup = rig.assembly.setup;
-  let stage = 0;
-  if (rig.assembly.installed) {
-    stage = 1;
-    if (setup.balance > 0.3) stage = 2;
-    if (setup.finder > 0.3) stage = 3;
-  }
-  world.setRigStage(rig.id, stage);
-}
-
 const laptop = new Laptop(session, {
   onBuy(spec): boolean {
     if (session.isOwned(spec.id)) return false;
     if (!session.spend(spec.price)) return false;
     session.own(spec.id);
-    createRig(spec);
+    session.packDeployment(spec.id);
     refreshWallet();
-    toast(`买下 ${spec.name}，已经摆在观测场上了，走过去装配吧`, true);
+    toast(`买下 ${spec.name}，已经装进铝箱；按 3 放下箱子再取出来`, true);
     return true;
   },
   getCamera: () => state.cameraId,
@@ -311,15 +330,29 @@ const laptop = new Laptop(session, {
 });
 document.body.append(laptop.element);
 
-// 开局把存档里已有的望远镜都摆回场地；老镜子默认已经装好
+// 开局把存档里已经放出来的望远镜摆回原来的位置
+const LEGACY_SPOTS = [
+  { x: 0, z: -1.6, rotation: 0 },
+  { x: -3.4, z: -2.4, rotation: 0.5 },
+  { x: 3.4, z: -4.2, rotation: -0.4 },
+  { x: -4.4, z: 2.3, rotation: 0.9 },
+  { x: 4.9, z: 1.4, rotation: -0.8 },
+  { x: -6.2, z: -0.8, rotation: 0.2 },
+];
+let legacyIndex = 0;
 for (const spec of TELESCOPES) {
   if (!session.isOwned(spec.id)) continue;
-  const rig = createRig(spec);
-  if (session.isAssembled(spec.id)) {
-    Object.assign(rig.assembly.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
-    rig.assembly.installed = true;
-    rig.mount.refresh();
-    syncRigStage(rig);
+  const saved = session.getDeployment(spec.id);
+  if (saved && saved.state !== 'packed') {
+    createRig(spec, saved.x, saved.z, saved.rotation, saved.state === 'assembled');
+    continue;
+  }
+  // 旧存档没有摆放信息但记着已经装好：挪到默认位置，免得读档后凭空消失
+  if (!saved && session.isAssembled(spec.id)) {
+    const spot = LEGACY_SPOTS[legacyIndex % LEGACY_SPOTS.length];
+    legacyIndex += 1;
+    createRig(spec, spot.x, spot.z, spot.rotation, true);
+    session.setDeployment(spec.id, { ...spot, state: 'assembled' });
   }
 }
 
@@ -371,12 +404,17 @@ interface Interactable {
 }
 
 function rigLabel(rig: Rig): string {
-  if (!rig.assembly.installed) return `装配 ${rig.spec.name}`;
-  if (!rig.mount.calibrated) return `继续校准 ${rig.spec.name}`;
-  return `使用 ${rig.spec.name}`;
+  if (rig.assembling) return `${rig.spec.name} 正在装配…`;
+  if (rig.state === 'placed') return `装配 ${rig.spec.name}`;
+  return `用 ${rig.spec.name} 观测`;
 }
 
-/** 场地交互物：每台望远镜各一个，位置随购买增加 */
+function caseLabel(): string {
+  const spec = packedSpecs()[0];
+  return spec ? `从铝箱取出 ${spec.name}` : '铝箱已经空了';
+}
+
+/** 场地交互物：每台望远镜、铝箱、星图桌、相机、回屋的门 */
 function fieldInteractables(): Interactable[] {
   const list: Interactable[] = rigs.map((rig) => ({
     kind: 'telescope' as const,
@@ -385,6 +423,10 @@ function fieldInteractables(): Interactable[] {
     rig,
     label: () => rigLabel(rig),
   }));
+
+  if (fieldCase.visible) {
+    list.push({ kind: 'case', x: fieldCase.x, z: fieldCase.z, label: caseLabel });
+  }
 
   list.push(
     { kind: 'table', x: 3.1, z: 2.2, label: () => '查看星图' },
@@ -409,12 +451,7 @@ const roomInteractables: Interactable[] = [
     kind: 'case',
     x: ROOM_POINTS.case.x,
     z: ROOM_POINTS.case.z,
-    label: () =>
-      !roomState.opened
-        ? '打开铝箱'
-        : roomState.taken
-          ? '装备已经取完'
-          : '取出镜筒与目镜',
+    label: () => (roomState.opened ? '铝箱（望远镜已经带在身上）' : '打开铝箱'),
   },
   {
     kind: 'board',
@@ -432,7 +469,7 @@ const roomInteractables: Interactable[] = [
     kind: 'door',
     x: ROOM_POINTS.door.x,
     z: ROOM_POINTS.door.z,
-    label: () => (roomState.taken ? '推门出去，到观测点' : '先取装备再出门'),
+    label: () => '推门出去，到观测点',
   },
 ];
 
@@ -466,8 +503,13 @@ function interact(): void {
     case 'telescope': {
       const rig = nearby.rig;
       if (!rig) break;
-      if (rig.assembly.installed && rig.mount.calibrated) enterScope(rig);
-      else openAssembly(rig);
+      if (rig.assembling) {
+        toast('正在自动装配，看着就好');
+      } else if (rig.state === 'assembled') {
+        enterScope(rig);
+      } else {
+        startAssembly(rig);
+      }
       break;
     }
     case 'table':
@@ -483,25 +525,147 @@ function interact(): void {
       enterCamera();
       break;
     case 'case':
-      if (!roomState.opened) {
-        roomState.opened = true;
-        room.openCase();
-        toast('铝箱里是 150 mm 镜筒、赤道仪和两只目镜');
-      } else if (!roomState.taken) {
-        roomState.taken = true;
-        toast('把镜筒、脚架和目镜都装好，可以出门了', true);
+      if (sceneMode === 'room') {
+        if (!roomState.opened) {
+          roomState.opened = true;
+          room.openCase();
+          toast('社团留下的铝箱：150 mm 镜筒、赤道仪和两只目镜');
+        } else {
+          toast('出门以后按 3，把铝箱摆到脚边再取出三脚架');
+        }
       } else {
-        toast('装备已经全部取出来了');
+        takeOutTripod();
       }
       break;
     case 'door':
-      if (roomState.taken) leaveRoom();
-      else toast('先把铝箱里的装备取出来');
+      leaveRoom();
       break;
     case 'houseDoor':
       enterRoom();
       break;
   }
+}
+
+/** 在玩家面前找一块空地立三脚架 */
+function findPlacement(): { x: number; z: number; rotation: number } | null {
+  const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+  for (const distance of [1.7, 2.2, 2.7]) {
+    const x = player.position.x + forward.x * distance;
+    const z = player.position.z + forward.z * distance;
+    if (Math.hypot(x, z) > 15.5) continue;
+    if (x > -12.0 && x < -5.0 && z > 5.4 && z < 11.0) continue; // 小屋
+    if (Math.hypot(x - 3.1, z - 2.2) < 1.5) continue; // 星图桌
+    if (Math.hypot(x - 6.4, z + 3.4) < 1.2) continue; // 相机
+    if (fieldCase.visible && Math.hypot(x - fieldCase.x, z - fieldCase.z) < 1.0) continue; // 别踩进箱子
+    let blocked = false;
+    for (const rig of rigs) {
+      if (Math.hypot(x - rig.x, z - rig.z) < 1.9) blocked = true;
+    }
+    if (!blocked) return { x, z, rotation: player.yaw };
+  }
+  return null;
+}
+
+/** 从铝箱里取出一台装好的望远镜，先把脚架立起来 */
+function takeOutTripod(): void {
+  const spec = packedSpecs()[0];
+  if (!spec) {
+    toast('铝箱已经空了，所有望远镜都在场上');
+    return;
+  }
+  // 最后一件取出来时箱子先收走，免得挡住三脚架的交互提示
+  const last = packedSpecs().length === 1;
+  if (last && fieldCase.visible) {
+    world.hideCase();
+    fieldCase.visible = false;
+  }
+  const spot = findPlacement();
+  if (!spot) {
+    if (last) placeCaseInFront();
+    toast('前面太挤了，退后一步找块空地把箱子放下再取');
+    return;
+  }
+  createRig(spec, spot.x, spot.z, spot.rotation, false);
+  session.setDeployment(spec.id, { x: spot.x, z: spot.z, rotation: spot.rotation, state: 'placed' });
+  toast(`取出 ${spec.name} 的三脚架，走近按 E 自动装配`, true);
+}
+
+/** 播放一次自动装配：赤道仪 → 配重 → 镜筒 → 寻星镜 */
+function startAssembly(rig: Rig): void {
+  if (rig.assembling) return;
+  rig.assembling = true;
+  rig.view.startAssembly();
+  toast('自动装配中：赤道仪 → 配重 → 镜筒 → 寻星镜', true);
+}
+
+function finishAssembly(rig: Rig): void {
+  rig.assembling = false;
+  rig.state = 'assembled';
+  Object.assign(rig.mount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
+  rig.mount.refresh();
+  session.markAssembled(rig.id);
+  session.setDeployment(rig.id, { x: rig.x, z: rig.z, rotation: rig.rotation, state: 'assembled' });
+  if (session.complete('setup')) {
+    refreshMissionBanner();
+    toast('任务完成：望远镜架好了，走近按 E 进目镜', true);
+  } else {
+    toast(`${rig.spec.name} 装好了，按 E 进目镜`, true);
+  }
+}
+
+/** 把铝箱放在玩家脚边 */
+function placeCaseInFront(): void {
+  const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+  const x = player.position.x + forward.x * 1.15;
+  const z = player.position.z + forward.z * 1.15;
+  const radius = Math.hypot(x, z);
+  const scale = radius > 16.5 ? 16.5 / radius : 1;
+  fieldCase.x = x * scale;
+  fieldCase.z = z * scale;
+  fieldCase.rotation = player.yaw;
+  fieldCase.visible = true;
+  world.showCase(fieldCase);
+}
+
+/** 把望远镜拆开收进铝箱 */
+function packRig(rig: Rig): void {
+  world.removeTelescope(rig.id);
+  const index = rigs.indexOf(rig);
+  if (index >= 0) rigs.splice(index, 1);
+  if (activeRig === rig) activeRig = null;
+  if (nearby?.rig === rig) nearby = null;
+  session.packDeployment(rig.id);
+  if (!fieldCase.visible) placeCaseInFront();
+  toast(`把 ${rig.spec.name} 拆开装进铝箱`, true);
+}
+
+/** 3 键：放下 / 收起铝箱；站在望远镜旁则把它拆回箱子 */
+function toggleCase(): void {
+  if (sceneMode !== 'field') {
+    toast('出门到观测点再摆铝箱');
+    return;
+  }
+  let nearestRig: Rig | null = null;
+  let bestDistance = 2.4;
+  for (const rig of rigs) {
+    const distance = Math.hypot(rig.x - player.position.x, rig.z - player.position.z);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      nearestRig = rig;
+    }
+  }
+  if (nearestRig && !nearestRig.assembling) {
+    packRig(nearestRig);
+    return;
+  }
+  if (fieldCase.visible) {
+    world.hideCase();
+    fieldCase.visible = false;
+    toast('收起铝箱');
+    return;
+  }
+  placeCaseInFront();
+  toast('铝箱放在脚边了，走近按 E 取出三脚架');
 }
 
 /** 从装备间走到野外观测点。 */
@@ -519,7 +683,7 @@ function leaveRoom(): void {
     player.pitch = 0.12;
     player.setCircleBounds(17);
     fadeEl.classList.remove('on');
-    toast('把望远镜架在空地上，走近按 E 开始装配；房子随时可以回去');
+    toast('按 3 把铝箱放在脚边，按 E 取出三脚架；装好后按 E 进目镜');
   }, 420);
 }
 
@@ -542,29 +706,9 @@ function enterRoom(): void {
   }, 420);
 }
 
-function openAssembly(rig: Rig): void {
-  pendingRigRefresh = rig;
-  openAssemblyPanel(rig.assembly, {
-    onChange(): void {
-      syncRigStage(rig);
-      pendingRigRefresh = rig;
-    },
-    onFinish(): void {
-      syncRigStage(rig);
-      rig.mount.refresh();
-      pendingRigRefresh = null;
-      session.markAssembled(rig.id);
-      if (session.complete('setup')) {
-        toast('任务完成：望远镜架好了', true);
-        refreshMissionBanner();
-      }
-    },
-  });
-}
-
 function openStarChart(): void {
   const jd = toJulianDate(state.time);
-  const pointing = (activeRig ?? rigs[0]).mount.pointing();
+  const pointing = aimingMount().pointing();
   const altAz = altAzFromDirection(pointing[0], pointing[1], pointing[2]);
   const lunar = moonState(jd);
 
@@ -605,19 +749,21 @@ function enterScope(rig: Rig): void {
 
 function exitScope(): void {
   if (mode === 'walk') return;
+  const rig = activeRig;
   mode = 'walk';
-  if (activeRig) activeRig.view.group.visible = true;
+  if (rig) rig.view.group.visible = true;
   scopeEl.hidden = true;
   crosshair.hidden = false;
   deepSky?.setVisible(false);
   sky?.setLimitMagnitude(WALK_LIMIT);
 
-  // 退出目镜时把视角转向刚才的观测方向，不至于一下子找不到北
-  if (activeRig) {
-    const [x, y, z] = activeRig.mount.pointing();
+  // 目镜相机就架在玩家眼睛的位置，退出时把视角留在刚才看的方向，
+  // 位置与朝向都不跳，抬着头看天的感觉能接上
+  if (rig) {
+    const [x, y, z] = rig.mount.pointing();
     const { yaw, pitch } = directionToYawPitch(x, y, z);
     player.yaw = yaw * DEG;
-    player.pitch = Math.max(-0.5, Math.min(0.7, pitch * DEG));
+    player.pitch = clamp(pitch * DEG, -1.15, 1.15);
   }
   applyFlashlight();
 }
@@ -780,7 +926,7 @@ function recordObservation(): void {
 
   const fov = currentFov();
   const tolerance = Math.max(0.12, fov * 0.32);
-  const pointing = (activeRig ?? rigs[0]).mount.pointing();
+  const pointing = aimingMount().pointing();
 
   let best: { target: SkyTarget; distance: number } | null = null;
   for (const target of TARGETS) {
@@ -838,7 +984,7 @@ function updateScopeHud(dt: number): void {
     ? '视场 6.00° · 粗对准用'
     : `${optics.magnification.toFixed(0)}× · 视场 ${optics.trueFovDeg.toFixed(2)}°`;
 
-  const pointing = (activeRig ?? rigs[0]).mount.pointing();
+  const pointing = aimingMount().pointing();
   const altAz = altAzFromDirection(pointing[0], pointing[1], pointing[2]);
   const jd = toJulianDate(state.time);
   const lst = localSiderealTime(jd, state.longitude);
@@ -981,6 +1127,8 @@ window.addEventListener('keydown', (event) => {
     toggleLaptop();
   } else if (event.code === 'Digit2' && mode === 'walk') {
     toggleFlashlight();
+  } else if (event.code === 'Digit3' && mode === 'walk') {
+    toggleCase();
   }
 });
 
@@ -997,7 +1145,7 @@ canvas.addEventListener('click', () => {
 resumeButton.addEventListener('click', () => {
   requestLock();
   if (!hasEntered) {
-    window.setTimeout(() => toast('走到铝箱前按 E，把望远镜取出来'), 500);
+    window.setTimeout(() => toast('推门出去，按 3 把铝箱放在脚边再取出三脚架'), 500);
   }
 });
 
@@ -1042,12 +1190,7 @@ function openSettings(): void {
 }
 
 setDialogStateListener((open) => {
-  if (open) {
-    if (isLocked()) document.exitPointerLock();
-  } else if (pendingRigRefresh) {
-    pendingRigRefresh.mount.refresh();
-    pendingRigRefresh = null;
-  }
+  if (open && isLocked()) document.exitPointerLock();
   updateStartOverlay();
 });
 
@@ -1093,8 +1236,13 @@ function animate(): void {
     deepSky?.update(jd, state.latitude, state.longitude);
     meteors?.update(dt);
   }
-  world.update(elapsed);
+  world.update(elapsed, dt);
   room.update(elapsed, dt);
+
+  // 装配动画播完，把望远镜标记为可用
+  for (const rig of rigs) {
+    if (rig.assembling && !rig.view.assembling) finishAssembly(rig);
+  }
 
   if (mode === 'walk') {
     const locked = isLocked();
@@ -1135,9 +1283,10 @@ function animate(): void {
   } else if (mode === 'scope') {
     activeRig?.mount.tick(dt);
     world.headlamp.intensity = 0;
-    const [x, y, z] = (activeRig ?? rigs[0]).mount.pointing();
+    const [x, y, z] = aimingMount().pointing();
     const { yaw, pitch } = directionToYawPitch(x, y, z);
-    camera.position.set(activeRig ? activeRig.x : 0, 1.4, activeRig ? activeRig.z : 0);
+    // 目镜就架在玩家的眼睛上，退出时位置与朝向都不跳
+    camera.position.set(player.position.x, EYE_HEIGHT, player.position.z);
     camera.rotation.set(pitch * DEG, yaw * DEG, 0, 'YXZ');
     const fov = currentFov();
     if (Math.abs(camera.fov - fov) > 1e-4) camera.fov = fov;
@@ -1196,7 +1345,13 @@ async function init(): Promise<void> {
   updateStartOverlay();
   animate();
 
-  toast('开局在装备间：走到铝箱前按 E，把望远镜取出来');
+  // 第一帧渲染出来后再撤掉加载动画，避免黑屏
+  window.requestAnimationFrame(() => {
+    loaderEl.classList.add('done');
+    window.setTimeout(() => loaderEl.remove(), 700);
+  });
+
+  toast('开局在装备间：推门出去，按 3 放下铝箱，再按 E 取出三脚架');
 }
 
 void init();

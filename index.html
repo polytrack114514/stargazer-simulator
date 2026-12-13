@@ -967,6 +967,61 @@
         .chart-canvas { margin: 0 auto; }
       }
 
+      /* ------------------------------------------------------- 加载 */
+
+      #loader {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 16px;
+        background: radial-gradient(circle at 50% 42%, #0d1726 0%, #050910 58%, #02040a 100%);
+        transition: opacity 0.55s ease, visibility 0.55s ease;
+      }
+
+      #loader.done {
+        opacity: 0;
+        visibility: hidden;
+      }
+
+      .loader-ring {
+        width: 54px;
+        height: 54px;
+        border-radius: 50%;
+        border: 2px solid rgba(127, 178, 255, 0.16);
+        border-top-color: #9ec3ff;
+        border-right-color: rgba(158, 195, 255, 0.45);
+        box-shadow: 0 0 26px rgba(127, 178, 255, 0.28);
+        animation: loader-spin 1.05s linear infinite;
+      }
+
+      @keyframes loader-spin {
+        to { transform: rotate(360deg); }
+      }
+
+      .loader-title {
+        margin: 0;
+        font-size: 14px;
+        letter-spacing: 0.3em;
+        text-indent: 0.3em;
+        color: #cfe0ff;
+        animation: loader-breathe 2.4s ease-in-out infinite;
+      }
+
+      .loader-sub {
+        margin: 0;
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        color: rgba(150, 170, 200, 0.7);
+      }
+
+      @keyframes loader-breathe {
+        0%, 100% { opacity: 0.65; }
+        50% { opacity: 1; }
+      }
+
       /* ------------------------------------------------------- 起始 */
 
       #start[hidden] { display: none; }
@@ -1028,6 +1083,12 @@
   </head>
   <body>
     <canvas id="scene"></canvas>
+
+    <div id="loader">
+      <div class="loader-ring"></div>
+      <p class="loader-title">正在架设望远镜</p>
+      <p class="loader-sub">加载星表 · 校准极轴 · 等天黑</p>
+    </div>
 
     <div id="hud">
       <div id="mission-banner">
@@ -1107,6 +1168,7 @@
           <li><kbd>E</kbd> 交互 / 进出目镜　<kbd>Esc</kbd> 松开鼠标</li>
           <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
           <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 手电筒</li>
+          <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>
           <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
         </ul>
       </div>

@@ -12,17 +12,17 @@ export interface TelescopeRig {
   stage: number;
   x: number;
   z: number;
+  /** 正在播放装配动画 */
+  assembling: boolean;
+  /** 从脚架开始依次装上赤道仪、配重、镜筒、寻星镜 */
+  startAssembly(): void;
 }
 
-/** 场地里六个固定机位，按购买顺序依次占用 */
-const TELESCOPE_SPOTS: ReadonlyArray<{ x: number; z: number; rotation: number }> = [
-  { x: 0, z: 0, rotation: 0 },
-  { x: -3.4, z: -2.4, rotation: 0.5 },
-  { x: 3.4, z: -4.2, rotation: -0.4 },
-  { x: -4.4, z: 2.3, rotation: 0.9 },
-  { x: 4.9, z: 1.4, rotation: -0.8 },
-  { x: -6.2, z: -0.8, rotation: 0.2 },
-];
+export interface CasePlacement {
+  x: number;
+  z: number;
+  rotation: number;
+}
 
 export interface World {
   group: THREE.Group;
@@ -33,12 +33,17 @@ export interface World {
   headlamp: THREE.PointLight;
   /** 三脚架上的相机，可以进入相机模式拍星野 */
   cameraRig: THREE.Group;
-  /** 在下一个空机位放一台新望远镜 */
-  addTelescope(spec: TelescopeSpec, spotIndex: number): TelescopeRig;
+  /** 在指定位置立起一台望远镜（脚架已经展开，部件还没装） */
+  addTelescope(spec: TelescopeSpec, x: number, z: number, rotation: number): TelescopeRig;
+  /** 把望远镜从场地上收走（拆回箱子） */
+  removeTelescope(id: string): void;
+  /** 把铝箱放在地上 / 收回 */
+  showCase(at: CasePlacement): void;
+  hideCase(): void;
   /** 相机上方的红色指示：关 / 曝光中（呼吸）/ 拍完（常亮） */
   setCameraAlert(mode: 'off' | 'busy' | 'ready'): void;
   setRigStage(id: string, stage: number): void;
-  update(elapsed: number): void;
+  update(elapsed: number, dt: number): void;
 }
 
 const METAL = new THREE.MeshStandardMaterial({ color: 0x2b3444, roughness: 0.55, metalness: 0.7 });
@@ -353,6 +358,8 @@ export function buildWorld(): World {
 
   const obstacles: Obstacle[] = [];
   const rigs = new Map<string, TelescopeRig>();
+  const rigObstacles = new Map<string, Obstacle>();
+  const assemblyTimers = new Map<string, number>();
 
   const applyRigStage = (rig: TelescopeRig): void => {
     rig.parts.mount.visible = rig.stage >= 1;
@@ -361,13 +368,22 @@ export function buildWorld(): World {
     rig.parts.finder.visible = rig.stage >= 3;
   };
 
-  /** 在场地的一个固定机位上放一台望远镜 */
-  const addTelescope = (spec: TelescopeSpec, spotIndex: number): TelescopeRig => {
-    const spot = TELESCOPE_SPOTS[spotIndex % TELESCOPE_SPOTS.length];
+  /** 装配动画的节奏：赤道仪 → 配重杆 → 镜筒 → 寻星镜 */
+  const assemblyStarts = [0.15, 0.95, 1.7, 2.75];
+  const stepDuration = 0.62;
+  const assemblyTotal = assemblyStarts[assemblyStarts.length - 1] + stepDuration + 0.35;
+
+  /** 在玩家放下的位置立起一台望远镜（三脚架展开，其余部件随后装） */
+  const addTelescope = (
+    spec: TelescopeSpec,
+    x: number,
+    z: number,
+    rotation: number,
+  ): TelescopeRig => {
     const model = buildTelescopeModel(spec);
     const rigGroup = new THREE.Group();
-    rigGroup.position.set(spot.x, 0, spot.z);
-    rigGroup.rotation.y = spot.rotation;
+    rigGroup.position.set(x, 0, z);
+    rigGroup.rotation.y = rotation;
     rigGroup.add(model.group);
     group.add(rigGroup);
 
@@ -377,13 +393,47 @@ export function buildWorld(): World {
       group: rigGroup,
       parts: model.parts,
       stage: 0,
-      x: spot.x,
-      z: spot.z,
+      x,
+      z,
+      assembling: false,
+      startAssembly(): void {
+        this.assembling = true;
+        this.stage = 0;
+        applyRigStage(this);
+        for (const part of [this.parts.mount, this.parts.counterweight, this.parts.tube, this.parts.finder]) {
+          part.scale.setScalar(1);
+          part.position.y = 0;
+        }
+        assemblyTimers.set(this.id, 0);
+      },
     };
     rigs.set(spec.id, rig);
-    obstacles.push({ x: spot.x, z: spot.z, radius: 1.0 });
+    const obstacle: Obstacle = { x, z, radius: 0.9 };
+    obstacles.push(obstacle);
+    rigObstacles.set(spec.id, obstacle);
     applyRigStage(rig);
     return rig;
+  };
+
+  const removeTelescope = (id: string): void => {
+    const rig = rigs.get(id);
+    if (!rig) return;
+    group.remove(rig.group);
+    rig.group.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.geometry.dispose();
+      const material = child.material;
+      if (Array.isArray(material)) material.forEach((item) => item.dispose());
+      else material.dispose();
+    });
+    rigs.delete(id);
+    assemblyTimers.delete(id);
+    const obstacle = rigObstacles.get(id);
+    if (obstacle) {
+      const index = obstacles.indexOf(obstacle);
+      if (index >= 0) obstacles.splice(index, 1);
+      rigObstacles.delete(id);
+    }
   };
 
   // 星图桌
@@ -502,6 +552,70 @@ export function buildWorld(): World {
     group.add(rock);
   }
 
+  // 铝箱：按 3 放在脚边，打开盖子露出里面的泡棉与镜筒槽
+  const caseGroup = new THREE.Group();
+  const caseAlloy = new THREE.MeshStandardMaterial({ color: 0xb6bcc4, roughness: 0.34, metalness: 0.7 });
+  const caseEdge = new THREE.MeshStandardMaterial({ color: 0x6f767f, roughness: 0.45, metalness: 0.8 });
+  const caseFoam = new THREE.MeshStandardMaterial({ color: 0x1a1d23, roughness: 1 });
+  const caseCut = new THREE.MeshStandardMaterial({ color: 0x080a0d, roughness: 1 });
+
+  const shell = box(0.92, 0.28, 0.58, caseAlloy);
+  shell.position.y = 0.14;
+  caseGroup.add(shell);
+  const rim = box(0.95, 0.04, 0.61, caseEdge);
+  rim.position.y = 0.29;
+  caseGroup.add(rim);
+  const inner = box(0.86, 0.05, 0.52, caseFoam);
+  inner.position.y = 0.275;
+  caseGroup.add(inner);
+
+  // 泡棉里的镜筒、赤道仪与目镜槽
+  const slots: Array<[number, number, number, number]> = [
+    [0.62, 0.14, -0.1, 0.01],
+    [0.26, 0.2, 0.17, 0.015],
+    [0.1, 0.1, -0.2, 0.16],
+  ];
+  for (const [w, d, x, z] of slots) {
+    const cut = box(w, 0.035, d, caseCut);
+    cut.position.set(x, 0.287, z);
+    caseGroup.add(cut);
+  }
+  for (const z of [-0.29, 0.29]) {
+    const foot = box(0.8, 0.035, 0.05, caseEdge);
+    foot.position.set(0, 0.018, z);
+    caseGroup.add(foot);
+  }
+  for (const x of [-0.28, 0.28]) {
+    const latch = box(0.1, 0.075, 0.03, caseEdge);
+    latch.position.set(x, 0.255, 0.3);
+    caseGroup.add(latch);
+  }
+
+  // 向上翻开的盖子，内侧也贴泡棉
+  const lid = new THREE.Group();
+  lid.position.set(0, 0.3, -0.29);
+  const lidPanel = box(0.92, 0.055, 0.58, caseAlloy);
+  lidPanel.position.z = 0.29;
+  lid.add(lidPanel);
+  const lidFoam = box(0.84, 0.03, 0.5, caseFoam);
+  lidFoam.position.set(0, 0.04, 0.29);
+  lid.add(lidFoam);
+  lid.rotation.x = -1.62;
+  caseGroup.add(lid);
+
+  caseGroup.visible = false;
+  group.add(caseGroup);
+
+  const showCase = (at: CasePlacement): void => {
+    caseGroup.position.set(at.x, 0, at.z);
+    caseGroup.rotation.y = at.rotation;
+    caseGroup.visible = true;
+  };
+  const hideCase = (): void => {
+    caseGroup.visible = false;
+  };
+
+
   // 三脚架上的相机
   const cameraRig = new THREE.Group();
   cameraRig.position.set(6.4, 0, -3.4);
@@ -600,9 +714,12 @@ export function buildWorld(): World {
     headlamp,
     cameraRig,
     addTelescope,
+    removeTelescope,
+    showCase,
+    hideCase,
     setRigStage,
     setCameraAlert,
-    update(elapsed: number): void {
+    update(elapsed: number, dt: number): void {
       // 灯火轻微摇曳，夜里看起来更真实
       lantern.intensity = 6.2 + Math.sin(elapsed * 7.3) * 0.35 + Math.sin(elapsed * 2.1) * 0.2;
 
@@ -612,6 +729,41 @@ export function buildWorld(): World {
       } else if (alertMode === 'ready') {
         alertMaterial.opacity = 0.72 + 0.28 * Math.sin(elapsed * 5.4);
         alertSprite.scale.setScalar(0.3);
+      }
+
+      // 自动装配动画：各部件依次从上方落到位置，落定时轻轻一顿
+      for (const rig of rigs.values()) {
+        if (!rig.assembling) continue;
+        const time = (assemblyTimers.get(rig.id) ?? 0) + dt;
+        assemblyTimers.set(rig.id, time);
+        const parts = [rig.parts.mount, rig.parts.counterweight, rig.parts.tube, rig.parts.finder];
+
+        parts.forEach((part, index) => {
+          const start = assemblyStarts[index];
+          if (time < start) {
+            part.visible = false;
+            part.position.y = 0;
+            part.scale.setScalar(1);
+            return;
+          }
+          const progress = Math.min(1, (time - start) / stepDuration);
+          const eased = 1 - Math.pow(1 - progress, 3);
+          part.visible = true;
+          part.position.y = (1 - eased) * 0.26;
+          part.scale.setScalar(0.72 + 0.28 * eased);
+        });
+
+        if (time >= assemblyTotal) {
+          for (const part of parts) {
+            part.visible = true;
+            part.position.y = 0;
+            part.scale.setScalar(1);
+          }
+          rig.assembling = false;
+          rig.stage = 3;
+          applyRigStage(rig);
+          assemblyTimers.delete(rig.id);
+        }
       }
     },
   };

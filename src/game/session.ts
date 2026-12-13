@@ -31,7 +31,7 @@ export const MISSIONS: readonly Mission[] = [
   {
     id: 'setup',
     title: '架好望远镜',
-    detail: '把三脚架调平、装上赤道仪与镜筒、配平配重，再完成极轴对准与寻星镜校准。',
+    detail: '按 3 放下铝箱，取出三脚架，看着赤道仪与镜筒自动装好。',
   },
   {
     id: 'star',
@@ -57,6 +57,16 @@ export const MISSIONS: readonly Mission[] = [
 
 const STORAGE_KEY = 'stargazer.log.v1';
 
+/** 望远镜的三种状态：装在铝箱里、脚架立好、整套装好 */
+export type TelescopeState = 'packed' | 'placed' | 'assembled';
+
+export interface Deployment {
+  x: number;
+  z: number;
+  rotation: number;
+  state: TelescopeState;
+}
+
 interface SavedState {
   entries: LogEntry[];
   completed: string[];
@@ -64,6 +74,7 @@ interface SavedState {
   owned?: string[];
   published?: string[];
   assembled?: string[];
+  deployments?: Record<string, Deployment>;
 }
 
 /** 社团给的启动资金 */
@@ -84,6 +95,8 @@ export class Session {
   readonly published = new Set<string>();
   /** 已经装配校准好的望远镜 id */
   readonly assembled = new Set<string>();
+  /** 每台望远镜当前的摆放位置与状态 */
+  readonly deployments = new Map<string, Deployment>();
 
   constructor(private readonly storage: Storage | null = safeStorage()) {
     this.load();
@@ -103,6 +116,15 @@ export class Session {
       for (const id of parsed.owned ?? []) this.owned.add(id);
       for (const id of parsed.published ?? []) this.published.add(id);
       for (const id of parsed.assembled ?? []) this.assembled.add(id);
+      for (const [id, deployment] of Object.entries(parsed.deployments ?? {})) {
+        if (!deployment) continue;
+        this.deployments.set(id, {
+          x: Number(deployment.x) || 0,
+          z: Number(deployment.z) || 0,
+          rotation: Number(deployment.rotation) || 0,
+          state: deployment.state === 'assembled' || deployment.state === 'placed' ? deployment.state : 'packed',
+        });
+      }
     } catch {
       // 存档损坏时直接忽略，不影响本次观测
       this.entries = [];
@@ -119,6 +141,7 @@ export class Session {
       owned: [...this.owned],
       published: [...this.published],
       assembled: [...this.assembled],
+      deployments: Object.fromEntries(this.deployments),
     };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -166,6 +189,21 @@ export class Session {
 
   isAssembled(id: string): boolean {
     return this.assembled.has(id);
+  }
+
+  getDeployment(id: string): Deployment | undefined {
+    return this.deployments.get(id);
+  }
+
+  setDeployment(id: string, deployment: Deployment): void {
+    this.deployments.set(id, deployment);
+    this.save();
+  }
+
+  /** 拆回铝箱：只改状态，丢掉场地坐标 */
+  packDeployment(id: string): void {
+    this.deployments.set(id, { x: 0, z: 0, rotation: 0, state: 'packed' });
+    this.save();
   }
 
   /** 完成一条任务，返回是否是新完成的。 */
