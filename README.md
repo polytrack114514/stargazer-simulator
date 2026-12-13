@@ -65,6 +65,14 @@ npx tauri build           # 产物在 src-tauri/target/release/bundle/
 
 `vite.config.ts` 已设置 `base: './'`，同一份 `dist/` 可直接给 Tauri 使用。
 
+## 自动部署
+
+推送到 `main` 会触发 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)：安装依赖 → `npm run build` → 把 `dist/` 发布到 `gh-pages` 分支，由 GitHub Pages 提供访问。
+
+- 线上地址：https://polytrack114514.github.io/stargazer-simulator/
+- 也可以在 Actions 页面手动触发（`workflow_dispatch`）
+- `gh-pages` 是构建产物分支，由 CI 强制覆盖，不要手动改它
+
 ## 目录结构
 
 ```
