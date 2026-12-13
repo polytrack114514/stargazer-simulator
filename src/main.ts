@@ -67,6 +67,8 @@ const photoExifEl = must<HTMLSpanElement>('photo-exif');
 const photoStatusEl = must<HTMLSpanElement>('photo-status');
 const photoTrailsEl = must<HTMLSpanElement>('photo-trails');
 const photoFillEl = must<HTMLDivElement>('photo-fill');
+const cameraStatusEl = must<HTMLDivElement>('camera-status');
+const cameraStatusText = must<HTMLSpanElement>('camera-status-text');
 const fadeEl = must<HTMLDivElement>('fade');
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -138,22 +140,21 @@ let hasEntered = false;
 const roomState = { opened: false, taken: false };
 
 const LENSES = [
-  { mm: 8, fov: 112, label: '8 mm 全天' },
-  { mm: 25, fov: 51, label: '25 mm' },
-  { mm: 50, fov: 27, label: '50 mm' },
-  { mm: 85, fov: 16, label: '85 mm' },
+  { mm: 8, fov: 112, label: '8 mm 全天', seconds: 30 },
+  { mm: 25, fov: 51, label: '25 mm', seconds: 45 },
+  { mm: 50, fov: 27, label: '50 mm', seconds: 60 },
+  { mm: 85, fov: 16, label: '85 mm', seconds: 90 },
 ];
 
 const PHOTO_POS = new THREE.Vector3(6.4, 1.22, -3.4);
-const EXPOSURE_TARGET = 20;
 
-/** 相机状态：镜头、取景方向、曝光进度 */
+/** 相机状态：镜头、取景方向、曝光进度。曝光可以离开相机继续跑。 */
 const photo = {
   lens: 2,
   yaw: 0,
   pitch: 40,
-  exposing: false,
-  exposure: 0,
+  state: 'idle' as 'idle' | 'exposing' | 'ready',
+  elapsed: 0,
 };
 
 /* ---------------------------------------------------------------- 界面反馈 */
@@ -306,7 +307,17 @@ const fieldInteractables: Interactable[] = [
         : '装配望远镜',
   },
   { id: 'table', x: 3.1, z: 2.2, label: () => '查看星图' },
-  { id: 'camera', x: 6.4, z: -3.4, label: () => '使用相机拍星野' },
+  {
+    id: 'camera',
+    x: 6.4,
+    z: -3.4,
+    label: () =>
+      photo.state === 'ready'
+        ? '取照片（拍摄完成）'
+        : photo.state === 'exposing'
+          ? '相机曝光中…（还能去看别的）'
+          : '使用相机拍星野',
+  },
   { id: 'houseDoor', x: -5.9, z: 8.2, label: () => '回到装备间' },
 ];
 
@@ -524,7 +535,10 @@ function exitScope(): void {
 
 function applyLens(index: number): void {
   if (index < 0 || index >= LENSES.length || index === photo.lens) return;
-  if (photo.exposing) finishExposure();
+  if (photo.state !== 'idle') {
+    toast('等这次曝光结束再换镜头');
+    return;
+  }
   photo.lens = index;
   photoEl.classList.toggle('fisheye', LENSES[index].mm === 8);
 }
@@ -537,63 +551,75 @@ function enterCamera(): void {
   photoEl.classList.toggle('fisheye', LENSES[photo.lens].mm === 8);
   crosshair.hidden = true;
   promptEl.hidden = true;
+  if (photo.state === 'ready') {
+    collectPhoto();
+    toast('上一张照片已经存进观测日志');
+  }
   requestLock();
 }
 
 function exitCamera(): void {
   if (mode !== 'camera') return;
-  if (photo.exposing) finishExposure();
+  // 曝光不会被中断：离开相机后它继续跑，拍完会在相机上方亮红点
   mode = 'walk';
   world.cameraRig.visible = true;
   photoEl.hidden = true;
   crosshair.hidden = false;
-  meteors?.clearTrails();
   sky?.setLimitMagnitude(6.2);
   sky?.setMilkyWayOpacity(0.8);
-  photo.exposure = 0;
 }
 
-function toggleExposure(): void {
-  if (photo.exposing) {
-    finishExposure();
-    return;
-  }
-  photo.exposing = true;
-  photo.exposure = 0;
+function startExposure(): void {
+  if (photo.state !== 'idle') return;
+  photo.state = 'exposing';
+  photo.elapsed = 0;
   meteors?.clearTrails();
   meteors?.startRecording();
+  world.setCameraAlert('busy');
+  toast(`开始曝光 ${LENSES[photo.lens].seconds} 秒，可以先去干别的`);
 }
 
-function finishExposure(): void {
-  if (!photo.exposing) return;
-  photo.exposing = false;
+function collectPhoto(): void {
+  if (photo.state !== 'ready') return;
+  photo.state = 'idle';
+  photo.elapsed = 0;
+  world.setCameraAlert('off');
+  meteors?.clearTrails();
+}
+
+function completeExposure(): void {
+  if (photo.state !== 'exposing') return;
+  photo.state = 'ready';
   meteors?.stopRecording();
+  world.setCameraAlert('ready');
 
-  const seconds = Math.max(1, photo.exposure);
-  const trails = meteors?.trailCount ?? 0;
   const lens = LENSES[photo.lens];
+  const seconds = lens.seconds;
+  const trails = meteors?.trailCount ?? 0;
 
-  sky?.setLimitMagnitude(6.2);
-  sky?.setMilkyWayOpacity(0.8);
-  photo.exposure = 0;
+  // 只有在相机取景里才需要把画面亮度调回来
+  if (mode === 'camera') {
+    sky?.setLimitMagnitude(6.2);
+    sky?.setMilkyWayOpacity(0.8);
+  }
 
   session.addEntry({
     targetId: `photo-${lens.mm}`,
     targetName: `${lens.mm} mm 星空`,
-    catalog: `ISO 1600 · ${seconds.toFixed(0)} s`,
+    catalog: `ISO 1600 · ${seconds} s`,
     kind: '星空照片',
     isoTime: state.time.toISOString(),
     site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
     gear: `三脚架相机 · ${lens.label}`,
     magnitude: 0,
-    note: `长曝光 ${seconds.toFixed(1)} 秒，记录到 ${trails} 条流星轨迹。`,
+    note: `长曝光 ${seconds} 秒，记录到 ${trails} 条流星轨迹。`,
   });
 
   if (session.complete('photo')) {
-    toast('任务完成：拍下第一张星空照片', true);
     refreshMissionBanner();
+    toast('相机曝光完成，第一张星空照片已存进日志', true);
   } else {
-    toast(`已拍下 ${lens.mm} mm · ${seconds.toFixed(1)} 秒`, true);
+    toast(`相机曝光完成，照片已存进观测日志（${trails} 条流星）`, true);
   }
 }
 
@@ -608,15 +634,39 @@ function updatePhotoHud(dt: number): void {
   photoLensEl.textContent = lens.label;
   photoExifEl.textContent = `f/2.8 · ISO 1600 · 视场 ${lens.fov}°`;
 
-  if (photo.exposing) {
-    const t = Math.min(1, photo.exposure / EXPOSURE_TARGET);
-    photoStatusEl.textContent = `曝光中 ${photo.exposure.toFixed(1)} s / ${EXPOSURE_TARGET} s`;
-    photoFillEl.style.width = `${(t * 100).toFixed(1)}%`;
+  if (photo.state === 'exposing') {
+    const progress = Math.min(1, photo.elapsed / lens.seconds);
+    photoStatusEl.textContent = `曝光中 ${photo.elapsed.toFixed(0)} / ${lens.seconds} s`;
+    photoFillEl.style.width = `${(progress * 100).toFixed(1)}%`;
     photoTrailsEl.textContent = `流星 ${meteors?.trailCount ?? 0} 条`;
+  } else if (photo.state === 'ready') {
+    photoStatusEl.textContent = '拍摄完成 · 按 E 收起相机';
+    photoFillEl.style.width = '100%';
+    photoTrailsEl.textContent = '照片已存入日志';
   } else {
-    photoStatusEl.textContent = '按 空格 开始曝光';
+    photoStatusEl.textContent = `按 空格 开始曝光（约 ${lens.seconds} s）`;
     photoFillEl.style.width = '0%';
     photoTrailsEl.textContent = '';
+  }
+}
+
+let cameraStatusTimer = 0;
+
+function updateCameraStatus(dt: number): void {
+  cameraStatusTimer -= dt;
+  if (cameraStatusTimer > 0) return;
+  cameraStatusTimer = 0.2;
+
+  if (photo.state === 'exposing') {
+    cameraStatusEl.hidden = false;
+    cameraStatusText.textContent = `相机曝光中 ${photo.elapsed.toFixed(0)} / ${LENSES[photo.lens].seconds} s`;
+    cameraStatusEl.classList.remove('ready');
+  } else if (photo.state === 'ready') {
+    cameraStatusEl.hidden = false;
+    cameraStatusText.textContent = '相机拍摄完成，回相机处按 E 取照片';
+    cameraStatusEl.classList.add('ready');
+  } else {
+    cameraStatusEl.hidden = true;
   }
 }
 
@@ -784,6 +834,7 @@ window.addEventListener('mousemove', (event) => {
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
     mount.slew(-event.movementX * perPixel, -event.movementY * perPixel);
   } else {
+    if (photo.state === 'exposing') return;
     const fov = LENSES[photo.lens].fov;
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
     photo.yaw -= event.movementX * perPixel;
@@ -823,7 +874,9 @@ window.addEventListener('keydown', (event) => {
   } else if (event.code === 'KeyR' && mode === 'scope') {
     recordObservation();
   } else if (event.code === 'Space' && mode === 'camera') {
-    toggleExposure();
+    if (photo.state === 'idle') startExposure();
+    else if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
+    else toast('这张已经拍完了，按 E 收起相机');
     event.preventDefault();
   } else if (mode === 'camera' && /^Digit[1-4]$/.test(event.code)) {
     applyLens(Number(event.code.slice(5)) - 1);
@@ -918,6 +971,18 @@ function animate(): void {
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
+  // 相机曝光独立于当前模式：人走开它也继续跑
+  if (photo.state === 'exposing') {
+    photo.elapsed += dt;
+    if (mode === 'camera') {
+      const progress = Math.min(1, photo.elapsed / LENSES[photo.lens].seconds);
+      sky?.setLimitMagnitude(6.2 + progress * 1.6);
+      sky?.setMilkyWayOpacity(Math.min(1, 0.8 + progress * 0.2));
+    }
+    if (photo.elapsed >= LENSES[photo.lens].seconds) completeExposure();
+  }
+  updateCameraStatus(dt);
+
   if (state.speed > 0) {
     state.time = new Date(state.time.getTime() + dt * state.speed * 1000);
   }
@@ -988,14 +1053,6 @@ function animate(): void {
     const fov = LENSES[photo.lens].fov;
     if (Math.abs(camera.fov - fov) > 1e-4) camera.fov = fov;
     camera.updateProjectionMatrix();
-
-    if (photo.exposing) {
-      photo.exposure += dt;
-      const progress = Math.min(1, photo.exposure / EXPOSURE_TARGET);
-      sky?.setLimitMagnitude(6.2 + progress * 1.6);
-      sky?.setMilkyWayOpacity(Math.min(1, 0.8 + progress * 0.2));
-      if (photo.exposure >= EXPOSURE_TARGET) finishExposure();
-    }
 
     updatePhotoHud(dt);
     nearby = null;

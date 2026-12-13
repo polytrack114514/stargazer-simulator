@@ -14,6 +14,8 @@ export interface World {
   cameraRig: THREE.Group;
   /** 换成另一台望远镜 */
   setTelescope(spec: TelescopeSpec): void;
+  /** 相机上方的红色指示：关 / 曝光中（呼吸）/ 拍完（常亮） */
+  setCameraAlert(mode: 'off' | 'busy' | 'ready'): void;
   /** 按装配进度显示部件：0 只有脚架，1 装上赤道仪与镜筒，2 支配重，3 装寻星镜 */
   setAssemblyStage(stage: number): void;
   update(elapsed: number): void;
@@ -261,6 +263,41 @@ export function buildWorld(): World {
   cameraRig.add(cameraBody);
   group.add(cameraRig);
 
+  // 相机上方的状态指示灯
+  const alertCanvas = document.createElement('canvas');
+  alertCanvas.width = 64;
+  alertCanvas.height = 64;
+  const alertCtx = alertCanvas.getContext('2d');
+  if (alertCtx) {
+    const gradient = alertCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gradient.addColorStop(0, 'rgba(255, 90, 70, 1)');
+    gradient.addColorStop(0.35, 'rgba(255, 60, 45, 0.8)');
+    gradient.addColorStop(0.7, 'rgba(220, 30, 20, 0.22)');
+    gradient.addColorStop(1, 'rgba(200, 20, 10, 0)');
+    alertCtx.fillStyle = gradient;
+    alertCtx.fillRect(0, 0, 64, 64);
+  }
+  const alertTexture = new THREE.CanvasTexture(alertCanvas);
+  alertTexture.colorSpace = THREE.SRGBColorSpace;
+
+  const alertMaterial = new THREE.SpriteMaterial({
+    map: alertTexture,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const alertSprite = new THREE.Sprite(alertMaterial);
+  alertSprite.position.set(6.4, 2.42, -3.4);
+  alertSprite.scale.setScalar(0.24);
+  alertSprite.visible = false;
+  group.add(alertSprite);
+
+  let alertMode: 'off' | 'busy' | 'ready' = 'off';
+  const setCameraAlert = (value: 'off' | 'busy' | 'ready'): void => {
+    alertMode = value;
+    alertSprite.visible = value !== 'off';
+  };
+
   const ambient = new THREE.AmbientLight(0x4a1c18, 0.7);
   group.add(ambient);
   const moonlight = new THREE.DirectionalLight(0x2e3c58, 0.35);
@@ -307,10 +344,19 @@ export function buildWorld(): World {
     headlamp,
     cameraRig,
     setTelescope,
+    setCameraAlert,
     setAssemblyStage,
     update(elapsed: number): void {
       // 灯火轻微摇曳，夜里看起来更真实
       lantern.intensity = 6.2 + Math.sin(elapsed * 7.3) * 0.35 + Math.sin(elapsed * 2.1) * 0.2;
+
+      if (alertMode === 'busy') {
+        alertMaterial.opacity = 0.22 + 0.2 * Math.sin(elapsed * 2.4);
+        alertSprite.scale.setScalar(0.2);
+      } else if (alertMode === 'ready') {
+        alertMaterial.opacity = 0.72 + 0.28 * Math.sin(elapsed * 5.4);
+        alertSprite.scale.setScalar(0.3);
+      }
     },
   };
 }

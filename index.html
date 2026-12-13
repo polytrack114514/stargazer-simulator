@@ -128,6 +128,41 @@
         text-transform: uppercase;
       }
 
+      #camera-status {
+        position: absolute;
+        top: 18px;
+        left: 18px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        background: rgba(12, 17, 26, 0.72);
+        border: 1px solid rgba(255, 120, 100, 0.3);
+        border-radius: 999px;
+        color: #ffb4a8;
+      }
+
+      #camera-status[hidden] { display: none; }
+
+      #camera-status .cs-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #ff4136;
+        box-shadow: 0 0 9px #ff4136;
+        animation: cs-pulse 1.3s ease-in-out infinite;
+      }
+
+      #camera-status.ready { color: #8fe3b4; border-color: rgba(143, 227, 180, 0.45); }
+      #camera-status.ready .cs-dot { background: #8fe3b4; box-shadow: 0 0 10px #8fe3b4; animation: none; }
+
+      @keyframes cs-pulse {
+        0%, 100% { opacity: 0.3; }
+        50% { opacity: 1; }
+      }
+
       #prompt {
         position: absolute;
         bottom: 76px;
@@ -529,6 +564,12 @@
 
       .scope-name { font-size: 13px; }
       .scope-type { font-size: 10px; color: var(--muted); }
+
+      .scope-bundle {
+        font-size: 10px;
+        color: rgba(143, 227, 180, 0.8);
+        letter-spacing: 0.02em;
+      }
 
       .scope-specs {
         display: grid;
@@ -994,6 +1035,10 @@
         <span id="mission-text">在公告板查看今晚的观测清单</span>
       </div>
       <div id="wallet"><span class="w-label">余额</span><span id="wallet-value">¥ 0</span></div>
+      <div id="camera-status" hidden>
+        <span class="cs-dot"></span>
+        <span id="camera-status-text">相机曝光中</span>
+      </div>
       <div id="crosshair"></div>
       <div id="toast"></div>
       <div id="prompt" hidden><kbd>E</kbd><span id="prompt-text"></span></div>
@@ -1032,7 +1077,7 @@
         </div>
         <div class="photo-progress"><div id="photo-fill"></div></div>
       </div>
-      <div class="photo-help">拖动鼠标取景 · 1–4 换镜头 · 空格 曝光 · E 退出</div>
+      <div class="photo-help">拖动鼠标取景 · 1–4 换镜头 · 空格 开始长曝光 · E 退出（曝光会继续）</div>
     </div>
 
     <div id="dialog" hidden>

@@ -16,13 +16,13 @@ export interface LaptopHandlers {
 }
 
 const TIP_BASE: Record<string, number> = {
-  星系: 900,
-  星云: 760,
-  星团: 520,
-  行星状星云: 700,
-  月球: 380,
-  恒星: 220,
-  星空照片: 480,
+  星系: 340,
+  星云: 290,
+  星团: 170,
+  行星状星云: 240,
+  月球: 110,
+  恒星: 60,
+  星空照片: 130,
 };
 
 function hash(text: string): number {
@@ -147,7 +147,11 @@ export class Laptop {
   private renderShop(): void {
     this.content.append(
       el('h3', 'laptop-title', '望远镜商店'),
-      el('p', 'laptop-note', '用社区打赏攒钱换镜子。口径决定极限星等与分辨率，焦距决定视场。'),
+      el(
+        'p',
+        'laptop-note',
+        '全部整套出售：三脚架（道布森为木底座）、赤道仪和镜筒一起带走。用社区打赏攒钱，别指望几张照片就能换一台。',
+      ),
     );
 
     const grid = el('div', 'shop-grid');
@@ -159,6 +163,12 @@ export class Laptop {
 
       const head = el('div', 'scope-head');
       head.append(el('strong', 'scope-name', spec.name), el('span', 'scope-type', typeLabel(spec.type)));
+
+      const bundle = el(
+        'span',
+        'scope-bundle',
+        spec.type === 'dob' ? '整套 · 木质底座 + 镜筒' : '整套 · 三脚架 + 赤道仪 + 镜筒',
+      );
 
       const specs = el('div', 'scope-specs');
       const rows: Array<[string, string]> = [
@@ -195,7 +205,7 @@ export class Laptop {
         });
       }
 
-      card.append(head, specs, desc, action);
+      card.append(head, bundle, specs, desc, action);
       grid.append(card);
     });
 
