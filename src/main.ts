@@ -177,6 +177,8 @@ let hasEntered = false;
 /** 装备间的进度 */
 const roomState = { opened: false, taken: false };
 
+const WALK_LIMIT = 7.15;
+
 const LENSES = [
   { mm: 8, fov: 112, label: '8 mm 全天', seconds: 30 },
   { mm: 25, fov: 51, label: '25 mm', seconds: 45 },
@@ -596,7 +598,7 @@ function enterScope(rig: Rig): void {
   crosshair.hidden = true;
   promptEl.hidden = true;
   deepSky?.setVisible(true);
-  sky?.setLimitMagnitude(6.4);
+  sky?.setLimitMagnitude(7.7);
   applyFlashlight();
   requestLock();
 }
@@ -608,7 +610,7 @@ function exitScope(): void {
   scopeEl.hidden = true;
   crosshair.hidden = false;
   deepSky?.setVisible(false);
-  sky?.setLimitMagnitude(6.2);
+  sky?.setLimitMagnitude(WALK_LIMIT);
 
   // 退出目镜时把视角转向刚才的观测方向，不至于一下子找不到北
   if (activeRig) {
@@ -655,7 +657,7 @@ function exitCamera(): void {
   world.cameraRig.visible = true;
   photoEl.hidden = true;
   crosshair.hidden = false;
-  sky?.setLimitMagnitude(6.2);
+  sky?.setLimitMagnitude(WALK_LIMIT);
   sky?.setMilkyWayOpacity(0.8);
   applyFlashlight();
 }
@@ -691,7 +693,7 @@ function completeExposure(): void {
 
   // 只有在相机取景里才需要把画面亮度调回来
   if (mode === 'camera') {
-    sky?.setLimitMagnitude(6.2);
+    sky?.setLimitMagnitude(WALK_LIMIT);
     sky?.setMilkyWayOpacity(0.8);
   }
 
@@ -1073,7 +1075,7 @@ function animate(): void {
     photo.elapsed += dt;
     if (mode === 'camera') {
       const progress = Math.min(1, photo.elapsed / exposureSeconds());
-      sky?.setLimitMagnitude(6.2 + progress * 1.6);
+      sky?.setLimitMagnitude(WALK_LIMIT + progress * 0.7);
       sky?.setMilkyWayOpacity(Math.min(1, 0.8 + progress * 0.2));
     }
     if (photo.elapsed >= exposureSeconds()) completeExposure();
@@ -1170,7 +1172,7 @@ async function init(): Promise<void> {
 
   sky = new SkyRenderer(stars);
   sky.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  sky.setLimitMagnitude(6.2);
+  sky.setLimitMagnitude(WALK_LIMIT);
   scene.add(sky.group);
 
   moon = new MoonRenderer();

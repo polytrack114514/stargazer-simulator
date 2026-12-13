@@ -60,13 +60,14 @@ function makeDomeTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const gradient = ctx.createLinearGradient(0, 0, 0, 512);
-    gradient.addColorStop(0, '#03050b');
-    gradient.addColorStop(0.3, '#05070f');
-    gradient.addColorStop(0.44, '#080c16');
-    gradient.addColorStop(0.492, '#111827');
-    gradient.addColorStop(0.52, '#151317');
-    gradient.addColorStop(0.64, '#0a0a0e');
-    gradient.addColorStop(1, '#050507');
+    gradient.addColorStop(0, '#04070e');
+    gradient.addColorStop(0.3, '#070c15');
+    gradient.addColorStop(0.44, '#0c1421');
+    gradient.addColorStop(0.492, '#172433');
+    gradient.addColorStop(0.52, '#181b1e');
+    gradient.addColorStop(0.62, '#0f1317');
+    gradient.addColorStop(0.74, '#0a0c10');
+    gradient.addColorStop(1, '#050608');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 2, 512);
   }
@@ -107,10 +108,12 @@ function makeHorizonGlowTexture(): THREE.CanvasTexture {
         base += strength * 0.8 * Math.exp(-(delta * delta) / (2 * spread * spread));
       }
       const alpha = Math.min(1, falloff * base);
+      // 大部分方向是暖色光污染，少数方向偏气辉的青绿
+      const hue = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(u * Math.PI * 2 + 1.1));
       const index = (y * width + x) * 4;
-      data[index] = 255;
-      data[index + 1] = 176;
-      data[index + 2] = 122;
+      data[index] = 255 * hue + 110 * (1 - hue);
+      data[index + 1] = 176 * hue + 205 * (1 - hue);
+      data[index + 2] = 122 * hue + 150 * (1 - hue);
       data[index + 3] = alpha * 255;
     }
   }
@@ -242,7 +245,92 @@ export function buildMilkyWayPoints(): THREE.Points {
     map: makeDotTexture(),
     vertexColors: true,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.78,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  return points;
+}
+
+/**
+ * 背景暗星：星表只到 6 等，肉眼到望远镜之间那一层暗星是程序生成的。
+ * 位置固定在天球赤道坐标系里，整组跟着天球旋转，不占 CPU。
+ */
+const FAINT_VERTEX_SHADER = /* glsl */ `
+  uniform float uPixelRatio;
+  uniform float uLimitMagnitude;
+
+  attribute float aMag;
+  attribute vec3 aColor;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    // 暗星层专门压缩 6–8 等这一段的动态范围，让星空看起来更密
+    float t = clamp((uLimitMagnitude - aMag) / 2.4, 0.0, 1.0);
+    float brightness = pow(t, 0.85);
+
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
+    float horizonFade = smoothstep(-0.04, 0.16, altitude);
+
+    vAlpha = brightness * horizonFade * 0.75;
+    vColor = aColor;
+    gl_PointSize = (0.9 + 1.7 * brightness) * uPixelRatio;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`;
+
+function buildFaintStars(count = 24_000): THREE.Points {
+  const positions = new Float32Array(count * 3);
+  const magnitudes = new Float32Array(count);
+  const colors = new Float32Array(count * 3);
+
+  let seed = 57_341;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+
+  for (let i = 0; i < count; i += 1) {
+    // 天球上均匀分布
+    const ra = random() * Math.PI * 2;
+    const sinDec = random() * 2 - 1;
+    const dec = Math.asin(sinDec);
+    const cosDec = Math.cos(dec);
+
+    const radius = SKY_RADIUS - 1;
+    positions[i * 3] = cosDec * Math.cos(ra) * radius;
+    positions[i * 3 + 1] = cosDec * Math.sin(ra) * radius;
+    positions[i * 3 + 2] = sinDec * radius;
+
+    // 越暗的星越多
+    magnitudes[i] = 5.9 + 2.0 * Math.pow(random(), 0.65);
+
+    const warmth = random();
+    const tint = 0.88 + random() * 0.12;
+    colors[i * 3] = (0.82 + warmth * 0.18) * tint;
+    colors[i * 3 + 1] = (0.86 + warmth * 0.08) * tint;
+    colors[i * 3 + 2] = (1.0 - warmth * 0.12) * tint;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aMag', new THREE.BufferAttribute(magnitudes, 1));
+  geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uPixelRatio: { value: 1 },
+      uLimitMagnitude: { value: 7 },
+    },
+    vertexShader: FAINT_VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -266,9 +354,16 @@ export class SkyRenderer {
   private readonly milkyWayPoints: THREE.Points;
   private readonly milkyWayGlow: THREE.Mesh;
 
+  private readonly faintStars = new THREE.Group();
+  private readonly faintPoints: THREE.Points;
+  private readonly faintMaterial: THREE.ShaderMaterial;
+
   private readonly e1 = new THREE.Vector3();
   private readonly e2 = new THREE.Vector3();
   private readonly e3 = new THREE.Vector3();
+  private readonly eqE1 = new THREE.Vector3();
+  private readonly eqE2 = new THREE.Vector3();
+  private readonly eqE3 = new THREE.Vector3();
   private readonly basis = new THREE.Matrix4();
 
   constructor(stars: Star[]) {
@@ -345,7 +440,7 @@ export class SkyRenderer {
       new THREE.MeshBasicMaterial({
         map: makeMilkyWayGlowTexture(),
         transparent: true,
-        opacity: 0.4,
+        opacity: 0.6,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.BackSide,
@@ -360,6 +455,12 @@ export class SkyRenderer {
     this.milkyWay.add(this.milkyWayGlow, this.milkyWayPoints);
     this.group.add(this.milkyWay);
 
+    // 程序生成的暗星层
+    this.faintPoints = buildFaintStars();
+    this.faintMaterial = this.faintPoints.material as THREE.ShaderMaterial;
+    this.faintStars.add(this.faintPoints);
+    this.group.add(this.faintStars);
+
     const points = new THREE.Points(this.geometry, this.material);
     points.frustumCulled = false;
     this.group.add(points);
@@ -369,18 +470,20 @@ export class SkyRenderer {
 
   setPixelRatio(ratio: number): void {
     this.material.uniforms.uPixelRatio.value = ratio;
+    this.faintMaterial.uniforms.uPixelRatio.value = ratio;
     (this.milkyWayPoints.material as THREE.PointsMaterial).size = 1.8 * ratio;
   }
 
   /** 当前观测设备能看到的极限星等。 */
   setLimitMagnitude(mag: number): void {
     this.material.uniforms.uLimitMagnitude.value = mag;
+    this.faintMaterial.uniforms.uLimitMagnitude.value = mag;
   }
 
   /** 银河的亮度，长曝光时逐渐显现。 */
   setMilkyWayOpacity(value: number): void {
-    (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.5;
-    (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.75;
+    (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75;
+    (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97;
   }
 
   /** 按观测时刻与地点重算每颗星的方位高度。 */
@@ -432,6 +535,28 @@ export class SkyRenderer {
     this.e2.crossVectors(this.e3, this.e1).normalize();
     this.basis.makeBasis(this.e1, this.e2, this.e3);
     this.milkyWay.quaternion.setFromRotationMatrix(this.basis);
+
+    // 暗星层按赤道坐标系摆放：+X 是春分点，+Z 是天北极
+    const eq0 = equatorialToHorizontal(0, 0, lst, latitude);
+    const eq90 = equatorialToHorizontal(90, 0, lst, latitude);
+    const ncp = equatorialToHorizontal(0, 90, lst, latitude);
+    this.eqE1.set(
+      Math.cos(eq0.altitude * DEG) * Math.sin(eq0.azimuth * DEG),
+      Math.sin(eq0.altitude * DEG),
+      -Math.cos(eq0.altitude * DEG) * Math.cos(eq0.azimuth * DEG),
+    );
+    this.eqE2.set(
+      Math.cos(eq90.altitude * DEG) * Math.sin(eq90.azimuth * DEG),
+      Math.sin(eq90.altitude * DEG),
+      -Math.cos(eq90.altitude * DEG) * Math.cos(eq90.azimuth * DEG),
+    );
+    this.eqE3.set(
+      Math.cos(ncp.altitude * DEG) * Math.sin(ncp.azimuth * DEG),
+      Math.sin(ncp.altitude * DEG),
+      -Math.cos(ncp.altitude * DEG) * Math.cos(ncp.azimuth * DEG),
+    );
+    this.basis.makeBasis(this.eqE1, this.eqE2, this.eqE3);
+    this.faintStars.quaternion.setFromRotationMatrix(this.basis);
   }
 }
 
