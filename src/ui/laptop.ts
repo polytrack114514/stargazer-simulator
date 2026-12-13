@@ -1,0 +1,265 @@
+import { TELESCOPES, typeLabel, type TelescopeSpec } from '../game/telescopes';
+import type { LogEntry, Session } from '../game/session';
+import { drawSketchCard } from './panels';
+
+export type LaptopApp = 'shop' | 'community';
+
+export interface LaptopHandlers {
+  /** 当前装在赤道仪上的望远镜 id */
+  getEquipped(): string;
+  /** 返回是否购买成功 */
+  onBuy(spec: TelescopeSpec): boolean;
+  onEquip(spec: TelescopeSpec): void;
+  /** 发布一条观测草图，返回获得的数据；已发布过返回 null */
+  onPublish(entry: LogEntry): { likes: number; tips: number } | null;
+  onClose(): void;
+}
+
+const TIP_BASE: Record<string, number> = {
+  星系: 900,
+  星云: 760,
+  星团: 520,
+  行星状星云: 700,
+  月球: 380,
+  恒星: 220,
+  星空照片: 480,
+};
+
+function hash(text: string): number {
+  let value = 2_166_136_261;
+  for (let i = 0; i < text.length; i += 1) {
+    value ^= text.charCodeAt(i);
+    value = Math.imul(value, 16_777_619);
+  }
+  return Math.abs(value);
+}
+
+/** 一条草图上传后大概能收到多少打赏（按 id 稳定，刷新也不会变） */
+export function tipFor(entry: LogEntry): number {
+  const base = TIP_BASE[entry.kind] ?? 110;
+  const jitter = (hash(entry.id) % 41) / 100;
+  return Math.round((base * (0.85 + jitter)) / 5) * 5;
+}
+
+export function likesFor(entry: LogEntry): number {
+  return 8 + (hash(entry.id) % 61);
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function money(value: number): string {
+  return `¥ ${value.toLocaleString('zh-CN')}`;
+}
+
+function formatDate(iso: string): string {
+  const date = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}.${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** 按 1 打开的笔记本电脑：商店 + 天文社区。 */
+export class Laptop {
+  readonly element: HTMLDivElement;
+
+  private readonly moneyLabel = el('span', 'laptop-money');
+  private readonly content = el('div', 'laptop-content');
+  private readonly dockButtons: HTMLButtonElement[] = [];
+  private app: LaptopApp = 'shop';
+  private open = false;
+
+  constructor(
+    private readonly session: Session,
+    private readonly handlers: LaptopHandlers,
+  ) {
+    this.element = el('div', 'laptop');
+    this.element.hidden = true;
+
+    const frame = el('div', 'laptop-frame');
+
+    const bar = el('div', 'laptop-bar');
+    bar.append(el('span', 'laptop-brand', 'STARGAZER OS'), this.moneyLabel);
+    const close = el('button', 'laptop-close', '×');
+    close.type = 'button';
+    close.addEventListener('click', () => this.close());
+    bar.append(close);
+
+    const main = el('div', 'laptop-main');
+    const dock = el('nav', 'laptop-dock');
+    const apps: Array<[LaptopApp, string]> = [
+      ['shop', '商店'],
+      ['community', '天文社区'],
+    ];
+    for (const [id, label] of apps) {
+      const button = el('button', 'dock-button', label);
+      button.type = 'button';
+      button.addEventListener('click', () => this.switchTo(id));
+      this.dockButtons.push(button);
+      dock.append(button);
+    }
+
+    main.append(dock, this.content);
+    frame.append(bar, main);
+    this.element.append(frame);
+  }
+
+  isOpen(): boolean {
+    return this.open;
+  }
+
+  openWith(app: LaptopApp = 'shop'): void {
+    this.app = app;
+    this.element.hidden = false;
+    this.open = true;
+    this.render();
+  }
+
+  close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.element.hidden = true;
+    this.handlers.onClose();
+  }
+
+  private switchTo(app: LaptopApp): void {
+    this.app = app;
+    this.render();
+  }
+
+  private render(): void {
+    this.moneyLabel.textContent = money(this.session.money);
+    this.dockButtons.forEach((button, index) => {
+      button.classList.toggle('active', (index === 0 ? 'shop' : 'community') === this.app);
+    });
+    this.content.replaceChildren();
+    if (this.app === 'shop') this.renderShop();
+    else this.renderCommunity();
+  }
+
+  private renderShop(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '望远镜商店'),
+      el('p', 'laptop-note', '用社区打赏攒钱换镜子。口径决定极限星等与分辨率，焦距决定视场。'),
+    );
+
+    const grid = el('div', 'shop-grid');
+    const equipped = this.handlers.getEquipped();
+
+    TELESCOPES.forEach((spec) => {
+      const owned = this.session.isOwned(spec.id);
+      const card = el('article', `scope-card${spec.id === equipped ? ' equipped' : ''}`);
+
+      const head = el('div', 'scope-head');
+      head.append(el('strong', 'scope-name', spec.name), el('span', 'scope-type', typeLabel(spec.type)));
+
+      const specs = el('div', 'scope-specs');
+      const rows: Array<[string, string]> = [
+        ['口径', `${spec.apertureMm} mm`],
+        ['焦距', `${spec.focalLengthMm} mm`],
+        ['焦比', `f/${(spec.focalLengthMm / spec.apertureMm).toFixed(1)}`],
+      ];
+      for (const [key, value] of rows) {
+        const row = el('div', 'scope-row');
+        row.append(el('span', undefined, key), el('span', undefined, value));
+        specs.append(row);
+      }
+
+      const desc = el('p', 'scope-desc', spec.description);
+
+      const action = el('button', 'scope-action');
+      action.type = 'button';
+      if (spec.id === equipped) {
+        action.textContent = '使用中';
+        action.disabled = true;
+      } else if (owned) {
+        action.textContent = '装备到赤道仪';
+        action.addEventListener('click', () => {
+          this.handlers.onEquip(spec);
+          this.render();
+        });
+      } else {
+        const affordable = this.session.money >= spec.price;
+        action.textContent = affordable ? `购买 ${money(spec.price)}` : `${money(spec.price)} · 余额不足`;
+        action.disabled = !affordable;
+        action.classList.toggle('buy', affordable);
+        action.addEventListener('click', () => {
+          if (this.handlers.onBuy(spec)) this.render();
+        });
+      }
+
+      card.append(head, specs, desc, action);
+      grid.append(card);
+    });
+
+    this.content.append(grid);
+  }
+
+  private renderCommunity(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '天文社区'),
+      el(
+        'p',
+        'laptop-note',
+        '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次。',
+      ),
+    );
+
+    if (this.session.entries.length === 0) {
+      this.content.append(
+        el('p', 'laptop-empty', '还没有观测记录。先去目镜里按 R 记录一个目标，再回来发帖。'),
+      );
+      return;
+    }
+
+    const list = el('div', 'post-list');
+    for (const entry of this.session.entries) {
+      const published = this.session.isPublished(entry.id);
+      const row = el('div', `post-row${published ? ' published' : ''}`);
+
+      const thumb = el('canvas', 'post-thumb');
+      drawSketchCard(thumb, entry);
+      thumb.style.width = '64px';
+      thumb.style.height = '82px';
+
+      const info = el('div', 'post-info');
+      info.append(
+        el('strong', undefined, entry.targetName),
+        el('span', 'post-meta', `${entry.kind} · ${formatDate(entry.isoTime)}`),
+      );
+
+      const action = el('button', 'post-action');
+      action.type = 'button';
+      if (published) {
+        action.textContent = `已发布 · ${likesFor(entry)} 赞`;
+        action.disabled = true;
+        action.classList.add('done');
+      } else {
+        action.textContent = `上传草图 · 预计 ${money(tipFor(entry))}`;
+        action.classList.add('buy');
+        action.addEventListener('click', () => {
+          const result = this.handlers.onPublish(entry);
+          if (result) {
+            action.textContent = `已发布 · ${result.likes} 赞`;
+            action.disabled = true;
+            action.classList.add('done');
+            action.classList.remove('buy');
+            row.classList.add('published');
+            this.moneyLabel.textContent = money(this.session.money);
+          }
+        });
+      }
+
+      row.append(thumb, info, action);
+      list.append(row);
+    }
+    this.content.append(list);
+  }
+}

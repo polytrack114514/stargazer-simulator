@@ -105,6 +105,29 @@
         text-transform: uppercase;
       }
 
+      #wallet {
+        position: absolute;
+        top: 18px;
+        right: 18px;
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        background: rgba(12, 17, 26, 0.72);
+        border: 1px solid var(--panel-border);
+        border-radius: 999px;
+        color: var(--good);
+      }
+
+      #wallet .w-label {
+        font-size: 10px;
+        letter-spacing: 0.1em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+
       #prompt {
         position: absolute;
         bottom: 76px;
@@ -361,6 +384,205 @@
       }
 
       #fade.on { opacity: 1; }
+
+      /* ------------------------------------------------------ 笔记本电脑 */
+
+      .laptop[hidden] { display: none; }
+
+      .laptop {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: rgba(3, 5, 9, 0.82);
+        backdrop-filter: blur(6px);
+      }
+
+      .laptop-frame {
+        width: min(980px, 100%);
+        height: min(640px, 100%);
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        background: #0a0f17;
+        border: 1px solid rgba(127, 178, 255, 0.28);
+        border-radius: 14px;
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.72), 0 0 0 10px rgba(18, 24, 34, 0.9);
+        overflow: hidden;
+      }
+
+      .laptop-bar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 14px;
+        background: #111a26;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .laptop-brand {
+        font-size: 10px;
+        letter-spacing: 0.22em;
+        color: var(--accent);
+      }
+
+      .laptop-money {
+        margin-left: auto;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--good);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .laptop-close {
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border-radius: 6px;
+        font-size: 15px;
+        line-height: 1;
+      }
+
+      .laptop-main {
+        display: grid;
+        grid-template-columns: 128px minmax(0, 1fr);
+        min-height: 0;
+      }
+
+      .laptop-dock {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 12px 10px;
+        background: #0c121b;
+        border-right: 1px solid rgba(255, 255, 255, 0.07);
+      }
+
+      .dock-button {
+        text-align: left;
+        padding: 9px 10px;
+        border-radius: 8px;
+        font-size: 12px;
+      }
+
+      .dock-button.active {
+        background: #1b2a40;
+        border-color: rgba(127, 178, 255, 0.5);
+        color: #d5e5ff;
+        font-weight: 600;
+      }
+
+      .laptop-content {
+        padding: 16px 18px 20px;
+        overflow-y: auto;
+        display: grid;
+        gap: 14px;
+        align-content: start;
+      }
+
+      .laptop-title { margin: 0; font-size: 15px; }
+
+      .laptop-note {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+
+      .laptop-empty {
+        margin: 0;
+        padding: 18px;
+        font-size: 12px;
+        color: var(--muted);
+        text-align: center;
+        border: 1px dashed var(--panel-border);
+        border-radius: 10px;
+      }
+
+      .shop-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+        gap: 10px;
+      }
+
+      .scope-card {
+        display: grid;
+        gap: 7px;
+        padding: 12px 13px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+      }
+
+      .scope-card.equipped {
+        border-color: rgba(127, 178, 255, 0.55);
+        background: rgba(127, 178, 255, 0.08);
+      }
+
+      .scope-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+      }
+
+      .scope-name { font-size: 13px; }
+      .scope-type { font-size: 10px; color: var(--muted); }
+
+      .scope-specs {
+        display: grid;
+        gap: 2px;
+        font-size: 11px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .scope-row { display: flex; justify-content: space-between; }
+      .scope-desc { margin: 0; font-size: 11px; line-height: 1.55; color: #9aa8bd; }
+      .scope-action { margin-top: 2px; padding: 7px 10px; font-size: 11px; }
+
+      .scope-action.buy {
+        background: linear-gradient(180deg, #4f8ff0, #2f6fd6);
+        border-color: #7fb2ff;
+        color: #fff;
+        font-weight: 600;
+      }
+
+      .post-list { display: grid; gap: 8px; }
+
+      .post-row {
+        display: grid;
+        grid-template-columns: 64px minmax(0, 1fr) auto;
+        gap: 12px;
+        align-items: center;
+        padding: 8px 10px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+      }
+
+      .post-row.published { border-color: rgba(143, 227, 180, 0.35); }
+
+      .post-thumb {
+        width: 64px;
+        height: 82px;
+        border-radius: 3px;
+      }
+
+      .post-info { display: grid; gap: 3px; min-width: 0; }
+      .post-info strong { font-size: 13px; }
+      .post-meta { font-size: 11px; color: var(--muted); }
+      .post-action { font-size: 11px; padding: 6px 10px; white-space: nowrap; }
+      .post-action.done { color: var(--good); }
+
+      .post-action.buy,
+      .chip.buy {
+        background: linear-gradient(180deg, #2f8f66, #1f6b4b);
+        border-color: #57b98d;
+        color: #fff;
+        font-weight: 600;
+      }
 
       /* ---------------------------------------------------------- 模态 */
 
@@ -771,6 +993,7 @@
         <span class="m-label">任务</span>
         <span id="mission-text">在公告板查看今晚的观测清单</span>
       </div>
+      <div id="wallet"><span class="w-label">余额</span><span id="wallet-value">¥ 0</span></div>
       <div id="crosshair"></div>
       <div id="toast"></div>
       <div id="prompt" hidden><kbd>E</kbd><span id="prompt-text"></span></div>
@@ -838,7 +1061,8 @@
           <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 走动　<kbd>Shift</kbd> 快走</li>
           <li><kbd>E</kbd> 交互 / 进出目镜　<kbd>Esc</kbd> 松开鼠标</li>
           <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
-          <li><kbd>1</kbd>–<kbd>4</kbd> 换镜头　<kbd>空格</kbd> 相机曝光</li>
+          <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）</li>
+          <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
         </ul>
       </div>
     </div>

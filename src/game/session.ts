@@ -56,7 +56,13 @@ const STORAGE_KEY = 'stargazer.log.v1';
 interface SavedState {
   entries: LogEntry[];
   completed: string[];
+  money?: number;
+  owned?: string[];
+  published?: string[];
 }
+
+/** 社团给的启动资金 */
+const STARTING_MONEY = 200;
 
 function createId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -65,6 +71,12 @@ function createId(): string {
 export class Session {
   entries: LogEntry[] = [];
   readonly completed = new Set<string>();
+  /** 账户余额，单位 ¥ */
+  money = STARTING_MONEY;
+  /** 已拥有的望远镜 id */
+  readonly owned = new Set<string>(['newton150']);
+  /** 已经上传到天文社区的日志 id */
+  readonly published = new Set<string>();
 
   constructor(private readonly storage: Storage | null = safeStorage()) {
     this.load();
@@ -78,6 +90,11 @@ export class Session {
       const parsed = JSON.parse(raw) as SavedState;
       this.entries = Array.isArray(parsed.entries) ? parsed.entries : [];
       for (const id of parsed.completed ?? []) this.completed.add(id);
+      if (typeof parsed.money === 'number' && Number.isFinite(parsed.money)) {
+        this.money = Math.max(0, parsed.money);
+      }
+      for (const id of parsed.owned ?? []) this.owned.add(id);
+      for (const id of parsed.published ?? []) this.published.add(id);
     } catch {
       // 存档损坏时直接忽略，不影响本次观测
       this.entries = [];
@@ -87,12 +104,50 @@ export class Session {
 
   private save(): void {
     if (!this.storage) return;
-    const payload: SavedState = { entries: this.entries, completed: [...this.completed] };
+    const payload: SavedState = {
+      entries: this.entries,
+      completed: [...this.completed],
+      money: this.money,
+      owned: [...this.owned],
+      published: [...this.published],
+    };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // 隐私模式下写入会失败，属于正常情况
     }
+  }
+
+  addMoney(amount: number): void {
+    this.money = Math.max(0, this.money + amount);
+    this.save();
+  }
+
+  spend(amount: number): boolean {
+    if (this.money < amount) return false;
+    this.money -= amount;
+    this.save();
+    return true;
+  }
+
+  ownTelescope(id: string): void {
+    this.owned.add(id);
+    this.save();
+  }
+
+  isOwned(id: string): boolean {
+    return this.owned.has(id);
+  }
+
+  publish(entryId: string): boolean {
+    if (this.published.has(entryId)) return false;
+    this.published.add(entryId);
+    this.save();
+    return true;
+  }
+
+  isPublished(entryId: string): boolean {
+    return this.published.has(entryId);
   }
 
   /** 完成一条任务，返回是否是新完成的。 */

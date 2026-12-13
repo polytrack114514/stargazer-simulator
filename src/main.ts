@@ -12,13 +12,18 @@ import { buildRoom, ROOM_POINTS } from './game/room';
 import {
   EYEPIECES,
   FINDER_FOV_DEG,
-  MAIN_OPTICS,
   TelescopeMount,
   altAzFromDirection,
   angleBetween,
   directionFromAltAz,
   directionToYawPitch,
 } from './game/telescope';
+import {
+  findTelescope,
+  typeLabel,
+  type TelescopeSpec,
+} from './game/telescopes';
+import { Laptop, likesFor, tipFor } from './ui/laptop';
 import { DEEP_SKY_IDS, TARGETS, findTarget, kindLabel, type SkyTarget } from './game/targets';
 import { MISSIONS, Session } from './game/session';
 import {
@@ -48,6 +53,7 @@ const promptEl = must<HTMLDivElement>('prompt');
 const promptText = must<HTMLSpanElement>('prompt-text');
 const toastEl = must<HTMLDivElement>('toast');
 const missionText = must<HTMLSpanElement>('mission-text');
+const walletValue = must<HTMLSpanElement>('wallet-value');
 const crosshair = must<HTMLDivElement>('crosshair');
 const scopeEl = must<HTMLDivElement>('scope');
 const scopeModeEl = must<HTMLSpanElement>('scope-mode');
@@ -90,7 +96,11 @@ player.setRectBounds(room.bounds);
 const mount = new TelescopeMount();
 const session = new Session();
 
-const assembly: AssemblyState = { setup: mount.setup, installed: false };
+const assembly: AssemblyState = {
+  setup: mount.setup,
+  installed: false,
+  telescopeLabel: '150 mm 反射镜筒',
+};
 
 /**
  * 默认观测时刻：七月的夏夜。这时银河最亮的一段（人马座方向）正挂在南天，
@@ -109,6 +119,7 @@ const state = {
   time: defaultObservingTime(),
   speed: 1,
   eyepieceMm: 25,
+  telescopeId: 'newton150',
 };
 
 let mode: 'walk' | 'scope' | 'camera' = 'walk';
@@ -162,13 +173,25 @@ function refreshMissionBanner(): void {
   missionText.textContent = next ? next.title : '今晚的清单全部完成，继续自由观测吧';
 }
 
+function refreshWallet(): void {
+  walletValue.textContent = `¥ ${session.money.toLocaleString('zh-CN')}`;
+}
+
 function currentEyepiece(): Eyepiece {
   return EYEPIECES.find((item) => item.focalLengthMm === state.eyepieceMm) ?? EYEPIECES[0];
 }
 
+function currentTelescope(): TelescopeSpec {
+  return findTelescope(state.telescopeId);
+}
+
+function currentOptics(): ReturnType<typeof resolveOptics> {
+  return resolveOptics(currentTelescope(), currentEyepiece());
+}
+
 function currentFov(): number {
   if (finderMode) return FINDER_FOV_DEG;
-  return resolveOptics(MAIN_OPTICS, currentEyepiece()).trueFovDeg;
+  return currentOptics().trueFovDeg;
 }
 
 function syncTelescopeStage(): void {
@@ -181,6 +204,49 @@ function syncTelescopeStage(): void {
   }
   world.setAssemblyStage(stage);
 }
+
+/** 换一台望远镜：模型换掉，镜筒要重新装、重新配平和校准；脚架还是平的。 */
+function equipTelescope(spec: TelescopeSpec): void {
+  state.telescopeId = spec.id;
+  world.setTelescope(spec);
+  assembly.installed = false;
+  assembly.telescopeLabel = `${spec.apertureMm} mm ${typeLabel(spec.type)}镜筒`;
+  const level = assembly.setup.level;
+  Object.assign(assembly.setup, { level, balance: 0, polar: 0, finder: 0 });
+  mount.refresh();
+  syncTelescopeStage();
+}
+
+const laptop = new Laptop(session, {
+  getEquipped: () => state.telescopeId,
+  onBuy(spec): boolean {
+    if (session.isOwned(spec.id)) return false;
+    if (!session.spend(spec.price)) return false;
+    session.ownTelescope(spec.id);
+    equipTelescope(spec);
+    refreshWallet();
+    toast(`买下 ${spec.name}，已装上赤道仪，需要重新装配校准`, true);
+    return true;
+  },
+  onEquip(spec): void {
+    if (!session.isOwned(spec.id)) return;
+    equipTelescope(spec);
+    toast(`换上 ${spec.name}，重新校准一遍再观测`);
+  },
+  onPublish(entry): { likes: number; tips: number } | null {
+    if (!session.publish(entry.id)) return null;
+    const tips = tipFor(entry);
+    const likes = likesFor(entry);
+    session.addMoney(tips);
+    refreshWallet();
+    toast(`《${entry.targetName}》收到 ${likes} 个赞，打赏 ${tips} 元`, true);
+    return { likes, tips };
+  },
+  onClose(): void {
+    updateStartOverlay();
+  },
+});
+document.body.append(laptop.element);
 
 /* ---------------------------------------------------------------- 天体工具 */
 
@@ -587,7 +653,8 @@ function recordObservation(): void {
     return;
   }
 
-  const optics = resolveOptics(MAIN_OPTICS, currentEyepiece());
+  const optics = currentOptics();
+  const telescope = currentTelescope();
   session.addEntry({
     targetId: best.target.id,
     targetName: best.target.name,
@@ -595,7 +662,7 @@ function recordObservation(): void {
     kind: kindLabel(best.target.kind),
     isoTime: state.time.toISOString(),
     site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
-    gear: `${MAIN_OPTICS.apertureMm} mm 反射镜 · ${state.eyepieceMm} mm 目镜 · ${optics.magnification.toFixed(0)}×`,
+    gear: `${telescope.apertureMm} mm ${typeLabel(telescope.type)} · ${state.eyepieceMm} mm 目镜 · ${optics.magnification.toFixed(0)}×`,
     magnitude: best.target.magnitude,
     note: `天体位于视场中心，与视野中心角距 ${best.distance.toFixed(2)}°。${best.target.description}`,
   });
@@ -618,7 +685,7 @@ function updateScopeHud(dt: number): void {
   if (scopeHudTimer > 0) return;
   scopeHudTimer = 0.1;
 
-  const optics = resolveOptics(MAIN_OPTICS, currentEyepiece());
+  const optics = currentOptics();
   scopeModeEl.textContent = finderMode ? '寻星镜' : `主镜 ${state.eyepieceMm} mm`;
   scopeMetaEl.textContent = finderMode
     ? '视场 6.00° · 粗对准用'
@@ -680,8 +747,26 @@ function requestLock(): void {
 
 function updateStartOverlay(): void {
   const locked = isLocked();
-  startOverlay.hidden = locked || isDialogOpen();
+  startOverlay.hidden = locked || isDialogOpen() || laptop.isOpen();
   resumeButton.textContent = hasEntered ? '继续观测' : '进入观测点';
+}
+
+function openLaptop(): void {
+  if (mode !== 'walk') return;
+  laptop.openWith('shop');
+  if (isLocked()) document.exitPointerLock();
+  promptEl.hidden = true;
+  nearby = null;
+}
+
+function closeLaptop(): void {
+  laptop.close();
+  updateStartOverlay();
+}
+
+function toggleLaptop(): void {
+  if (laptop.isOpen()) closeLaptop();
+  else openLaptop();
 }
 
 document.addEventListener('pointerlockchange', () => {
@@ -707,11 +792,20 @@ window.addEventListener('mousemove', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
-  if (event.code === 'Escape' && isDialogOpen()) {
-    closeDialog();
+  if (event.code === 'Escape') {
+    if (isDialogOpen()) {
+      closeDialog();
+      return;
+    }
+    if (laptop.isOpen()) {
+      closeLaptop();
+      return;
+    }
+  }
+  if (isDialogOpen() || laptop.isOpen() || event.repeat) {
+    if (event.code === 'Digit1' && laptop.isOpen()) closeLaptop();
     return;
   }
-  if (isDialogOpen() || event.repeat) return;
 
   keys.add(event.code);
 
@@ -733,6 +827,8 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   } else if (mode === 'camera' && /^Digit[1-4]$/.test(event.code)) {
     applyLens(Number(event.code.slice(5)) - 1);
+  } else if (event.code === 'Digit1' && mode === 'walk') {
+    toggleLaptop();
   }
 });
 
@@ -743,7 +839,7 @@ window.addEventListener('keyup', (event) => {
 window.addEventListener('blur', () => keys.clear());
 
 canvas.addEventListener('click', () => {
-  if (!isDialogOpen()) requestLock();
+  if (!isDialogOpen() && !laptop.isOpen()) requestLock();
 });
 
 resumeButton.addEventListener('click', () => {
@@ -763,6 +859,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-panel]').forEach((button) =>
 });
 
 function openSettings(): void {
+  const telescope = currentTelescope();
   openSettingsPanel(
     {
       latitude: state.latitude,
@@ -770,12 +867,11 @@ function openSettings(): void {
       time: state.time,
       speed: state.speed,
       eyepieceMm: state.eyepieceMm,
+      telescopeName: telescope.name,
+      apertureMm: telescope.apertureMm,
+      focalLengthMm: telescope.focalLengthMm,
     },
     {
-      onLocationChange(latitude, longitude): void {
-        state.latitude = latitude;
-        state.longitude = longitude;
-      },
       onTimeChange(date): void {
         state.time = date;
       },
@@ -940,6 +1036,7 @@ async function init(): Promise<void> {
   meteors.group.visible = false;
 
   refreshMissionBanner();
+  refreshWallet();
   updateStartOverlay();
   animate();
 

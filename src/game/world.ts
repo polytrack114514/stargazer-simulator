@@ -1,12 +1,6 @@
 import * as THREE from 'three';
 import type { BoxObstacle, Obstacle } from './player';
-
-export interface TelescopeParts {
-  mount: THREE.Object3D;
-  tube: THREE.Object3D;
-  counterweight: THREE.Object3D;
-  finder: THREE.Object3D;
-}
+import { buildTelescopeModel, STARTER_TELESCOPE, type TelescopeModelParts, type TelescopeSpec } from './telescopes';
 
 export interface World {
   group: THREE.Group;
@@ -14,11 +8,12 @@ export interface World {
   /** 房子这类矩形障碍 */
   boxes: BoxObstacle[];
   telescope: THREE.Group;
-  parts: TelescopeParts;
   /** 红光头灯，跟随玩家，模拟观星时保护暗适应的照明 */
   headlamp: THREE.PointLight;
   /** 三脚架上的相机，可以进入相机模式拍星野 */
   cameraRig: THREE.Group;
+  /** 换成另一台望远镜 */
+  setTelescope(spec: TelescopeSpec): void;
   /** 按装配进度显示部件：0 只有脚架，1 装上赤道仪与镜筒，2 支配重，3 装寻星镜 */
   setAssemblyStage(stage: number): void;
   update(elapsed: number): void;
@@ -26,8 +21,6 @@ export interface World {
 
 const METAL = new THREE.MeshStandardMaterial({ color: 0x2b3444, roughness: 0.55, metalness: 0.7 });
 const DARK_METAL = new THREE.MeshStandardMaterial({ color: 0x151b26, roughness: 0.7, metalness: 0.5 });
-const TUBE_PAINT = new THREE.MeshStandardMaterial({ color: 0xdfe6f2, roughness: 0.35, metalness: 0.25 });
-const BRASS = new THREE.MeshStandardMaterial({ color: 0xc08a3e, roughness: 0.4, metalness: 0.85 });
 const WOOD = new THREE.MeshStandardMaterial({ color: 0x513a26, roughness: 0.9 });
 
 /** 两点之间架一根圆柱，用来搭三脚架和支架。 */
@@ -44,91 +37,6 @@ function box(width: number, height: number, depth: number, material: THREE.Mater
   return new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
 }
 
-function buildTelescope(): { group: THREE.Group; parts: TelescopeParts } {
-  const group = new THREE.Group();
-
-  // 三脚架：三条腿从顶部圆盘张开到地面
-  const apex = new THREE.Vector3(0, 1.02, 0);
-  for (let i = 0; i < 3; i += 1) {
-    const angle = (i / 3) * Math.PI * 2 + Math.PI / 6;
-    const foot = new THREE.Vector3(Math.cos(angle) * 0.66, 0, Math.sin(angle) * 0.66);
-    group.add(strut(apex, foot, 0.028, METAL));
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.04, 10), DARK_METAL);
-    pad.position.copy(foot).setY(0.02);
-    group.add(pad);
-  }
-  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.05, 16), DARK_METAL);
-  head.position.set(0, 1.02, 0);
-  group.add(head);
-
-  // 赤道仪本体
-  const mount = new THREE.Group();
-  const body = box(0.16, 0.2, 0.14, METAL);
-  body.position.set(0, 1.16, 0);
-  mount.add(body);
-  const polarAxis = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.26, 12), METAL);
-  polarAxis.position.set(0, 1.22, -0.02);
-  polarAxis.rotation.x = THREE.MathUtils.degToRad(32);
-  mount.add(polarAxis);
-  const saddle = box(0.13, 0.07, 0.2, DARK_METAL);
-  saddle.position.set(0, 1.28, 0);
-  mount.add(saddle);
-  group.add(mount);
-
-  // 主镜筒
-  const tube = new THREE.Group();
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.86, 24), TUBE_PAINT);
-  barrel.rotation.x = Math.PI / 2;
-  barrel.position.set(0, 1.34, 0.02);
-  tube.add(barrel);
-  const dewShield = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.122, 0.06, 24), DARK_METAL);
-  dewShield.rotation.x = Math.PI / 2;
-  dewShield.position.set(0, 1.34, -0.44);
-  tube.add(dewShield);
-  // 镜筒中段的两只抱箍
-  for (const z of [-0.16, 0.18]) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.014, 8, 24), DARK_METAL);
-    ring.position.set(0, 1.34, z);
-    tube.add(ring);
-  }
-  // 调焦座与目镜
-  const focuser = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.14, 12), DARK_METAL);
-  focuser.rotation.x = Math.PI / 2;
-  focuser.position.set(0, 1.34, 0.5);
-  tube.add(focuser);
-  const eyepiece = new THREE.Mesh(new THREE.CylinderGeometry(0.041, 0.041, 0.08, 12), BRASS);
-  eyepiece.rotation.x = Math.PI / 2;
-  eyepiece.position.set(0, 1.34, 0.6);
-  tube.add(eyepiece);
-  group.add(tube);
-
-  // 配重
-  const counterweight = new THREE.Group();
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.34, 8), METAL);
-  bar.position.set(0, 1.05, 0.0);
-  bar.rotation.x = THREE.MathUtils.degToRad(32);
-  counterweight.add(bar);
-  const weight = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.07, 16), DARK_METAL);
-  weight.position.set(0, 0.9, 0.14);
-  weight.rotation.x = THREE.MathUtils.degToRad(32);
-  counterweight.add(weight);
-  group.add(counterweight);
-
-  // 寻星镜
-  const finder = new THREE.Group();
-  const finderBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.26, 12), DARK_METAL);
-  finderBarrel.rotation.x = Math.PI / 2;
-  finderBarrel.position.set(0.1, 1.46, -0.05);
-  finder.add(finderBarrel);
-  for (const z of [-0.16, 0.06]) {
-    const bracket = box(0.05, 0.12, 0.02, METAL);
-    bracket.position.set(0.1, 1.4, z);
-    finder.add(bracket);
-  }
-  group.add(finder);
-
-  return { group, parts: { mount, tube, counterweight, finder } };
-}
 
 /** 远处山脊剪影，让地平线不是一条死板的直线。 */
 function buildRidge(radius: number, baseHeight: number, color: number): THREE.Mesh {
@@ -191,8 +99,20 @@ export function buildWorld(): World {
   pad.position.y = 0.002;
   group.add(pad);
 
-  const { group: telescope, parts } = buildTelescope();
+  const telescope = new THREE.Group();
+  const initialModel = buildTelescopeModel(STARTER_TELESCOPE);
+  let parts: TelescopeModelParts = initialModel.parts;
+  telescope.add(initialModel.group);
   group.add(telescope);
+
+  let assemblyStage = 0;
+  const applyStage = (): void => {
+    parts.mount.visible = assemblyStage >= 1;
+    parts.tube.visible = assemblyStage >= 1;
+    parts.counterweight.visible = assemblyStage >= 2;
+    parts.finder.visible = assemblyStage >= 3;
+  };
+  applyStage();
 
   // 星图桌
   const table = new THREE.Group();
@@ -361,21 +281,32 @@ export function buildWorld(): World {
   const boxes: BoxObstacle[] = [{ minX: -11.2, maxX: -6.0, minZ: 6.0, maxZ: 10.4 }];
 
   const setAssemblyStage = (stage: number): void => {
-    parts.mount.visible = stage >= 1;
-    parts.tube.visible = stage >= 1;
-    parts.counterweight.visible = stage >= 2;
-    parts.finder.visible = stage >= 3;
+    assemblyStage = stage;
+    applyStage();
   };
-  setAssemblyStage(0);
+
+  const setTelescope = (spec: TelescopeSpec): void => {
+    for (const child of [...telescope.children]) {
+      telescope.remove(child);
+      child.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+      });
+    }
+    const model = buildTelescopeModel(spec);
+    parts = model.parts;
+    telescope.add(model.group);
+    applyStage();
+  };
 
   return {
     group,
     obstacles,
     boxes,
     telescope,
-    parts,
     headlamp,
     cameraRig,
+    setTelescope,
     setAssemblyStage,
     update(elapsed: number): void {
       // 灯火轻微摇曳，夜里看起来更真实

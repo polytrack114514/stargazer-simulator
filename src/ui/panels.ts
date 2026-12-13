@@ -3,7 +3,7 @@ import { CONSTELLATIONS } from '../core/constellations';
 import { resolveOptics } from '../core/optics';
 import type { Star } from '../core/catalog';
 import { MISSIONS, type LogEntry, type Session } from '../game/session';
-import { MAIN_OPTICS, EYEPIECES, type Setup } from '../game/telescope';
+import { EYEPIECES, type Setup } from '../game/telescope';
 import { kindLabel, type SkyTarget } from '../game/targets';
 import { AlignmentGame } from './alignment';
 
@@ -79,10 +79,13 @@ export interface SettingsState {
   time: Date;
   speed: number;
   eyepieceMm: number;
+  /** 当前望远镜的显示信息 */
+  telescopeName: string;
+  apertureMm: number;
+  focalLengthMm: number;
 }
 
 export interface SettingsHandlers {
-  onLocationChange(latitude: number, longitude: number): void;
   onTimeChange(date: Date): void;
   onSpeedChange(speed: number): void;
   onEyepieceChange(focalLengthMm: number): void;
@@ -92,7 +95,7 @@ export interface SettingsHandlers {
 export function openSettingsPanel(state: SettingsState, handlers: SettingsHandlers): void {
   openDialog('观测设置', (body) => {
     const site = element('section', 'field-group');
-    site.append(element('h3', undefined, '观测点'));
+    site.append(element('h3', undefined, '观测点（已锁定）'));
 
     const row = element('div', 'field-row');
     const latLabel = element('label', undefined, '纬度 °');
@@ -100,6 +103,7 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     latInput.type = 'number';
     latInput.step = '0.01';
     latInput.value = state.latitude.toFixed(2);
+    latInput.disabled = true;
     latLabel.append(latInput);
 
     const lonLabel = element('label', undefined, '经度 °');
@@ -107,18 +111,14 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     lonInput.type = 'number';
     lonInput.step = '0.01';
     lonInput.value = state.longitude.toFixed(2);
+    lonInput.disabled = true;
     lonLabel.append(lonInput);
 
     row.append(latLabel, lonLabel);
     site.append(row);
-
-    const updateLocation = () => {
-      const lat = Math.max(-89, Math.min(89, Number(latInput.value) || 0));
-      const lon = Math.max(-180, Math.min(180, Number(lonInput.value) || 0));
-      handlers.onLocationChange(lat, lon);
-    };
-    latInput.addEventListener('change', updateLocation);
-    lonInput.addEventListener('change', updateLocation);
+    site.append(
+      element('p', 'muted', '社团固定站点：云南丽江高美古（26.70°N, 100.03°E）。这一作暂时不能改观测点。'),
+    );
 
     const time = element('section', 'field-group');
     time.append(element('h3', undefined, '观测时间'));
@@ -169,8 +169,12 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     time.append(nowButton);
 
     const optics = element('section', 'field-group');
-    optics.append(element('h3', undefined, '设备'));
-    const gear = element('p', 'muted', '口径 150 mm · 焦距 1200 mm 反射式望远镜');
+    optics.append(element('h3', undefined, '望远镜'));
+    const gear = element(
+      'p',
+      'muted',
+      `${state.telescopeName} · 口径 ${state.apertureMm} mm · 焦距 ${state.focalLengthMm} mm`,
+    );
     optics.append(gear);
 
     const eyepieceRow = element('div', 'chip-row');
@@ -178,7 +182,10 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     const readout = element('p', 'readout-line', '');
     const syncOptics = () => {
       const eyepiece = EYEPIECES.find((item) => item.focalLengthMm === state.eyepieceMm) ?? EYEPIECES[0];
-      const result = resolveOptics(MAIN_OPTICS, eyepiece);
+      const result = resolveOptics(
+        { apertureMm: state.apertureMm, focalLengthMm: state.focalLengthMm },
+        eyepiece,
+      );
       readout.textContent = `${result.magnification.toFixed(0)}× · 视场 ${result.trueFovDeg.toFixed(2)}° · 出瞳 ${result.exitPupilMm.toFixed(1)} mm · 极限星等 ${result.limitingMagnitude.toFixed(1)}`;
       eyepieceButtons.forEach((button, index) => {
         button.classList.toggle('active', EYEPIECES[index].focalLengthMm === state.eyepieceMm);
@@ -459,6 +466,8 @@ export function openLogPanel(session: Session): void {
 export interface AssemblyState {
   setup: Setup;
   installed: boolean;
+  /** 当前待安装的镜筒名称，例如 "150 mm 反射镜筒" */
+  telescopeLabel: string;
 }
 
 export interface AssemblyHandlers {
@@ -562,7 +571,7 @@ export function openAssemblyPanel(state: AssemblyState, handlers: AssemblyHandle
           element(
             'p',
             'muted',
-            '把赤道仪本体装到三脚架顶盘上，再把 150 mm 反射镜筒卡进燕尾槽。',
+            `把赤道仪本体装到三脚架顶盘上，再把${state.telescopeLabel}卡进燕尾槽。`,
           ),
         );
         const button = element('button', 'chip wide', state.installed ? '已安装' : '安装赤道仪与镜筒');
