@@ -13,6 +13,8 @@ export interface World {
   obstacles: Obstacle[];
   telescope: THREE.Group;
   parts: TelescopeParts;
+  /** 红光头灯，跟随玩家，模拟观星时保护暗适应的照明 */
+  headlamp: THREE.PointLight;
   /** 按装配进度显示部件：0 只有脚架，1 装上赤道仪与镜筒，2 支配重，3 装寻星镜 */
   setAssemblyStage(stage: number): void;
   update(elapsed: number): void;
@@ -124,6 +126,43 @@ function buildTelescope(): { group: THREE.Group; parts: TelescopeParts } {
   return { group, parts: { mount, tube, counterweight, finder } };
 }
 
+/** 远处山脊剪影，让地平线不是一条死板的直线。 */
+function buildRidge(radius: number, baseHeight: number, color: number): THREE.Mesh {
+  const segments = 220;
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i += 1) {
+    const angle = (i / segments) * Math.PI * 2;
+    const x = Math.sin(angle) * radius;
+    const z = -Math.cos(angle) * radius;
+    const jagged =
+      0.55 * Math.abs(Math.sin(angle * 3.1 + 0.4)) +
+      0.3 * Math.abs(Math.sin(angle * 7.7 + 1.3)) +
+      0.15 * Math.abs(Math.sin(angle * 13.3 + 2.1));
+    const height = baseHeight * (0.35 + jagged);
+    positions.push(x, -0.5, z, x, height, z);
+  }
+
+  for (let i = 0; i < segments; i += 1) {
+    const a = i * 2;
+    const b = i * 2 + 1;
+    const c = (i + 1) * 2;
+    const d = (i + 1) * 2 + 1;
+    indices.push(a, c, b, b, c, d);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  const mesh = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
+  );
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 /** 观测点：地面、望远镜、星图桌、社团公告板、观测笔记本。 */
 export function buildWorld(): World {
   const group = new THREE.Group();
@@ -134,6 +173,10 @@ export function buildWorld(): World {
   );
   ground.rotation.x = -Math.PI / 2;
   group.add(ground);
+
+  // 两层山脊，远的更暗，形成剪影层次
+  group.add(buildRidge(54, 4.6, 0x070b13));
+  group.add(buildRidge(40, 2.2, 0x0a1018));
 
   // 站台，让玩家有个中心感和边界暗示
   const pad = new THREE.Mesh(
@@ -162,17 +205,17 @@ export function buildWorld(): World {
   }
   const chart = new THREE.Mesh(
     new THREE.PlaneGeometry(1.1, 0.72),
-    new THREE.MeshBasicMaterial({ color: 0x2f4a70, transparent: true, opacity: 0.85 }),
+    new THREE.MeshBasicMaterial({ color: 0x6a5a50, transparent: true, opacity: 0.9 }),
   );
   chart.rotation.x = -Math.PI / 2;
   chart.position.set(0, 0.805, 0);
   table.add(chart);
-  const lantern = new THREE.PointLight(0xffb066, 4.5, 7, 2);
+  const lantern = new THREE.PointLight(0xff3b2f, 6.5, 8, 2);
   lantern.position.set(0.35, 1.05, -0.2);
   table.add(lantern);
   const lanternBody = new THREE.Mesh(
     new THREE.SphereGeometry(0.06, 12, 10),
-    new THREE.MeshBasicMaterial({ color: 0xffcf8f }),
+    new THREE.MeshBasicMaterial({ color: 0xff5a48 }),
   );
   lanternBody.position.copy(lantern.position);
   table.add(lanternBody);
@@ -193,13 +236,13 @@ export function buildWorld(): World {
   for (let i = 0; i < 3; i += 1) {
     const paper = new THREE.Mesh(
       new THREE.PlaneGeometry(0.34, 0.24),
-      new THREE.MeshBasicMaterial({ color: 0xbcc6d8 }),
+      new THREE.MeshBasicMaterial({ color: 0x7a6a5e }),
     );
     paper.position.set(-0.44 + i * 0.44, 1.36 + (i % 2) * 0.16 - 0.08, 0.055);
     paper.rotation.z = (i - 1) * 0.05;
     board.add(paper);
   }
-  const boardLight = new THREE.PointLight(0x9fc4ff, 2.2, 6, 2);
+  const boardLight = new THREE.PointLight(0xff4a38, 2.6, 6, 2);
   boardLight.position.set(0, 2.15, 0.5);
   board.add(boardLight);
   group.add(board);
@@ -240,11 +283,16 @@ export function buildWorld(): World {
     group.add(rock);
   }
 
-  const ambient = new THREE.AmbientLight(0x334466, 0.55);
+  const ambient = new THREE.AmbientLight(0x4a1c18, 0.7);
   group.add(ambient);
-  const moonlight = new THREE.DirectionalLight(0x8fa8d8, 0.5);
+  const moonlight = new THREE.DirectionalLight(0x2e3c58, 0.35);
   moonlight.position.set(-30, 40, -20);
   group.add(moonlight);
+
+  // 观星用的红光头灯，位置由主循环跟随相机更新
+  const headlamp = new THREE.PointLight(0xff4136, 4.2, 9, 2);
+  headlamp.position.set(0, 1.7, 5);
+  group.add(headlamp);
 
   const obstacles: Obstacle[] = [
     { x: 0, z: 0, radius: 1.0 },
@@ -266,10 +314,11 @@ export function buildWorld(): World {
     obstacles,
     telescope,
     parts,
+    headlamp,
     setAssemblyStage,
     update(elapsed: number): void {
       // 灯火轻微摇曳，夜里看起来更真实
-      lantern.intensity = 4.2 + Math.sin(elapsed * 7.3) * 0.25 + Math.sin(elapsed * 2.1) * 0.15;
+      lantern.intensity = 6.2 + Math.sin(elapsed * 7.3) * 0.35 + Math.sin(elapsed * 2.1) * 0.2;
     },
   };
 }

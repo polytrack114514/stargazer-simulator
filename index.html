@@ -172,35 +172,57 @@
           inset 0 0 0 2px rgba(180, 210, 255, 0.12);
       }
 
+      .scope-rim {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(78vmin, 780px);
+        aspect-ratio: 1 / 1;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        border: 22px solid #03050a;
+        box-shadow:
+          inset 0 0 0 2px rgba(150, 175, 210, 0.16),
+          inset 0 0 46px 16px rgba(0, 0, 0, 0.88),
+          0 0 0 2px rgba(130, 155, 190, 0.09);
+      }
+
+      .scope-crosshair {
+        position: absolute;
+        inset: 0;
+        transform: rotate(3.2deg);
+      }
+
       .scope-crosshair span {
         position: absolute;
-        background: rgba(220, 232, 255, 0.18);
       }
 
       .scope-crosshair .ch-h {
         left: 50%;
         top: 50%;
-        width: min(30vmin, 300px);
+        width: min(27vmin, 270px);
         height: 1px;
         transform: translate(-50%, -50%);
+        background: linear-gradient(
+          90deg,
+          rgba(255, 72, 58, 0.6) 0 41%,
+          transparent 41% 59%,
+          rgba(255, 72, 58, 0.6) 59% 100%
+        );
       }
 
       .scope-crosshair .ch-v {
         left: 50%;
         top: 50%;
         width: 1px;
-        height: min(30vmin, 300px);
+        height: min(27vmin, 270px);
         transform: translate(-50%, -50%);
-      }
-
-      .scope-crosshair .ch-dot {
-        left: 50%;
-        top: 50%;
-        width: 3px;
-        height: 3px;
-        border-radius: 50%;
-        transform: translate(-50%, -50%);
-        background: rgba(255, 255, 255, 0.45);
+        background: linear-gradient(
+          180deg,
+          rgba(255, 72, 58, 0.6) 0 41%,
+          transparent 41% 59%,
+          rgba(255, 72, 58, 0.6) 59% 100%
+        );
       }
 
       .scope-bar {
@@ -384,19 +406,53 @@
 
       /* ------------------------------------------------------- 日志 */
 
-      .log-list { display: grid; gap: 10px; }
-
-      .log-row {
-        padding: 10px 12px;
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid var(--panel-border);
-        border-radius: 9px;
+      .sketch-board {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 16px 14px;
+        padding: 18px 16px 22px;
+        background:
+          repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.02) 0 2px, transparent 2px 4px),
+          #6d4026;
+        border: 6px solid #4a2a17;
+        border-radius: 10px;
+        box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.5);
       }
 
-      .log-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-      .log-time { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-      .log-row p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; }
-      .log-note { color: #cfd8e8; }
+      .sketch-card {
+        position: relative;
+        display: grid;
+        justify-items: center;
+        padding: 8px 6px 6px;
+        background: #e0d9c4;
+        border-radius: 2px;
+        box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
+      }
+
+      .sketch-pin {
+        position: absolute;
+        top: 3px;
+        left: 50%;
+        width: 7px;
+        height: 7px;
+        margin-left: -3.5px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #ffd9a0, #8a5a2a);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+      }
+
+      .sketch-canvas { display: block; }
+
+      .sketch-note {
+        margin: 6px 0 0;
+        font-size: 10px;
+        line-height: 1.4;
+        color: #5c5240;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
 
       /* ------------------------------------------------------- 装配 */
 
@@ -514,7 +570,8 @@
         max-width: 420px;
         height: auto;
         aspect-ratio: 1 / 1;
-        border-radius: 50%;
+        border-radius: 3px;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
       }
 
       .target-list { display: grid; gap: 6px; }
@@ -621,10 +678,10 @@
 
     <div id="scope" hidden>
       <div class="scope-vignette"></div>
+      <div class="scope-rim"></div>
       <div class="scope-crosshair">
         <span class="ch-h"></span>
         <span class="ch-v"></span>
-        <span class="ch-dot"></span>
       </div>
       <div class="scope-bar">
         <div class="scope-line"><span id="scope-mode">主镜</span><span id="scope-title">自由观测</span></div>

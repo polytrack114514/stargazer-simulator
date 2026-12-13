@@ -89,6 +89,8 @@ export class MoonRenderer {
       new THREE.SphereGeometry(1, 48, 32),
       new THREE.MeshLambertMaterial({ map: makeMoonTexture() }),
     );
+    // 月球单独放在 layer 1，让它的"阳光"只照亮月面，不污染地面场景
+    this.mesh.layers.set(1);
     this.group.add(this.mesh);
 
     this.glow = new THREE.Sprite(
@@ -102,6 +104,7 @@ export class MoonRenderer {
     this.group.add(this.glow);
 
     this.group.add(this.sunlight);
+    this.sunlight.layers.set(1);
     this.group.add(this.sunlight.target);
   }
 
@@ -128,10 +131,10 @@ export class MoonRenderer {
 }
 
 const DEEP_SKY_COLORS: Record<string, string> = {
-  galaxy: '#cfd8ef',
-  nebula: '#e07a8c',
-  cluster: '#c9dcff',
-  planetary: '#7fe0c8',
+  galaxy: '#b9c0cf',
+  nebula: '#c9a4ab',
+  cluster: '#c6cfdd',
+  planetary: '#a8c8c0',
 };
 
 /** 深空天体用的贴图：一圈一圈的模糊光斑，按类型画成不同形状。 */
@@ -150,10 +153,10 @@ function makeDeepSkyTexture(kind: SkyTarget['kind'], seed: number): THREE.Canvas
       ctx.translate(center, center);
       ctx.rotate(-0.5);
       const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, center);
-      gradient.addColorStop(0, 'rgba(255, 252, 240, 0.95)');
-      gradient.addColorStop(0.25, 'rgba(225, 226, 235, 0.55)');
-      gradient.addColorStop(0.6, 'rgba(185, 200, 235, 0.18)');
-      gradient.addColorStop(1, 'rgba(150, 175, 225, 0)');
+      gradient.addColorStop(0, 'rgba(226, 230, 238, 0.6)');
+      gradient.addColorStop(0.25, 'rgba(190, 198, 214, 0.3)');
+      gradient.addColorStop(0.6, 'rgba(160, 172, 200, 0.1)');
+      gradient.addColorStop(1, 'rgba(140, 155, 190, 0)');
       ctx.fillStyle = gradient;
       ctx.scale(1, 0.5);
       ctx.beginPath();
@@ -168,7 +171,7 @@ function makeDeepSkyTexture(kind: SkyTarget['kind'], seed: number): THREE.Canvas
         const y = center + Math.sin(angle) * distance;
         const dot = 0.6 + random() * 1.6;
         ctx.fillStyle = color;
-        ctx.globalAlpha = 0.25 + random() * 0.65;
+        ctx.globalAlpha = 0.2 + random() * 0.45;
         ctx.beginPath();
         ctx.arc(x, y, dot, 0, Math.PI * 2);
         ctx.fill();
@@ -176,33 +179,33 @@ function makeDeepSkyTexture(kind: SkyTarget['kind'], seed: number): THREE.Canvas
       ctx.globalAlpha = 1;
     } else if (kind === 'planetary') {
       ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = size * 0.14;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = size * 0.12;
       ctx.beginPath();
       ctx.arc(center, center, center * 0.55, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.globalAlpha = 0.3;
+      ctx.globalAlpha = 0.18;
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(center, center, center * 0.42, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
     } else {
-      // 星云：几团互相叠压的红色/粉色气体
+      // 星云：几团互相叠压的气体，目视观测时其实非常暗
       for (let i = 0; i < 7; i += 1) {
         const x = center + (random() - 0.5) * size * 0.5;
         const y = center + (random() - 0.5) * size * 0.5;
         const radius = size * (0.12 + random() * 0.22);
         const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
-        gradient.addColorStop(0, 'rgba(255, 190, 185, 0.5)');
-        gradient.addColorStop(0.4, 'rgba(225, 110, 130, 0.22)');
-        gradient.addColorStop(1, 'rgba(170, 60, 90, 0)');
+        gradient.addColorStop(0, 'rgba(228, 196, 200, 0.3)');
+        gradient.addColorStop(0.4, 'rgba(196, 148, 158, 0.14)');
+        gradient.addColorStop(1, 'rgba(150, 110, 130, 0)');
         ctx.fillStyle = gradient;
         ctx.fillRect(0, 0, size, size);
       }
       // 星云里嵌着的几颗亮星
       for (let i = 0; i < 5; i += 1) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
         ctx.beginPath();
         ctx.arc(center + (random() - 0.5) * size * 0.4, center + (random() - 0.5) * size * 0.4, 1.4, 0, Math.PI * 2);
         ctx.fill();
@@ -224,7 +227,7 @@ export class DeepSkyRenderer {
           new THREE.SpriteMaterial({
             map: makeDeepSkyTexture(target.kind, 1013 + index * 37),
             transparent: true,
-            opacity: 0.9,
+            opacity: 0.62,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           }),

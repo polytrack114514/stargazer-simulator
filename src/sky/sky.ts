@@ -4,6 +4,68 @@ import { colorFromBv, type Star } from '../core/catalog';
 
 const SKY_RADIUS = 100;
 
+/** 银河北极的 J2000 赤道坐标，用来把银河光带摆到正确的方向 */
+const GALACTIC_POLE = { ra: 192.85948, dec: 27.12825 };
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * 程序化银河：一条沿球面赤道分布的光带，带明暗团块和暗尘带。
+ * 生成一次贴图，之后只靠球体旋转跟随天球。
+ */
+function makeMilkyWayTexture(): THREE.CanvasTexture {
+  const width = 1024;
+  const height = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  if (!ctx) return texture;
+
+  const image = ctx.createImageData(width, height);
+  const data = image.data;
+  const hash = (x: number, y: number): number => {
+    const n = Math.sin(x * 12.9898 + y * 78.233) * 43_758.5453;
+    return n - Math.floor(n);
+  };
+
+  for (let y = 0; y < height; y += 1) {
+    const latitude = (0.5 - (y + 0.5) / height) * Math.PI;
+    for (let x = 0; x < width; x += 1) {
+      const longitude = (x / width) * Math.PI * 2;
+
+      // 光带中心在银纬方向上缓慢起伏
+      const center = 0.09 * Math.sin(longitude * 2 + 0.6) + 0.05 * Math.sin(longitude * 3.3 - 1.1);
+      const offset = latitude - center;
+      const widthScale = 0.085 + 0.035 * Math.sin(longitude * 1.7);
+      let intensity = Math.exp(-(offset * offset) / (2 * widthScale * widthScale));
+
+      // 沿银经分布的亮团与暗区
+      const clumps = 0.5 + 0.5 * Math.sin(longitude * 2.3 + 1) * Math.sin(longitude * 5.1 + 2.2);
+      intensity *= 0.42 + 0.58 * clumps;
+
+      // 暗尘带：在银道面稍偏南的地方挖一道缝
+      const rift = Math.exp(-Math.pow((offset - 0.035) / 0.022, 2)) * (0.4 + 0.3 * Math.sin(longitude * 2 + 2));
+      intensity = Math.max(0, intensity - rift * 0.7);
+
+      // 未分辨恒星带来的颗粒感
+      intensity *= 0.5 + 0.8 * hash(x, y);
+
+      const alpha = Math.min(1, intensity) * 0.6;
+      const index = (y * width + x) * 4;
+      data[index] = 212;
+      data[index + 1] = 221;
+      data[index + 2] = 245;
+      data[index + 3] = alpha * 255;
+    }
+  }
+
+  ctx.putImageData(image, 0, 0);
+  return texture;
+}
+
 const VERTEX_SHADER = /* glsl */ `
   uniform float uPixelRatio;
   uniform float uLimitMagnitude;
@@ -49,6 +111,8 @@ export class SkyRenderer {
   private readonly positions: Float32Array;
   private readonly visibility: Float32Array;
   private readonly stars: Star[];
+  private readonly milkyWay: THREE.Mesh;
+  private readonly poleDirection = new THREE.Vector3(0, 1, 0);
 
   constructor(stars: Star[]) {
     this.stars = stars;
@@ -90,6 +154,21 @@ export class SkyRenderer {
     const points = new THREE.Points(this.geometry, this.material);
     points.frustumCulled = false;
     this.group.add(points);
+
+    this.milkyWay = new THREE.Mesh(
+      new THREE.SphereGeometry(SKY_RADIUS - 4, 64, 32),
+      new THREE.MeshBasicMaterial({
+        map: makeMilkyWayTexture(),
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.BackSide,
+      }),
+    );
+    this.milkyWay.frustumCulled = false;
+    this.group.add(this.milkyWay);
+
     this.group.add(createHorizon());
   }
 
@@ -125,6 +204,17 @@ export class SkyRenderer {
 
     positionAttr.needsUpdate = true;
     visibilityAttr.needsUpdate = true;
+
+    // 银河光带跟着天球一起转：把球体本地 +Y 轴对准银河北极
+    const pole = equatorialToHorizontal(GALACTIC_POLE.ra, GALACTIC_POLE.dec, lst, latitude);
+    const poleAlt = pole.altitude * DEG;
+    const poleAz = pole.azimuth * DEG;
+    this.poleDirection.set(
+      Math.cos(poleAlt) * Math.sin(poleAz),
+      Math.sin(poleAlt),
+      -Math.cos(poleAlt) * Math.cos(poleAz),
+    );
+    this.milkyWay.quaternion.setFromUnitVectors(UP, this.poleDirection);
   }
 }
 

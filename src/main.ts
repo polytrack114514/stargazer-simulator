@@ -5,6 +5,7 @@ import { resolveOptics, type Eyepiece } from './core/optics';
 import { moonState } from './core/moon';
 import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer } from './sky/objects';
+import { MeteorField } from './sky/meteors';
 import { Player } from './game/player';
 import { buildWorld } from './game/world';
 import {
@@ -94,6 +95,7 @@ let selectedTargetId: string | null = null;
 let sky: SkyRenderer | null = null;
 let moon: MoonRenderer | null = null;
 let deepSky: DeepSkyRenderer | null = null;
+let meteors: MeteorField | null = null;
 let stars: Star[] = [];
 let pendingMountRefresh = false;
 let hasEntered = false;
@@ -575,6 +577,7 @@ function animate(): void {
   sky?.update(jd, state.latitude, state.longitude);
   moon?.update(jd, state.latitude, state.longitude);
   deepSky?.update(jd, state.latitude, state.longitude);
+  meteors?.update(dt);
   world.update(elapsed);
 
   if (mode === 'walk') {
@@ -594,6 +597,10 @@ function animate(): void {
     if (camera.fov !== 62) camera.fov = 62;
     camera.updateProjectionMatrix();
 
+    // 红光头灯跟着人走，低头能看到脚边的装备
+    world.headlamp.position.set(camera.position.x, 1.72, camera.position.z);
+    world.headlamp.intensity = 4.2;
+
     const found = isLocked() ? findNearby() : null;
     if (found !== nearby) {
       nearby = found;
@@ -608,6 +615,7 @@ function animate(): void {
     }
   } else {
     mount.tick(dt);
+    world.headlamp.intensity = 0;
     const [x, y, z] = mount.pointing();
     const { yaw, pitch } = directionToYawPitch(x, y, z);
     camera.position.set(0, 1.4, 0);
@@ -639,10 +647,14 @@ async function init(): Promise<void> {
 
   moon = new MoonRenderer();
   scene.add(moon.group);
+  camera.layers.enable(1);
 
   deepSky = new DeepSkyRenderer(TARGETS);
   deepSky.setVisible(false);
   scene.add(deepSky.group);
+
+  meteors = new MeteorField();
+  scene.add(meteors.group);
 
   refreshMissionBanner();
   updateStartOverlay();

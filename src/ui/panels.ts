@@ -1,9 +1,10 @@
 import { DEG, equatorialToHorizontal, localSiderealTime } from '../core/astro';
+import { CONSTELLATIONS } from '../core/constellations';
 import { resolveOptics } from '../core/optics';
 import type { Star } from '../core/catalog';
-import { MISSIONS, type Session } from '../game/session';
+import { MISSIONS, type LogEntry, type Session } from '../game/session';
 import { MAIN_OPTICS, EYEPIECES, type Setup } from '../game/telescope';
-import { kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
+import { kindLabel, type SkyTarget } from '../game/targets';
 import { AlignmentGame } from './alignment';
 
 function must<T extends HTMLElement>(id: string): T {
@@ -238,6 +239,159 @@ export function openMissionsPanel(session: Session): void {
 
 /* ------------------------------------------------------------------ 日志 */
 
+function hashString(text: string): number {
+  let hash = 2_166_136_261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16_777_619);
+  }
+  return Math.abs(hash);
+}
+
+/** 把一次观测画成钉在软木板上的手绘卡片。 */
+export function drawSketchCard(canvas: HTMLCanvasElement, entry: LogEntry): void {
+  const width = 132;
+  const height = 168;
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+  let seed = hashString(entry.id) % 100_000 + 1;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+
+  // 卡片纸
+  ctx.fillStyle = '#e0d9c4';
+  ctx.fillRect(0, 0, width, height);
+  const shade = ctx.createRadialGradient(width / 2, height * 0.45, 10, width / 2, height * 0.45, height * 0.7);
+  shade.addColorStop(0, 'rgba(255, 253, 244, 0.35)');
+  shade.addColorStop(1, 'rgba(120, 106, 84, 0.22)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, width, height);
+
+  const cx = width / 2;
+  const cy = 68;
+  const radius = 42;
+
+  // 目镜圆形视场
+  ctx.strokeStyle = 'rgba(96, 82, 62, 0.45)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(96, 82, 62, 0.18)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 3.5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 2, 0, Math.PI * 2);
+  ctx.clip();
+
+  const smudge = (x: number, y: number, r: number, alpha: number) => {
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, r);
+    gradient.addColorStop(0, `rgba(58, 50, 40, ${alpha})`);
+    gradient.addColorStop(0.45, `rgba(58, 50, 40, ${alpha * 0.45})`);
+    gradient.addColorStop(1, 'rgba(58, 50, 40, 0)');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  if (entry.kind === '星系') {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((random() - 0.5) * 1.4);
+    ctx.scale(1, 0.42 + random() * 0.2);
+    smudge(0, 0, radius * 0.8, 0.5);
+    ctx.restore();
+    smudge(cx, cy, 5, 0.6);
+  } else if (entry.kind === '星云') {
+    for (let i = 0; i < 5; i += 1) {
+      smudge(cx + (random() - 0.5) * 34, cy + (random() - 0.5) * 30, 12 + random() * 14, 0.3);
+    }
+  } else if (entry.kind === '星团' || entry.kind === '球状星团') {
+    for (let i = 0; i < 46; i += 1) {
+      const angle = random() * Math.PI * 2;
+      const distance = Math.pow(random(), 0.6) * radius * 0.85;
+      ctx.fillStyle = `rgba(48, 42, 34, ${0.3 + random() * 0.5})`;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(angle) * distance, cy + Math.sin(angle) * distance, 0.7 + random() * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (entry.kind === '行星状星云') {
+    ctx.strokeStyle = 'rgba(58, 50, 40, 0.5)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.34, 0, Math.PI * 2);
+    ctx.stroke();
+    smudge(cx, cy, 8, 0.2);
+  } else if (entry.kind === '月球') {
+    ctx.fillStyle = 'rgba(58, 50, 40, 0.5)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 12; i += 1) {
+      ctx.fillStyle = `rgba(210, 202, 182, ${0.25 + random() * 0.35})`;
+      ctx.beginPath();
+      ctx.arc(cx + (random() - 0.5) * radius, cy + (random() - 0.5) * radius, 1 + random() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // 恒星：一个亮点加四道衍射星芒
+    smudge(cx, cy, 16, 0.4);
+    ctx.strokeStyle = 'rgba(58, 50, 40, 0.45)';
+    ctx.lineWidth = 0.8;
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * 3, cy + dy * 3);
+      ctx.lineTo(cx + dx * (10 + random() * 12), cy + dy * (10 + random() * 12));
+      ctx.stroke();
+    }
+  }
+
+  // 周围零星几颗星
+  for (let i = 0; i < 6; i += 1) {
+    ctx.fillStyle = `rgba(48, 42, 34, ${0.25 + random() * 0.35})`;
+    ctx.beginPath();
+    ctx.arc(cx + (random() - 0.5) * radius * 1.7, cy + (random() - 0.5) * radius * 1.7, 0.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // 手写标签
+  const date = new Date(entry.isoTime);
+  ctx.fillStyle = 'rgba(62, 54, 42, 0.9)';
+  ctx.textAlign = 'center';
+  ctx.font = '600 9px system-ui, sans-serif';
+  ctx.fillText(entry.targetName, width / 2, 126);
+  ctx.font = '8px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(92, 80, 62, 0.85)';
+  ctx.fillText(entry.catalog, width / 2, 138);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  ctx.fillText(
+    `${pad(date.getMonth() + 1)}.${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`,
+    width / 2,
+    152,
+  );
+}
+
 export function openLogPanel(session: Session): void {
   openDialog('观测日志', (body) => {
     if (session.entries.length === 0) {
@@ -245,27 +399,32 @@ export function openLogPanel(session: Session): void {
         element(
           'p',
           'muted',
-          '还没有记录。把目标放进目镜视场后按 R 键，就能写进这本日志。',
+          '软木板上还空着。把目标放进目镜视场后按 R 键，就会钉上一张手绘卡片。',
         ),
       );
       return;
     }
 
-    const list = element('div', 'log-list');
+    body.append(
+      element('p', 'muted', '每记录一次目标，墙上就多一张观测草图。'),
+    );
+
+    const board = element('div', 'sketch-board');
     for (const entry of session.entries) {
-      const row = element('div', 'log-row');
-      const head = element('div', 'log-head');
-      head.append(
-        element('strong', undefined, entry.targetName),
-        element('span', 'muted', entry.catalog),
-        element('span', 'log-time', formatLocalTime(new Date(entry.isoTime))),
-      );
-      const meta = element('p', 'muted', `${entry.kind} · ${entry.site} · ${entry.gear}`);
-      const note = element('p', 'log-note', entry.note);
-      row.append(head, meta, note);
-      list.append(row);
+      const card = element('div', 'sketch-card');
+      const tilt = ((hashString(entry.id) % 7) - 3) * 0.7;
+      card.style.transform = `rotate(${tilt.toFixed(2)}deg)`;
+      card.title = `${formatLocalTime(new Date(entry.isoTime))} · ${entry.site} · ${entry.gear}`;
+
+      const pin = element('span', 'sketch-pin');
+      const canvas = element('canvas', 'sketch-canvas');
+      drawSketchCard(canvas, entry);
+
+      const note = element('p', 'sketch-note', entry.note);
+      card.append(pin, canvas, note);
+      board.append(card);
     }
-    body.append(list);
+    body.append(board);
   });
 }
 
@@ -531,130 +690,215 @@ export interface StarChartContext {
   onSelect(id: string): void;
 }
 
-const KIND_COLOR: Record<TargetKind, string> = {
-  star: '#ffe9a8',
-  moon: '#f4f7ff',
-  galaxy: '#b9cdf5',
-  nebula: '#ff8fa6',
-  cluster: '#9ee4ff',
-  planetary: '#7fe0c8',
-};
-
 const CHART_SIZE = 420;
 
-function drawStarChart(canvas: HTMLCanvasElement, context: StarChartContext): void {
+/** 纸质星图上的墨水色 */
+const INK = 'rgba(52, 45, 36, 0.92)';
+const INK_LABEL = 'rgba(94, 84, 68, 0.9)';
+const MARK_RED = 'rgba(150, 58, 46, 0.92)';
+
+/**
+ * 画一张纸质星图：米色纸、墨色星点、星座连线与英文星座名。
+ * 和原版里拿在手上的星图册页一个观感。
+ */
+export function drawStarChart(canvas: HTMLCanvasElement, context: StarChartContext): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  const radius = CHART_SIZE / 2;
+  const center = CHART_SIZE / 2;
+  const plate = center - 30;
   const lst = localSiderealTime(context.jd, context.longitude);
 
-  ctx.clearRect(0, 0, CHART_SIZE, CHART_SIZE);
+  // 纸
+  ctx.fillStyle = '#d8d2c1';
+  ctx.fillRect(0, 0, CHART_SIZE, CHART_SIZE);
+  const shade = ctx.createRadialGradient(center, center, plate * 0.4, center, center, CHART_SIZE * 0.75);
+  shade.addColorStop(0, 'rgba(255, 252, 240, 0.25)');
+  shade.addColorStop(1, 'rgba(120, 108, 88, 0.22)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, CHART_SIZE, CHART_SIZE);
 
-  const background = ctx.createRadialGradient(radius, radius, 0, radius, radius, radius);
-  background.addColorStop(0, '#0d1626');
-  background.addColorStop(1, '#060a12');
-  ctx.fillStyle = background;
-  ctx.beginPath();
-  ctx.arc(radius, radius, radius - 2, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(radius, radius, radius - 2, 0, Math.PI * 2);
-  ctx.clip();
-
-  // 高度圈
-  ctx.strokeStyle = 'rgba(120, 160, 220, 0.16)';
-  ctx.lineWidth = 1;
-  for (const altitude of [0, 30, 60]) {
-    ctx.beginPath();
-    ctx.arc(radius, radius, ((90 - altitude) / 90) * (radius - 2), 0, Math.PI * 2);
-    ctx.stroke();
+  // 纸纹
+  let seed = 7_919;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+  ctx.fillStyle = 'rgba(110, 96, 74, 0.05)';
+  for (let i = 0; i < 700; i += 1) {
+    ctx.fillRect(random() * CHART_SIZE, random() * CHART_SIZE, 1, 1);
   }
 
   const project = (altitude: number, azimuth: number): [number, number] => {
-    const r = ((90 - altitude) / 90) * (radius - 4);
+    const r = ((90 - altitude) / 90) * plate;
     const az = azimuth * DEG;
-    return [radius + r * Math.sin(az), radius - r * Math.cos(az)];
+    return [center + r * Math.sin(az), center - r * Math.cos(az)];
   };
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(center, center, plate, 0, Math.PI * 2);
+  ctx.clip();
+
+  // 高度圈
+  ctx.strokeStyle = 'rgba(96, 86, 70, 0.22)';
+  ctx.lineWidth = 0.8;
+  ctx.setLineDash([2, 4]);
+  for (const altitude of [30, 60]) {
+    ctx.beginPath();
+    ctx.arc(center, center, ((90 - altitude) / 90) * plate, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // 星座连线
+  const constellationLabels: Array<{ name: string; x: number; y: number }> = [];
+  ctx.strokeStyle = 'rgba(78, 66, 50, 0.6)';
+  ctx.lineWidth = 1;
+  for (const constellation of CONSTELLATIONS) {
+    const points = constellation.stars.map(([ra, dec]) => {
+      const horizontal = equatorialToHorizontal(ra, dec, lst, context.latitude);
+      return horizontal.altitude > 0 ? project(horizontal.altitude, horizontal.azimuth) : null;
+    });
+
+    for (const [a, b] of constellation.lines) {
+      const from = points[a];
+      const to = points[b];
+      if (!from || !to) continue;
+      ctx.beginPath();
+      ctx.moveTo(from[0], from[1]);
+      ctx.lineTo(to[0], to[1]);
+      ctx.stroke();
+    }
+
+    const visible = points.filter((point): point is [number, number] => point !== null);
+    if (visible.length > 0) {
+      constellationLabels.push({
+        name: constellation.name,
+        x: visible.reduce((sum, point) => sum + point[0], 0) / visible.length,
+        y: visible.reduce((sum, point) => sum + point[1], 0) / visible.length,
+      });
+    }
+  }
 
   // 恒星
   for (const star of context.stars) {
+    if (star.mag > 5.2) continue;
     const horizontal = equatorialToHorizontal(star.ra, star.dec, lst, context.latitude);
     if (horizontal.altitude < 0) continue;
     const [x, y] = project(horizontal.altitude, horizontal.azimuth);
-    const size = Math.max(0.7, (6.4 - star.mag) * 0.5);
-    ctx.globalAlpha = Math.min(1, 0.35 + (6.4 - star.mag) * 0.2);
-    ctx.fillStyle = '#dbe6ff';
+    const weight = Math.max(0, 6.4 - star.mag);
+    ctx.globalAlpha = Math.min(0.96, 0.42 + weight * 0.11);
+    ctx.fillStyle = '#221e18';
     ctx.beginPath();
-    ctx.arc(x, y, size, 0, Math.PI * 2);
+    ctx.arc(x, y, 0.5 + weight * 0.26, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 
+  // 望远镜指向：手绘蓝圈
+  const [ax, ay] = project(context.aim.altitude, context.aim.azimuth);
+  ctx.strokeStyle = 'rgba(58, 88, 128, 0.75)';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.arc(ax, ay, 13, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(ax - 18, ay);
+  ctx.lineTo(ax - 8, ay);
+  ctx.moveTo(ax + 8, ay);
+  ctx.lineTo(ax + 18, ay);
+  ctx.moveTo(ax, ay - 18);
+  ctx.lineTo(ax, ay - 8);
+  ctx.moveTo(ax, ay + 8);
+  ctx.lineTo(ax, ay + 18);
+  ctx.stroke();
+
   // 目标标记
+  const taken: Array<[number, number, number, number]> = [];
+
   for (const target of context.targets) {
     const position =
       target.kind === 'moon' && context.moon ? context.moon : { ra: target.ra, dec: target.dec };
     const horizontal = equatorialToHorizontal(position.ra, position.dec, lst, context.latitude);
     if (horizontal.altitude < 0) continue;
     const [x, y] = project(horizontal.altitude, horizontal.azimuth);
-    const color = KIND_COLOR[target.kind];
     const selected = target.id === context.selectedId;
 
+    ctx.strokeStyle = selected ? MARK_RED : 'rgba(96, 74, 58, 0.85)';
+    ctx.lineWidth = selected ? 1.6 : 1;
+    ctx.beginPath();
+    ctx.arc(x, y, selected ? 6 : 3.4, 0, Math.PI * 2);
+    ctx.stroke();
     if (selected) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(x, y, 9, 0, Math.PI * 2);
+      ctx.arc(x, y, 10, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(x - 4, y);
-    ctx.lineTo(x + 4, y);
-    ctx.moveTo(x, y - 4);
-    ctx.lineTo(x, y + 4);
-    ctx.stroke();
+    const labelY = y - (selected ? 14 : 8);
+    const width = target.name.length * 9;
+    const blocked = taken.some(
+      ([px, py, pw, ph]) => Math.abs(x - px) < (width + pw) / 2 + 2 && Math.abs(labelY - py) < (8 + ph) / 2 + 1,
+    );
+    taken.push([x, labelY, width, 8]);
 
-    ctx.fillStyle = selected ? color : 'rgba(220, 232, 250, 0.75)';
-    ctx.font = '10px system-ui, sans-serif';
+    if (blocked && !selected) continue;
+    ctx.fillStyle = selected ? MARK_RED : 'rgba(80, 68, 54, 0.9)';
+    ctx.font = selected ? '600 9px system-ui, sans-serif' : '9px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(target.name, x, y - 9);
+    ctx.fillText(target.name, x, labelY);
   }
 
-  // 望远镜指向
-  const [ax, ay] = project(context.aim.altitude, context.aim.azimuth);
-  ctx.strokeStyle = '#7fb2ff';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(ax, ay, 12, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(ax, ay - 18);
-  ctx.lineTo(ax, ay - 6);
-  ctx.moveTo(ax, ay + 6);
-  ctx.lineTo(ax, ay + 18);
-  ctx.moveTo(ax - 18, ay);
-  ctx.lineTo(ax - 6, ay);
-  ctx.moveTo(ax + 6, ay);
-  ctx.lineTo(ax + 18, ay);
-  ctx.stroke();
+  // 星座名：避让已经占用的位置
+  ctx.fillStyle = INK_LABEL;
+  ctx.font = '600 8px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  for (const label of constellationLabels) {
+    const width = label.name.length * 5.2;
+    const blocked = taken.some(
+      ([px, py, pw, ph]) =>
+        Math.abs(label.x - px) < (width + pw) / 2 + 2 && Math.abs(label.y - py) < (8 + ph) / 2 + 1,
+    );
+    if (blocked) continue;
+    ctx.fillText(label.name, label.x, label.y);
+    taken.push([label.x, label.y, width, 8]);
+  }
 
   ctx.restore();
 
-  // 方位标注
-  ctx.fillStyle = 'rgba(150, 175, 210, 0.85)';
-  ctx.font = '11px system-ui, sans-serif';
+  // 图版边线
+  ctx.strokeStyle = 'rgba(84, 72, 56, 0.5)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(center, center, plate, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 方位
+  ctx.fillStyle = INK;
+  ctx.font = '10px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('北', radius, 14);
-  ctx.fillText('南', radius, CHART_SIZE - 4);
+  ctx.fillText('北', center, center - plate + 12);
+  ctx.fillText('南', center, center + plate - 4);
   ctx.textAlign = 'left';
-  ctx.fillText('东', 4, radius + 4);
+  ctx.fillText('东', center + plate - 14, center + 4);
   ctx.textAlign = 'right';
-  ctx.fillText('西', CHART_SIZE - 4, radius + 4);
+  ctx.fillText('西', center - plate + 14, center + 4);
+
+  // 页眉
+  const date = new Date((context.jd - 2_440_587.5) * 86_400_000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  ctx.fillStyle = INK_LABEL;
+  ctx.font = '600 10px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('全天星图 · J2000', 22, 22);
+  ctx.textAlign = 'right';
+  ctx.fillText(
+    `${pad(date.getHours())}:${pad(date.getMinutes())} · ${context.latitude.toFixed(1)}°N`,
+    CHART_SIZE - 22,
+    22,
+  );
 }
 
 export function openStarChartPanel(context: StarChartContext): void {
