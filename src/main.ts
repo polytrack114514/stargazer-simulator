@@ -7,7 +7,7 @@ import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
 import { Player } from './game/player';
-import { buildWorld } from './game/world';
+import { buildWorld, createFlashlight } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
 import {
   EYEPIECES,
@@ -80,6 +80,13 @@ scene.background = new THREE.Color(0x03060c);
 
 const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
+
+// 手电筒挂在相机上，跟着视角走
+const flashlight = createFlashlight();
+flashlight.group.visible = false;
+flashlight.spot.visible = false;
+camera.add(flashlight.group, flashlight.spot, flashlight.spot.target);
+scene.add(camera);
 
 const world = buildWorld();
 scene.add(world.group);
@@ -176,6 +183,22 @@ function refreshMissionBanner(): void {
 
 function refreshWallet(): void {
   walletValue.textContent = `¥ ${session.money.toLocaleString('zh-CN')}`;
+}
+
+let flashlightOn = false;
+
+/** 只有在步行状态才拿着手电筒 */
+function applyFlashlight(): void {
+  const active = flashlightOn && mode === 'walk';
+  flashlight.group.visible = active;
+  flashlight.spot.visible = active;
+  flashlight.spot.intensity = active ? 70 : 0;
+}
+
+function toggleFlashlight(): void {
+  flashlightOn = !flashlightOn;
+  applyFlashlight();
+  toast(flashlightOn ? '打开手电筒' : '关掉手电筒');
 }
 
 function currentEyepiece(): Eyepiece {
@@ -512,6 +535,7 @@ function enterScope(): void {
   promptEl.hidden = true;
   deepSky?.setVisible(true);
   sky?.setLimitMagnitude(6.4);
+  applyFlashlight();
   requestLock();
 }
 
@@ -529,6 +553,7 @@ function exitScope(): void {
   const { yaw, pitch } = directionToYawPitch(x, y, z);
   player.yaw = yaw * DEG;
   player.pitch = Math.max(-0.5, Math.min(0.7, pitch * DEG));
+  applyFlashlight();
 }
 
 /* ---------------------------------------------------------------- 相机模式 */
@@ -551,6 +576,7 @@ function enterCamera(): void {
   photoEl.classList.toggle('fisheye', LENSES[photo.lens].mm === 8);
   crosshair.hidden = true;
   promptEl.hidden = true;
+  applyFlashlight();
   if (photo.state === 'ready') {
     collectPhoto();
     toast('上一张照片已经存进观测日志');
@@ -567,6 +593,7 @@ function exitCamera(): void {
   crosshair.hidden = false;
   sky?.setLimitMagnitude(6.2);
   sky?.setMilkyWayOpacity(0.8);
+  applyFlashlight();
 }
 
 function startExposure(): void {
@@ -882,6 +909,8 @@ window.addEventListener('keydown', (event) => {
     applyLens(Number(event.code.slice(5)) - 1);
   } else if (event.code === 'Digit1' && mode === 'walk') {
     toggleLaptop();
+  } else if (event.code === 'Digit2' && mode === 'walk') {
+    toggleFlashlight();
   }
 });
 

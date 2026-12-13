@@ -77,13 +77,240 @@ function buildRidge(radius: number, baseHeight: number, color: number): THREE.Me
   return mesh;
 }
 
+/** 地面贴图：深色泥土与草叶混杂，供手电筒照出细节。 */
+function makeGroundTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    let seed = 12_345;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+
+    ctx.fillStyle = '#25261c';
+    ctx.fillRect(0, 0, size, size);
+
+    // 大块土壤与枯草的色斑
+    for (let i = 0; i < 240; i += 1) {
+      const x = random() * size;
+      const y = random() * size;
+      const radius = 10 + random() * 52;
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      const tone = 0.05 + random() * 0.1;
+      const r = 34 + random() * 34;
+      const g = 38 + random() * 36;
+      const b = 20 + random() * 22;
+      gradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${tone})`);
+      gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 草叶细纹
+    for (let i = 0; i < 5200; i += 1) {
+      const x = random() * size;
+      const y = random() * size;
+      const bright = random();
+      ctx.strokeStyle =
+        bright > 0.75
+          ? `rgba(${96 + random() * 50}, ${104 + random() * 46}, ${58 + random() * 30}, ${0.16 + random() * 0.2})`
+          : `rgba(${44 + random() * 30}, ${50 + random() * 30}, ${28 + random() * 18}, ${0.1 + random() * 0.14})`;
+      ctx.lineWidth = 0.6 + random() * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (random() - 0.5) * 4, y - 2 - random() * 5);
+      ctx.stroke();
+    }
+
+    // 零星小石子
+    for (let i = 0; i < 420; i += 1) {
+      ctx.fillStyle = `rgba(${70 + random() * 50}, ${70 + random() * 46}, ${64 + random() * 40}, ${0.2 + random() * 0.3})`;
+      ctx.beginPath();
+      ctx.arc(random() * size, random() * size, 0.6 + random() * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(24, 24);
+  return texture;
+}
+
+/** 草丛贴图：透明底上画几片草叶，用于实例化草丛。 */
+function makeGrassTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    let seed = 7_711;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    for (let i = 0; i < 22; i += 1) {
+      const x = 14 + random() * 100;
+      const height = 40 + random() * 78;
+      const lean = (random() - 0.5) * 30;
+      const shade = 0.55 + random() * 0.45;
+      ctx.strokeStyle = `rgba(${150 * shade}, ${168 * shade}, ${108 * shade}, 0.95)`;
+      ctx.lineWidth = 1.6 + random() * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x, size);
+      ctx.quadraticCurveTo(x + lean * 0.3, size - height * 0.6, x + lean, size - height);
+      ctx.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** 撒在场地上的草，用实例化，一次 draw call。 */
+function buildGrass(count = 1400): THREE.InstancedMesh {
+  const geometry = new THREE.PlaneGeometry(0.26, 0.2);
+  geometry.translate(0, 0.1, 0);
+  const material = new THREE.MeshStandardMaterial({
+    map: makeGrassTexture(),
+    transparent: false,
+    alphaTest: 0.4,
+    side: THREE.DoubleSide,
+    roughness: 1,
+    color: 0xc8d2aa,
+  });
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.frustumCulled = false;
+
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+
+  let seed = 4_231;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+
+  let placed = 0;
+  let guard = 0;
+  while (placed < count && guard < count * 6) {
+    guard += 1;
+    const angle = random() * Math.PI * 2;
+    const radius = 2.4 + Math.sqrt(random()) * 32;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    // 避开房子
+    if (x > -11.6 && x < -5.4 && z > 5.4 && z < 11) continue;
+
+    position.set(x, 0, z);
+    quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), random() * Math.PI * 2);
+    const size = 0.7 + random() * 0.9;
+    scale.set(size, size * (0.8 + random() * 0.6), size);
+    matrix.compose(position, quaternion, scale);
+    mesh.setMatrixAt(placed, matrix);
+    placed += 1;
+  }
+  mesh.count = placed;
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+/** 地平线附近的针叶树剪影，让远山不只是空山。 */
+function buildTreeLine(): THREE.InstancedMesh {
+  const geometry = new THREE.ConeGeometry(1, 5, 6);
+  const material = new THREE.MeshBasicMaterial({ color: 0x060a10 });
+  const count = 70;
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.frustumCulled = false;
+
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+
+  let seed = 90_217;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+
+  for (let i = 0; i < count; i += 1) {
+    const angle = random() * Math.PI * 2;
+    const radius = 44 + random() * 14;
+    position.set(Math.cos(angle) * radius, 2.2 + random() * 0.6, Math.sin(angle) * radius);
+    quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), random() * Math.PI * 2);
+    const size = 0.7 + random() * 0.9;
+    scale.set(size, size * (1.1 + random() * 0.9), size);
+    matrix.compose(position, quaternion, scale);
+    mesh.setMatrixAt(i, matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+/** 第一人称手里的手电筒：模型 + 聚光灯，位置相对相机。 */
+export function createFlashlight(): { group: THREE.Group; spot: THREE.SpotLight } {
+  const group = new THREE.Group();
+
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.026, 0.03, 0.2, 14),
+    new THREE.MeshStandardMaterial({ color: 0x23272e, roughness: 0.45, metalness: 0.75 }),
+  );
+  body.rotation.x = Math.PI / 2;
+  group.add(body);
+
+  const head = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.04, 0.028, 0.055, 16),
+    new THREE.MeshStandardMaterial({ color: 0x30363f, roughness: 0.35, metalness: 0.85 }),
+  );
+  head.rotation.x = Math.PI / 2;
+  head.position.z = -0.115;
+  group.add(head);
+
+  const lens = new THREE.Mesh(
+    new THREE.CircleGeometry(0.034, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfff2d6 }),
+  );
+  lens.position.z = -0.143;
+  lens.rotation.y = Math.PI;
+  group.add(lens);
+
+  group.position.set(0.27, -0.25, -0.45);
+  group.rotation.set(0.05, -0.1, 0);
+
+  const spot = new THREE.SpotLight(0xffe8c8, 0, 30, 0.42, 0.55, 1.7);
+  spot.position.set(0.27, -0.2, -0.44);
+  spot.target.position.set(0, -1.1, -6);
+
+  return { group, spot };
+}
+
 /** 观测点：地面、望远镜、星图桌、社团公告板、观测笔记本。 */
 export function buildWorld(): World {
   const group = new THREE.Group();
 
+  const groundTexture = makeGroundTexture();
   const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(60, 96),
-    new THREE.MeshStandardMaterial({ color: 0x0a1017, roughness: 1 }),
+    new THREE.CircleGeometry(60, 128),
+    new THREE.MeshStandardMaterial({
+      color: 0xbfc4b0,
+      map: groundTexture,
+      bumpMap: groundTexture,
+      bumpScale: 0.05,
+      roughness: 1,
+    }),
   );
   ground.rotation.x = -Math.PI / 2;
   group.add(ground);
@@ -92,14 +319,17 @@ export function buildWorld(): World {
   group.add(buildRidge(54, 4.6, 0x070b13));
   group.add(buildRidge(40, 2.2, 0x0a1018));
 
-  // 站台，让玩家有个中心感和边界暗示
-  const pad = new THREE.Mesh(
-    new THREE.CircleGeometry(19, 72),
-    new THREE.MeshStandardMaterial({ color: 0x111a24, roughness: 1 }),
+  // 边界暗示：一圈很淡的踩踏痕迹，而不是一块色块
+  const boundary = new THREE.Mesh(
+    new THREE.RingGeometry(16.85, 17.1, 96),
+    new THREE.MeshBasicMaterial({ color: 0x3a4038, transparent: true, opacity: 0.22 }),
   );
-  pad.rotation.x = -Math.PI / 2;
-  pad.position.y = 0.002;
-  group.add(pad);
+  boundary.rotation.x = -Math.PI / 2;
+  boundary.position.y = 0.006;
+  group.add(boundary);
+
+  group.add(buildGrass());
+  group.add(buildTreeLine());
 
   const telescope = new THREE.Group();
   const initialModel = buildTelescopeModel(STARTER_TELESCOPE);
