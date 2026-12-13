@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Stargazer Simulator · 天文爱好者模拟器</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #05070d;
+        --panel: rgba(17, 21, 30, 0.82);
+        --panel-border: rgba(255, 255, 255, 0.1);
+        --text: #e8ecf5;
+        --muted: #8e9aae;
+        --accent: #7fb2ff;
+        font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        overflow: hidden;
+      }
+
+      #scene {
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        cursor: grab;
+        touch-action: none;
+      }
+
+      #scene.dragging { cursor: grabbing; }
+
+      .panel {
+        position: fixed;
+        top: 16px;
+        left: 16px;
+        width: 268px;
+        padding: 16px;
+        display: grid;
+        gap: 14px;
+        background: var(--panel);
+        border: 1px solid var(--panel-border);
+        border-radius: 12px;
+        backdrop-filter: blur(14px);
+      }
+
+      .panel h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+
+      .panel h1 span {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 400;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .group {
+        display: grid;
+        gap: 8px;
+        padding-top: 12px;
+        border-top: 1px solid var(--panel-border);
+      }
+
+      .group-title {
+        color: var(--muted);
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      label {
+        display: grid;
+        gap: 4px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      input {
+        width: 100%;
+        padding: 6px 8px;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--panel-border);
+        border-radius: 6px;
+        font: inherit;
+        font-size: 12px;
+      }
+
+      input:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+
+      .buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      button {
+        flex: 1 1 auto;
+        min-width: 56px;
+        padding: 6px 8px;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--panel-border);
+        border-radius: 6px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      button:hover { border-color: rgba(255, 255, 255, 0.28); }
+
+      button.active {
+        color: #0b1220;
+        background: var(--accent);
+        border-color: var(--accent);
+        font-weight: 600;
+      }
+
+      .readout {
+        display: grid;
+        gap: 6px;
+        font-size: 12px;
+      }
+
+      .readout div {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .readout span:first-child { color: var(--muted); }
+      .readout span:last-child { font-variant-numeric: tabular-nums; }
+
+      .hint {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 1.6;
+      }
+
+      #status {
+        color: #ffb4a8;
+        font-size: 11px;
+        line-height: 1.5;
+      }
+
+      #status:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <aside class="panel">
+      <h1>Stargazer Simulator<span>天文爱好者模拟器</span></h1>
+
+      <div class="group">
+        <span class="group-title">观测点</span>
+        <div class="row">
+          <label>纬度<input id="latitude" type="number" step="0.01" value="26.70" /></label>
+          <label>经度<input id="longitude" type="number" step="0.01" value="100.03" /></label>
+        </div>
+      </div>
+
+      <div class="group">
+        <span class="group-title">观测时间</span>
+        <label>本地时间<input id="time" type="datetime-local" step="1" /></label>
+        <div class="buttons" id="speed">
+          <button type="button" data-speed="0">暂停</button>
+          <button type="button" data-speed="1">实时</button>
+          <button type="button" data-speed="60">×60</button>
+          <button type="button" data-speed="600">×600</button>
+        </div>
+        <div class="buttons">
+          <button type="button" id="now">回到此刻</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <span class="group-title">设备</span>
+        <div class="row">
+          <label>口径 mm<input id="aperture" type="number" step="1" value="150" /></label>
+          <label>焦距 mm<input id="focal" type="number" step="10" value="1200" /></label>
+        </div>
+        <div class="row">
+          <label>目镜 mm<input id="eyepiece" type="number" step="1" value="25" /></label>
+          <label>表观视场 °<input id="afov" type="number" step="1" value="52" /></label>
+        </div>
+      </div>
+
+      <div class="group">
+        <span class="group-title">读数</span>
+        <div class="readout">
+          <div><span>放大倍率</span><span id="out-mag">—</span></div>
+          <div><span>真实视场</span><span id="out-fov">—</span></div>
+          <div><span>出瞳</span><span id="out-pupil">—</span></div>
+          <div><span>极限星等</span><span id="out-limit">—</span></div>
+          <div><span>道斯极限</span><span id="out-dawes">—</span></div>
+          <div><span>集光力</span><span id="out-grasp">—</span></div>
+        </div>
+        <div id="status"></div>
+      </div>
+    </aside>
+
+    <div class="hint">拖拽转动视角 · 滚轮缩放视场</div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
