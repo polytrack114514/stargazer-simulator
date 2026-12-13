@@ -1,23 +1,43 @@
 import * as THREE from 'three';
 import type { BoxObstacle, Obstacle } from './player';
-import { buildTelescopeModel, STARTER_TELESCOPE, type TelescopeModelParts, type TelescopeSpec } from './telescopes';
+import { buildTelescopeModel, type TelescopeModelParts, type TelescopeSpec } from './telescopes';
+
+/** 场地上的一台望远镜（含脚架、赤道仪、镜筒） */
+export interface TelescopeRig {
+  id: string;
+  spec: TelescopeSpec;
+  group: THREE.Group;
+  parts: TelescopeModelParts;
+  /** 0 只有脚架，1 装上赤道仪与镜筒，2 支配重，3 装寻星镜 */
+  stage: number;
+  x: number;
+  z: number;
+}
+
+/** 场地里六个固定机位，按购买顺序依次占用 */
+const TELESCOPE_SPOTS: ReadonlyArray<{ x: number; z: number; rotation: number }> = [
+  { x: 0, z: 0, rotation: 0 },
+  { x: -3.4, z: -2.4, rotation: 0.5 },
+  { x: 3.4, z: -4.2, rotation: -0.4 },
+  { x: -4.4, z: 2.3, rotation: 0.9 },
+  { x: 4.9, z: 1.4, rotation: -0.8 },
+  { x: -6.2, z: -0.8, rotation: 0.2 },
+];
 
 export interface World {
   group: THREE.Group;
   obstacles: Obstacle[];
   /** 房子这类矩形障碍 */
   boxes: BoxObstacle[];
-  telescope: THREE.Group;
   /** 红光头灯，跟随玩家，模拟观星时保护暗适应的照明 */
   headlamp: THREE.PointLight;
   /** 三脚架上的相机，可以进入相机模式拍星野 */
   cameraRig: THREE.Group;
-  /** 换成另一台望远镜 */
-  setTelescope(spec: TelescopeSpec): void;
+  /** 在下一个空机位放一台新望远镜 */
+  addTelescope(spec: TelescopeSpec, spotIndex: number): TelescopeRig;
   /** 相机上方的红色指示：关 / 曝光中（呼吸）/ 拍完（常亮） */
   setCameraAlert(mode: 'off' | 'busy' | 'ready'): void;
-  /** 按装配进度显示部件：0 只有脚架，1 装上赤道仪与镜筒，2 支配重，3 装寻星镜 */
-  setAssemblyStage(stage: number): void;
+  setRigStage(id: string, stage: number): void;
   update(elapsed: number): void;
 }
 
@@ -290,7 +310,7 @@ export function createFlashlight(): { group: THREE.Group; spot: THREE.SpotLight 
   group.position.set(0.27, -0.25, -0.45);
   group.rotation.set(0.05, -0.1, 0);
 
-  const spot = new THREE.SpotLight(0xffe8c8, 0, 30, 0.42, 0.55, 1.7);
+  const spot = new THREE.SpotLight(0xffe8c8, 0, 38, 0.62, 0.6, 1.6);
   spot.position.set(0.27, -0.2, -0.44);
   spot.target.position.set(0, -1.1, -6);
 
@@ -331,20 +351,40 @@ export function buildWorld(): World {
   group.add(buildGrass());
   group.add(buildTreeLine());
 
-  const telescope = new THREE.Group();
-  const initialModel = buildTelescopeModel(STARTER_TELESCOPE);
-  let parts: TelescopeModelParts = initialModel.parts;
-  telescope.add(initialModel.group);
-  group.add(telescope);
+  const obstacles: Obstacle[] = [];
+  const rigs = new Map<string, TelescopeRig>();
 
-  let assemblyStage = 0;
-  const applyStage = (): void => {
-    parts.mount.visible = assemblyStage >= 1;
-    parts.tube.visible = assemblyStage >= 1;
-    parts.counterweight.visible = assemblyStage >= 2;
-    parts.finder.visible = assemblyStage >= 3;
+  const applyRigStage = (rig: TelescopeRig): void => {
+    rig.parts.mount.visible = rig.stage >= 1;
+    rig.parts.tube.visible = rig.stage >= 1;
+    rig.parts.counterweight.visible = rig.stage >= 2;
+    rig.parts.finder.visible = rig.stage >= 3;
   };
-  applyStage();
+
+  /** 在场地的一个固定机位上放一台望远镜 */
+  const addTelescope = (spec: TelescopeSpec, spotIndex: number): TelescopeRig => {
+    const spot = TELESCOPE_SPOTS[spotIndex % TELESCOPE_SPOTS.length];
+    const model = buildTelescopeModel(spec);
+    const rigGroup = new THREE.Group();
+    rigGroup.position.set(spot.x, 0, spot.z);
+    rigGroup.rotation.y = spot.rotation;
+    rigGroup.add(model.group);
+    group.add(rigGroup);
+
+    const rig: TelescopeRig = {
+      id: spec.id,
+      spec,
+      group: rigGroup,
+      parts: model.parts,
+      stage: 0,
+      x: spot.x,
+      z: spot.z,
+    };
+    rigs.set(spec.id, rig);
+    obstacles.push({ x: spot.x, z: spot.z, radius: 1.0 });
+    applyRigStage(rig);
+    return rig;
+  };
 
   // 星图桌
   const table = new THREE.Group();
@@ -539,43 +579,29 @@ export function buildWorld(): World {
   headlamp.position.set(0, 1.7, 5);
   group.add(headlamp);
 
-  const obstacles: Obstacle[] = [
-    { x: 0, z: 0, radius: 1.0 },
+  obstacles.push(
     { x: 3.1, z: 2.2, radius: 0.95 },
     { x: 6.4, z: -3.4, radius: 0.6 },
-  ];
+  );
 
   const boxes: BoxObstacle[] = [{ minX: -11.2, maxX: -6.0, minZ: 6.0, maxZ: 10.4 }];
 
-  const setAssemblyStage = (stage: number): void => {
-    assemblyStage = stage;
-    applyStage();
-  };
-
-  const setTelescope = (spec: TelescopeSpec): void => {
-    for (const child of [...telescope.children]) {
-      telescope.remove(child);
-      child.traverse((node) => {
-        const mesh = node as THREE.Mesh;
-        if (mesh.geometry) mesh.geometry.dispose();
-      });
-    }
-    const model = buildTelescopeModel(spec);
-    parts = model.parts;
-    telescope.add(model.group);
-    applyStage();
+  const setRigStage = (id: string, stage: number): void => {
+    const rig = rigs.get(id);
+    if (!rig) return;
+    rig.stage = stage;
+    applyRigStage(rig);
   };
 
   return {
     group,
     obstacles,
     boxes,
-    telescope,
     headlamp,
     cameraRig,
-    setTelescope,
+    addTelescope,
+    setRigStage,
     setCameraAlert,
-    setAssemblyStage,
     update(elapsed: number): void {
       // 灯火轻微摇曳，夜里看起来更真实
       lantern.intensity = 6.2 + Math.sin(elapsed * 7.3) * 0.35 + Math.sin(elapsed * 2.1) * 0.2;

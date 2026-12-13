@@ -15,6 +15,10 @@ export interface LogEntry {
   magnitude: number;
   /** 观测时的评价，例如"天体位于视场中心" */
   note: string;
+  /** 星空照片里拍到的流星条数 */
+  meteors?: number;
+  /** 拍照所用相机带来的打赏加成 */
+  valueBonus?: number;
 }
 
 export interface Mission {
@@ -59,6 +63,7 @@ interface SavedState {
   money?: number;
   owned?: string[];
   published?: string[];
+  assembled?: string[];
 }
 
 /** 社团给的启动资金 */
@@ -77,6 +82,8 @@ export class Session {
   readonly owned = new Set<string>(['newton150']);
   /** 已经上传到天文社区的日志 id */
   readonly published = new Set<string>();
+  /** 已经装配校准好的望远镜 id */
+  readonly assembled = new Set<string>();
 
   constructor(private readonly storage: Storage | null = safeStorage()) {
     this.load();
@@ -95,6 +102,7 @@ export class Session {
       }
       for (const id of parsed.owned ?? []) this.owned.add(id);
       for (const id of parsed.published ?? []) this.published.add(id);
+      for (const id of parsed.assembled ?? []) this.assembled.add(id);
     } catch {
       // 存档损坏时直接忽略，不影响本次观测
       this.entries = [];
@@ -110,6 +118,7 @@ export class Session {
       money: this.money,
       owned: [...this.owned],
       published: [...this.published],
+      assembled: [...this.assembled],
     };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -130,7 +139,7 @@ export class Session {
     return true;
   }
 
-  ownTelescope(id: string): void {
+  own(id: string): void {
     this.owned.add(id);
     this.save();
   }
@@ -148,6 +157,15 @@ export class Session {
 
   isPublished(entryId: string): boolean {
     return this.published.has(entryId);
+  }
+
+  markAssembled(id: string): void {
+    this.assembled.add(id);
+    this.save();
+  }
+
+  isAssembled(id: string): boolean {
+    return this.assembled.has(id);
   }
 
   /** 完成一条任务，返回是否是新完成的。 */

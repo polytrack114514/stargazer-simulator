@@ -31,7 +31,7 @@ export class MeteorField {
   });
   private recording = false;
 
-  constructor(count = 4) {
+  constructor(count = 2) {
     for (let i = 0; i < count; i += 1) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
@@ -55,7 +55,7 @@ export class MeteorField {
         age: 0,
         duration: 0.6,
         // 错开首轮出现时间
-        cooldown: 4 + i * 2.5,
+        cooldown: 12 + i * 14,
       };
       this.streaks.push(streak);
     }
@@ -74,7 +74,7 @@ export class MeteorField {
       if (progress >= 1) {
         if (this.recording) this.freeze(streak);
         streak.material.opacity = 0;
-        streak.cooldown = 3 + Math.random() * 7;
+        streak.cooldown = 26 + Math.random() * 30;
         continue;
       }
 

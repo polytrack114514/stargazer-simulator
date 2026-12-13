@@ -1,17 +1,18 @@
 import { TELESCOPES, typeLabel, type TelescopeSpec } from '../game/telescopes';
+import { CAMERAS, type CameraSpec } from '../game/cameras';
 import type { LogEntry, Session } from '../game/session';
 import { drawSketchCard } from './panels';
 
 export type LaptopApp = 'shop' | 'community';
 
 export interface LaptopHandlers {
-  /** 当前装在赤道仪上的望远镜 id */
-  getEquipped(): string;
   /** 返回是否购买成功 */
   onBuy(spec: TelescopeSpec): boolean;
-  onEquip(spec: TelescopeSpec): void;
-  /** 发布一条观测草图，返回获得的数据；已发布过返回 null */
   onPublish(entry: LogEntry): { likes: number; tips: number } | null;
+  /** 当前使用的相机 id */
+  getCamera(): string;
+  onBuyCamera(spec: CameraSpec): boolean;
+  onUseCamera(spec: CameraSpec): void;
   onClose(): void;
 }
 
@@ -36,9 +37,16 @@ function hash(text: string): number {
 
 /** 一条草图上传后大概能收到多少打赏（按 id 稳定，刷新也不会变） */
 export function tipFor(entry: LogEntry): number {
-  const base = TIP_BASE[entry.kind] ?? 110;
+  let base = TIP_BASE[entry.kind] ?? 110;
+
+  // 流星照片在社区里最抢手：每拍到一条流星额外加钱
+  if (entry.kind === '星空照片') {
+    base += Math.min(8, entry.meteors ?? 0) * 110;
+  }
+
   const jitter = (hash(entry.id) % 41) / 100;
-  return Math.round((base * (0.85 + jitter)) / 5) * 5;
+  const bonus = entry.valueBonus ?? 1;
+  return Math.round((base * (0.85 + jitter) * bonus) / 5) * 5;
 }
 
 export function likesFor(entry: LogEntry): number {
@@ -146,20 +154,19 @@ export class Laptop {
 
   private renderShop(): void {
     this.content.append(
-      el('h3', 'laptop-title', '望远镜商店'),
+      el('h3', 'laptop-title', '望远镜'),
       el(
         'p',
         'laptop-note',
-        '全部整套出售：三脚架（道布森为木底座）、赤道仪和镜筒一起带走。用社区打赏攒钱，别指望几张照片就能换一台。',
+        '全部整套出售：三脚架（道布森为木底座）、赤道仪和镜筒一起带走，买回来就摆在场地上。用社区打赏攒钱，别指望几张照片就能换一台。',
       ),
     );
 
     const grid = el('div', 'shop-grid');
-    const equipped = this.handlers.getEquipped();
 
     TELESCOPES.forEach((spec) => {
       const owned = this.session.isOwned(spec.id);
-      const card = el('article', `scope-card${spec.id === equipped ? ' equipped' : ''}`);
+      const card = el('article', `scope-card${owned ? ' equipped' : ''}`);
 
       const head = el('div', 'scope-head');
       head.append(el('strong', 'scope-name', spec.name), el('span', 'scope-type', typeLabel(spec.type)));
@@ -186,15 +193,10 @@ export class Laptop {
 
       const action = el('button', 'scope-action');
       action.type = 'button';
-      if (spec.id === equipped) {
-        action.textContent = '使用中';
+      if (owned) {
+        action.textContent = '已摆放在观测场';
         action.disabled = true;
-      } else if (owned) {
-        action.textContent = '装备到赤道仪';
-        action.addEventListener('click', () => {
-          this.handlers.onEquip(spec);
-          this.render();
-        });
+        action.classList.add('done');
       } else {
         const affordable = this.session.money >= spec.price;
         action.textContent = affordable ? `购买 ${money(spec.price)}` : `${money(spec.price)} · 余额不足`;
@@ -208,6 +210,67 @@ export class Laptop {
       card.append(head, bundle, specs, desc, action);
       grid.append(card);
     });
+
+    this.content.append(grid);
+    this.renderCameras();
+  }
+
+  private renderCameras(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '相机'),
+      el('p', 'laptop-note', '相机不影响目视，只影响拍星野：曝光更短、出片更讨社区喜欢。'),
+    );
+
+    const grid = el('div', 'shop-grid');
+    const current = this.handlers.getCamera();
+
+    for (const spec of CAMERAS) {
+      const owned = this.session.isOwned(spec.id);
+      const card = el('article', `scope-card${spec.id === current ? ' equipped' : ''}`);
+
+      const head = el('div', 'scope-head');
+      head.append(
+        el('strong', 'scope-name', spec.name),
+        el('span', 'scope-type', `打赏 ×${spec.tipBonus.toFixed(1)}`),
+      );
+
+      const specs = el('div', 'scope-specs');
+      const rows: Array<[string, string]> = [
+        ['曝光时间', `×${spec.exposureScale.toFixed(2)}`],
+        ['照片打赏', `×${spec.tipBonus.toFixed(1)}`],
+      ];
+      for (const [key, value] of rows) {
+        const row = el('div', 'scope-row');
+        row.append(el('span', undefined, key), el('span', undefined, value));
+        specs.append(row);
+      }
+
+      const desc = el('p', 'scope-desc', spec.description);
+      const action = el('button', 'scope-action');
+      action.type = 'button';
+
+      if (spec.id === current) {
+        action.textContent = '使用中';
+        action.disabled = true;
+      } else if (owned) {
+        action.textContent = '换上这台';
+        action.addEventListener('click', () => {
+          this.handlers.onUseCamera(spec);
+          this.render();
+        });
+      } else {
+        const affordable = this.session.money >= spec.price;
+        action.textContent = affordable ? `购买 ${money(spec.price)}` : `${money(spec.price)} · 余额不足`;
+        action.disabled = !affordable;
+        action.classList.toggle('buy', affordable);
+        action.addEventListener('click', () => {
+          if (this.handlers.onBuyCamera(spec)) this.render();
+        });
+      }
+
+      card.append(head, specs, desc, action);
+      grid.append(card);
+    }
 
     this.content.append(grid);
   }
