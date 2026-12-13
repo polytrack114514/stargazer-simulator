@@ -1,0 +1,129 @@
+/**
+ * 观测日志与社团任务。数据落在 localStorage 里，刷新页面不会丢。
+ */
+
+export interface LogEntry {
+  id: string;
+  targetId: string;
+  targetName: string;
+  catalog: string;
+  kind: string;
+  /** ISO 时间字符串 */
+  isoTime: string;
+  site: string;
+  gear: string;
+  magnitude: number;
+  /** 观测时的评价，例如"天体位于视场中心" */
+  note: string;
+}
+
+export interface Mission {
+  id: string;
+  title: string;
+  detail: string;
+}
+
+export const MISSIONS: readonly Mission[] = [
+  {
+    id: 'setup',
+    title: '架好望远镜',
+    detail: '把三脚架调平、装上赤道仪与镜筒、配平配重，再完成极轴对准与寻星镜校准。',
+  },
+  {
+    id: 'star',
+    title: '把一颗亮星放进主镜',
+    detail: '用寻星镜粗对准，再切到主镜，把一颗亮星调到视场中心并按 R 记录下来。',
+  },
+  {
+    id: 'moon',
+    title: '记录一次月球',
+    detail: '把月球放进目镜，在观测日志里留下一条记录，看看月相和环形山。',
+  },
+  {
+    id: 'deepsky',
+    title: '第一次深空天体',
+    detail: '记录任意一个星系、星云或星团。这类目标表面亮度低，需要低倍率和大视场。',
+  },
+];
+
+const STORAGE_KEY = 'stargazer.log.v1';
+
+interface SavedState {
+  entries: LogEntry[];
+  completed: string[];
+}
+
+function createId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export class Session {
+  entries: LogEntry[] = [];
+  readonly completed = new Set<string>();
+
+  constructor(private readonly storage: Storage | null = safeStorage()) {
+    this.load();
+  }
+
+  private load(): void {
+    if (!this.storage) return;
+    try {
+      const raw = this.storage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as SavedState;
+      this.entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+      for (const id of parsed.completed ?? []) this.completed.add(id);
+    } catch {
+      // 存档损坏时直接忽略，不影响本次观测
+      this.entries = [];
+      this.completed.clear();
+    }
+  }
+
+  private save(): void {
+    if (!this.storage) return;
+    const payload: SavedState = { entries: this.entries, completed: [...this.completed] };
+    try {
+      this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // 隐私模式下写入会失败，属于正常情况
+    }
+  }
+
+  /** 完成一条任务，返回是否是新完成的。 */
+  complete(id: string): boolean {
+    if (this.completed.has(id)) return false;
+    this.completed.add(id);
+    this.save();
+    return true;
+  }
+
+  isComplete(id: string): boolean {
+    return this.completed.has(id);
+  }
+
+  addEntry(entry: Omit<LogEntry, 'id'>): LogEntry {
+    const record: LogEntry = { ...entry, id: createId() };
+    this.entries.unshift(record);
+    if (this.entries.length > 60) this.entries.length = 60;
+    this.save();
+    return record;
+  }
+
+  clearEntries(): void {
+    this.entries = [];
+    this.save();
+  }
+
+  get completedCount(): number {
+    return this.completed.size;
+  }
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}

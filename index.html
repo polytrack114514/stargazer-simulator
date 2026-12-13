@@ -8,11 +8,13 @@
       :root {
         color-scheme: dark;
         --bg: #05070d;
-        --panel: rgba(17, 21, 30, 0.82);
+        --panel: rgba(16, 21, 31, 0.92);
         --panel-border: rgba(255, 255, 255, 0.1);
         --text: #e8ecf5;
         --muted: #8e9aae;
         --accent: #7fb2ff;
+        --good: #8fe3b4;
+        --warn: #ffc98a;
         font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
       }
 
@@ -32,73 +34,298 @@
         display: block;
         width: 100%;
         height: 100%;
-        cursor: grab;
         touch-action: none;
       }
 
-      #scene.dragging { cursor: grabbing; }
-
-      .panel {
-        position: fixed;
-        top: 16px;
-        left: 16px;
-        width: 268px;
-        padding: 16px;
-        display: grid;
-        gap: 14px;
-        background: var(--panel);
+      button {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.07);
         border: 1px solid var(--panel-border);
-        border-radius: 12px;
-        backdrop-filter: blur(14px);
+        border-radius: 7px;
+        padding: 7px 10px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: border-color 0.15s, background 0.15s;
       }
 
-      .panel h1 {
+      button:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.3); }
+      button:disabled { opacity: 0.42; cursor: default; }
+
+      button.primary {
+        background: linear-gradient(180deg, #4f8ff0, #2f6fd6);
+        border-color: #7fb2ff;
+        color: #fff;
+        font-weight: 600;
+      }
+
+      kbd {
+        display: inline-block;
+        min-width: 20px;
+        padding: 1px 5px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.08);
+        font: inherit;
+        font-size: 11px;
+        text-align: center;
+      }
+
+      .muted { color: var(--muted); }
+
+      /* ---------------------------------------------------------- HUD */
+
+      #hud {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        z-index: 5;
+      }
+
+      #mission-banner {
+        margin-top: 18px;
+        padding: 7px 14px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 12px;
+        background: rgba(12, 17, 26, 0.72);
+        border: 1px solid var(--panel-border);
+        border-radius: 999px;
+        backdrop-filter: blur(10px);
+      }
+
+      #mission-banner .m-label {
+        color: var(--accent);
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
+      #prompt {
+        position: absolute;
+        bottom: 76px;
+        padding: 8px 14px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 13px;
+        background: rgba(12, 17, 26, 0.78);
+        border: 1px solid var(--panel-border);
+        border-radius: 8px;
+        backdrop-filter: blur(10px);
+      }
+
+      #prompt[hidden] { display: none; }
+
+      #toast {
+        position: absolute;
+        top: 30%;
+        max-width: 340px;
+        padding: 10px 16px;
+        font-size: 13px;
+        line-height: 1.5;
+        text-align: center;
+        background: rgba(18, 26, 40, 0.92);
+        border: 1px solid rgba(127, 178, 255, 0.4);
+        border-radius: 10px;
+        opacity: 0;
+        transform: translateY(-8px);
+        transition: opacity 0.25s, transform 0.25s;
+      }
+
+      #toast.show { opacity: 1; transform: translateY(0); }
+      #toast.good { border-color: rgba(143, 227, 180, 0.6); }
+
+      #crosshair {
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.35);
+      }
+
+      /* ------------------------------------------------------ 目镜模式 */
+
+      #scope {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .scope-vignette {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(78vmin, 780px);
+        aspect-ratio: 1 / 1;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        box-shadow:
+          0 0 0 100vmax #000,
+          inset 0 0 90px 30px rgba(0, 0, 0, 0.75),
+          inset 0 0 0 2px rgba(180, 210, 255, 0.12);
+      }
+
+      .scope-crosshair span {
+        position: absolute;
+        background: rgba(220, 232, 255, 0.18);
+      }
+
+      .scope-crosshair .ch-h {
+        left: 50%;
+        top: 50%;
+        width: min(30vmin, 300px);
+        height: 1px;
+        transform: translate(-50%, -50%);
+      }
+
+      .scope-crosshair .ch-v {
+        left: 50%;
+        top: 50%;
+        width: 1px;
+        height: min(30vmin, 300px);
+        transform: translate(-50%, -50%);
+      }
+
+      .scope-crosshair .ch-dot {
+        left: 50%;
+        top: 50%;
+        width: 3px;
+        height: 3px;
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        background: rgba(255, 255, 255, 0.45);
+      }
+
+      .scope-bar {
+        position: absolute;
+        left: 50%;
+        bottom: 26px;
+        transform: translateX(-50%);
+        min-width: 340px;
+        padding: 10px 18px;
+        display: grid;
+        gap: 4px;
+        font-size: 12px;
+        background: rgba(8, 12, 20, 0.82);
+        border: 1px solid rgba(150, 180, 230, 0.22);
+        border-radius: 10px;
+        backdrop-filter: blur(8px);
+      }
+
+      .scope-bar .scope-line {
+        display: flex;
+        justify-content: space-between;
+        gap: 18px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #scope-title { font-weight: 600; }
+      #scope-mode { color: var(--accent); }
+      .scope-guide { color: var(--warn); }
+
+      .scope-help {
+        position: absolute;
+        left: 50%;
+        bottom: 6px;
+        transform: translateX(-50%);
+        font-size: 11px;
+        color: rgba(160, 175, 200, 0.7);
+        white-space: nowrap;
+      }
+
+      /* ---------------------------------------------------------- 模态 */
+
+      #dialog[hidden] { display: none; }
+
+      #dialog {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: rgba(3, 5, 9, 0.66);
+        backdrop-filter: blur(3px);
+        z-index: 20;
+      }
+
+      .dialog-card {
+        width: min(680px, 100%);
+        max-height: min(84vh, 860px);
+        display: flex;
+        flex-direction: column;
+        background: var(--panel);
+        border: 1px solid var(--panel-border);
+        border-radius: 14px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+      }
+
+      .dialog-card header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--panel-border);
+      }
+
+      .dialog-card h2 {
         margin: 0;
         font-size: 15px;
         font-weight: 600;
         letter-spacing: 0.02em;
       }
 
-      .panel h1 span {
-        display: block;
-        margin-top: 4px;
-        color: var(--muted);
-        font-size: 11px;
-        font-weight: 400;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
+      #dialog-close {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        font-size: 16px;
+        line-height: 1;
       }
 
-      .group {
+      #dialog-body {
+        padding: 16px 18px 20px;
+        overflow-y: auto;
         display: grid;
-        gap: 8px;
-        padding-top: 12px;
-        border-top: 1px solid var(--panel-border);
+        gap: 16px;
       }
 
-      .group-title {
-        color: var(--muted);
+      /* ------------------------------------------------------- 设置 */
+
+      .field-group { display: grid; gap: 8px; }
+
+      .field-group h3 {
+        margin: 0;
         font-size: 11px;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.1em;
         text-transform: uppercase;
+        color: var(--muted);
       }
 
-      .row {
+      .field-row {
         display: grid;
         grid-template-columns: 1fr 1fr;
-        gap: 8px;
+        gap: 10px;
       }
 
-      label {
+      .field-group label {
         display: grid;
         gap: 4px;
         font-size: 11px;
         color: var(--muted);
       }
 
-      input {
+      .field-group input[type='number'],
+      .field-group input[type='datetime-local'] {
         width: 100%;
-        padding: 6px 8px;
+        padding: 7px 9px;
         color: var(--text);
         background: rgba(255, 255, 255, 0.06);
         border: 1px solid var(--panel-border);
@@ -107,127 +334,333 @@
         font-size: 12px;
       }
 
-      input:focus {
+      .field-group input:focus {
         outline: none;
         border-color: var(--accent);
       }
 
-      .buttons {
+      .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chip.active { background: var(--accent); border-color: var(--accent); color: #08101f; font-weight: 600; }
+      .chip.wide { width: 100%; }
+      .chip.danger { color: #ffb4a8; border-color: rgba(255, 180, 168, 0.35); }
+
+      .readout-line {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* ------------------------------------------------------- 任务 */
+
+      .mission-list { display: grid; gap: 8px; }
+
+      .mission {
         display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-
-      button {
-        flex: 1 1 auto;
-        min-width: 56px;
-        padding: 6px 8px;
-        color: var(--text);
-        background: rgba(255, 255, 255, 0.06);
+        gap: 12px;
+        padding: 10px 12px;
+        background: rgba(255, 255, 255, 0.04);
         border: 1px solid var(--panel-border);
-        border-radius: 6px;
-        font: inherit;
-        font-size: 12px;
-        cursor: pointer;
+        border-radius: 9px;
       }
 
-      button:hover { border-color: rgba(255, 255, 255, 0.28); }
+      .mission.done { border-color: rgba(143, 227, 180, 0.4); background: rgba(143, 227, 180, 0.07); }
 
-      button.active {
-        color: #0b1220;
-        background: var(--accent);
-        border-color: var(--accent);
-        font-weight: 600;
-      }
-
-      .readout {
+      .mission-check {
+        flex: 0 0 18px;
+        height: 18px;
         display: grid;
-        gap: 6px;
-        font-size: 12px;
+        place-items: center;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 50%;
+        font-size: 11px;
+        color: var(--good);
       }
 
-      .readout div {
+      .mission.done .mission-check { border-color: var(--good); }
+
+      .mission-text strong { font-size: 13px; }
+      .mission-text p { margin: 3px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+      /* ------------------------------------------------------- 日志 */
+
+      .log-list { display: grid; gap: 10px; }
+
+      .log-row {
+        padding: 10px 12px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 9px;
+      }
+
+      .log-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+      .log-time { margin-left: auto; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .log-row p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; }
+      .log-note { color: #cfd8e8; }
+
+      /* ------------------------------------------------------- 装配 */
+
+      .steps { display: grid; gap: 8px; }
+
+      .step {
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.03);
+      }
+
+      .step.done { border-color: rgba(143, 227, 180, 0.35); }
+
+      .step-head {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 11px 12px;
+        background: none;
+        border: none;
+        border-radius: 0;
+        text-align: left;
+        font-size: 13px;
+      }
+
+      .step-index {
+        flex: 0 0 20px;
+        height: 20px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: rgba(127, 178, 255, 0.15);
+        color: var(--accent);
+        font-size: 11px;
+      }
+
+      .step.done .step-index { background: rgba(143, 227, 180, 0.16); color: var(--good); }
+
+      .step-title { font-weight: 500; }
+      .step-status { margin-left: auto; font-size: 11px; color: var(--muted); }
+      .step.done .step-status { color: var(--good); }
+
+      .step-body { display: none; padding: 0 12px 14px; }
+      .step.open .step-body { display: grid; gap: 10px; }
+
+      .dialog-footer { display: flex; justify-content: flex-end; }
+      .dialog-footer button { min-width: 132px; padding: 9px 16px; }
+
+      /* 校准小游戏 */
+      .align { display: grid; justify-items: center; gap: 8px; }
+
+      .align-hint {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--muted);
+        text-align: center;
+      }
+
+      .align-canvas {
+        touch-action: none;
+        cursor: crosshair;
+        border-radius: 50%;
+      }
+
+      .align-readout {
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .align-readout.good { color: var(--good); }
+
+      /* 配重 */
+      .balance-view {
+        position: relative;
+        height: 76px;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at 50% 50%, rgba(60, 80, 110, 0.25), transparent 70%);
+        border-radius: 8px;
+      }
+
+      .balance-tube {
+        width: 190px;
+        height: 16px;
+        border-radius: 8px;
+        background: linear-gradient(180deg, #e6ecf7, #96a3b8);
+        box-shadow: 0 0 14px rgba(160, 190, 240, 0.25);
+        transition: transform 0.08s linear;
+      }
+
+      .balance-slider { width: 100%; accent-color: var(--accent); }
+
+      .balance-labels {
         display: flex;
         justify-content: space-between;
-        gap: 8px;
-      }
-
-      .readout span:first-child { color: var(--muted); }
-      .readout span:last-child { font-variant-numeric: tabular-nums; }
-
-      .hint {
-        position: fixed;
-        left: 16px;
-        bottom: 16px;
+        font-size: 11px;
         color: var(--muted);
-        font-size: 11px;
-        line-height: 1.6;
       }
 
-      #status {
-        color: #ffb4a8;
-        font-size: 11px;
-        line-height: 1.5;
+      /* ------------------------------------------------------- 星图 */
+
+      .chart-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 216px;
+        gap: 16px;
+        align-items: start;
       }
 
-      #status:empty { display: none; }
+      .chart-canvas {
+        width: 100%;
+        max-width: 420px;
+        height: auto;
+        aspect-ratio: 1 / 1;
+        border-radius: 50%;
+      }
+
+      .target-list { display: grid; gap: 6px; }
+
+      .target-list h3 {
+        margin: 0 0 2px;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .target {
+        display: grid;
+        gap: 2px;
+        padding: 8px 10px;
+        text-align: left;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 8px;
+      }
+
+      .target.active { border-color: var(--accent); background: rgba(127, 178, 255, 0.14); }
+      .target.below { opacity: 0.42; }
+      .target-name { font-size: 12px; }
+      .target-meta { font-size: 11px; color: var(--muted); }
+
+      @media (max-width: 620px) {
+        .chart-layout { grid-template-columns: 1fr; }
+        .chart-canvas { margin: 0 auto; }
+      }
+
+      /* ------------------------------------------------------- 起始 */
+
+      #start[hidden] { display: none; }
+
+      #start {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: radial-gradient(circle at 50% 40%, rgba(16, 26, 44, 0.72), rgba(3, 5, 9, 0.92));
+        backdrop-filter: blur(6px);
+        z-index: 10;
+      }
+
+      .start-card {
+        width: min(420px, 100%);
+        padding: 26px 26px 22px;
+        display: grid;
+        gap: 14px;
+        text-align: center;
+        background: rgba(14, 19, 28, 0.9);
+        border: 1px solid var(--panel-border);
+        border-radius: 16px;
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+      }
+
+      .start-card h1 {
+        margin: 0;
+        font-size: 20px;
+        letter-spacing: 0.02em;
+      }
+
+      .start-card .sub {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      #resume { padding: 11px 16px; font-size: 13px; }
+
+      .start-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+      }
+
+      .keys {
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 5px;
+        list-style: none;
+        font-size: 11px;
+        color: var(--muted);
+        text-align: left;
+      }
     </style>
   </head>
   <body>
     <canvas id="scene"></canvas>
 
-    <aside class="panel">
-      <h1>Stargazer Simulator<span>天文爱好者模拟器</span></h1>
-
-      <div class="group">
-        <span class="group-title">观测点</span>
-        <div class="row">
-          <label>纬度<input id="latitude" type="number" step="0.01" value="26.70" /></label>
-          <label>经度<input id="longitude" type="number" step="0.01" value="100.03" /></label>
-        </div>
+    <div id="hud">
+      <div id="mission-banner">
+        <span class="m-label">任务</span>
+        <span id="mission-text">在公告板查看今晚的观测清单</span>
       </div>
+      <div id="crosshair"></div>
+      <div id="toast"></div>
+      <div id="prompt" hidden><kbd>E</kbd><span id="prompt-text"></span></div>
+    </div>
 
-      <div class="group">
-        <span class="group-title">观测时间</span>
-        <label>本地时间<input id="time" type="datetime-local" step="1" /></label>
-        <div class="buttons" id="speed">
-          <button type="button" data-speed="0">暂停</button>
-          <button type="button" data-speed="1">实时</button>
-          <button type="button" data-speed="60">×60</button>
-          <button type="button" data-speed="600">×600</button>
-        </div>
-        <div class="buttons">
-          <button type="button" id="now">回到此刻</button>
-        </div>
+    <div id="scope" hidden>
+      <div class="scope-vignette"></div>
+      <div class="scope-crosshair">
+        <span class="ch-h"></span>
+        <span class="ch-v"></span>
+        <span class="ch-dot"></span>
       </div>
-
-      <div class="group">
-        <span class="group-title">设备</span>
-        <div class="row">
-          <label>口径 mm<input id="aperture" type="number" step="1" value="150" /></label>
-          <label>焦距 mm<input id="focal" type="number" step="10" value="1200" /></label>
-        </div>
-        <div class="row">
-          <label>目镜 mm<input id="eyepiece" type="number" step="1" value="25" /></label>
-          <label>表观视场 °<input id="afov" type="number" step="1" value="52" /></label>
-        </div>
+      <div class="scope-bar">
+        <div class="scope-line"><span id="scope-mode">主镜</span><span id="scope-title">自由观测</span></div>
+        <div class="scope-line muted"><span id="scope-distance">—</span><span id="scope-meta">—</span></div>
+        <div class="scope-line"><span id="scope-guide" class="scope-guide">—</span></div>
       </div>
+      <div class="scope-help">拖动鼠标转动镜筒 · F 切换寻星镜 · R 记录本次观测 · E 退出目镜</div>
+    </div>
 
-      <div class="group">
-        <span class="group-title">读数</span>
-        <div class="readout">
-          <div><span>放大倍率</span><span id="out-mag">—</span></div>
-          <div><span>真实视场</span><span id="out-fov">—</span></div>
-          <div><span>出瞳</span><span id="out-pupil">—</span></div>
-          <div><span>极限星等</span><span id="out-limit">—</span></div>
-          <div><span>道斯极限</span><span id="out-dawes">—</span></div>
-          <div><span>集光力</span><span id="out-grasp">—</span></div>
-        </div>
-        <div id="status"></div>
+    <div id="dialog" hidden>
+      <div class="dialog-card">
+        <header>
+          <h2 id="dialog-title">标题</h2>
+          <button id="dialog-close" type="button" aria-label="关闭">×</button>
+        </header>
+        <div id="dialog-body"></div>
       </div>
-    </aside>
+    </div>
 
-    <div class="hint">拖拽转动视角 · 滚轮缩放视场</div>
+    <div id="start">
+      <div class="start-card">
+        <h1>Stargazer Simulator</h1>
+        <p class="sub">天文爱好者模拟器 · 云南丽江高美古观测点 · 晴夜</p>
+        <button id="resume" class="primary" type="button">进入观测点</button>
+        <div class="start-grid">
+          <button type="button" data-panel="settings">观测设置</button>
+          <button type="button" data-panel="missions">社团任务</button>
+          <button type="button" data-panel="log">观测日志</button>
+        </div>
+        <ul class="keys">
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 走动　<kbd>Shift</kbd> 快走</li>
+          <li><kbd>E</kbd> 交互 / 进入目镜　<kbd>Esc</kbd> 松开鼠标</li>
+          <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
+        </ul>
+      </div>
+    </div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

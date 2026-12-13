@@ -86,3 +86,26 @@ export function airmass(altitude: number): number {
   if (altitude <= 0) return Infinity;
   return 1 / (Math.sin(altitude * DEG) + 0.50572 * Math.pow(altitude + 6.07995, -1.6364));
 }
+
+/** 地平坐标 → 赤道坐标，是 equatorialToHorizontal 的逆运算。 */
+export function horizontalToEquatorial(
+  altitudeDeg: number,
+  azimuthDeg: number,
+  lstDeg: number,
+  latDeg: number,
+): { ra: number; dec: number } {
+  const alt = altitudeDeg * DEG;
+  const az = azimuthDeg * DEG;
+  const lat = latDeg * DEG;
+
+  const sinDec = Math.sin(alt) * Math.sin(lat) + Math.cos(alt) * Math.cos(lat) * Math.cos(az);
+  const dec = Math.asin(clamp(sinDec, -1, 1)) * RAD;
+
+  const hourAngle =
+    Math.atan2(
+      -Math.sin(az) * Math.cos(alt),
+      Math.sin(alt) * Math.cos(lat) - Math.cos(alt) * Math.sin(lat) * Math.cos(az),
+    ) * RAD;
+
+  return { ra: normalizeDegrees(lstDeg - hourAngle), dec };
+}
