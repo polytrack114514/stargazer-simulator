@@ -73,8 +73,35 @@ const cameraStatusText = must<HTMLSpanElement>('camera-status-text');
 const fadeEl = must<HTMLDivElement>('fade');
 const loaderEl = must<HTMLDivElement>('loader');
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+/** 触屏设备：用虚拟摇杆和屏幕按钮代替键鼠 */
+const isTouchDevice =
+  window.matchMedia('(pointer: coarse)').matches ||
+  (navigator.maxTouchPoints > 0 && window.matchMedia('(hover: none)').matches);
+if (isTouchDevice) {
+  document.body.classList.add('touch');
+}
+document.body.dataset.mode = 'walk';
+
+let renderer: THREE.WebGLRenderer;
+try {
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+} catch (error) {
+  // 移动端有时会因为省电模式 / 隐私限制拿不到 WebGL，给出明确提示而不是一直转圈
+  const ring = loaderEl.querySelector<HTMLElement>('.loader-ring');
+  if (ring) ring.style.display = 'none';
+  const title = loaderEl.querySelector<HTMLElement>('.loader-title');
+  if (title) title.textContent = '浏览器没有可用的 3D 画面';
+  const sub = loaderEl.querySelector<HTMLElement>('.loader-sub');
+  if (sub) {
+    sub.textContent = '请换用最新版 Chrome / Safari，并关闭省电模式或隐私限制后刷新重试';
+  }
+  throw error;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -993,7 +1020,9 @@ function updatePhotoHud(dt: number): void {
     photoFillEl.style.width = '100%';
     photoTrailsEl.textContent = '照片已存入日志';
   } else {
-    photoStatusEl.textContent = `按 空格 开始曝光（约 ${exposureSeconds()} s）`;
+    photoStatusEl.textContent = isTouchDevice
+      ? `点右下快门开始曝光（约 ${exposureSeconds()} s）`
+      : `按 空格 开始曝光（约 ${exposureSeconds()} s）`;
     photoFillEl.style.width = '0%';
     photoTrailsEl.textContent = '';
   }
@@ -1133,13 +1162,21 @@ function updateScopeHud(dt: number): void {
 /* ---------------------------------------------------------------- 输入 */
 
 const keys = new Set<string>();
+/** 触屏模式下的"已进入观测"状态，代替 pointer lock */
+let touchActive = false;
 
 function isLocked(): boolean {
+  if (isTouchDevice) return touchActive && !isDialogOpen() && !laptop.isOpen();
   return document.pointerLockElement === canvas;
 }
 
 function requestLock(): void {
   if (isLocked()) return;
+  if (isTouchDevice) {
+    touchActive = true;
+    updateStartOverlay();
+    return;
+  }
   const result = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
   if (result && typeof result.catch === 'function') result.catch(() => {});
 }
@@ -1174,23 +1211,90 @@ document.addEventListener('pointerlockchange', () => {
   updateStartOverlay();
 });
 
-window.addEventListener('mousemove', (event) => {
-  if (!isLocked()) return;
+/** 把一次"转视角/转镜筒"的位移应用到当前模式 */
+function applyLook(dx: number, dy: number, touch = false): void {
   if (mode === 'walk') {
-    player.look(event.movementX, event.movementY);
+    player.look(dx * (touch ? 1.6 : 1), dy * (touch ? 1.6 : 1));
   } else if (mode === 'scope') {
     const fov = currentFov();
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
-    activeRig?.mount.slew(-event.movementX * perPixel, -event.movementY * perPixel);
+    // 手指一次只能拖过半个屏幕，给一个较大的倍率，不然小视场里根本转不动
+    const gain = touch ? 12 : 1;
+    activeRig?.mount.slew(-dx * perPixel * gain, -dy * perPixel * gain);
   } else {
     if (photo.state === 'exposing') return;
     if (!activeCameraUnit) return;
     const fov = LENSES[photo.lens].fov;
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
-    activeCameraUnit.yaw -= event.movementX * perPixel;
-    activeCameraUnit.pitch = clamp(activeCameraUnit.pitch - event.movementY * perPixel, -3, 88);
+    const gain = touch ? 2.5 : 1;
+    activeCameraUnit.yaw -= dx * perPixel * gain;
+    activeCameraUnit.pitch = clamp(
+      activeCameraUnit.pitch - dy * perPixel * gain,
+      -3,
+      88,
+    );
   }
+}
+
+window.addEventListener('mousemove', (event) => {
+  if (!isLocked()) return;
+  applyLook(event.movementX, event.movementY);
 });
+
+// 触屏：一根手指拖动屏幕转视角，摇杆那根手指不会触发
+let lookPointer: number | null = null;
+let lookX = 0;
+let lookY = 0;
+
+function isUiTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    Boolean(target.closest('button, input, select, textarea, #joystick, #start, #dialog, .laptop'))
+  );
+}
+
+document.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (!isTouchDevice || event.pointerType === 'mouse') return;
+    if (!isLocked() || isUiTarget(event.target) || lookPointer !== null) return;
+    lookPointer = event.pointerId;
+    lookX = event.clientX;
+    lookY = event.clientY;
+  },
+  { passive: true },
+);
+
+document.addEventListener(
+  'pointermove',
+  (event) => {
+    if (event.pointerId !== lookPointer) return;
+    const dx = event.clientX - lookX;
+    const dy = event.clientY - lookY;
+    lookX = event.clientX;
+    lookY = event.clientY;
+    // 手指拖动比鼠标位移大，稍微放大一点手感
+    applyLook(dx, dy, true);
+  },
+  { passive: true },
+);
+
+const endLook = (event: PointerEvent): void => {
+  if (event.pointerId === lookPointer) lookPointer = null;
+};
+document.addEventListener('pointerup', endLook);
+document.addEventListener('pointercancel', endLook);
+
+canvas.addEventListener('contextmenu', (event) => {
+  if (isTouchDevice) event.preventDefault();
+});
+
+/** E / 互动按钮：目镜和相机里是退出，步行时是交互 */
+function primaryAction(): void {
+  if (mode === 'scope') exitScope();
+  else if (mode === 'camera') exitCamera();
+  else interact();
+}
 
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') {
@@ -1211,13 +1315,7 @@ window.addEventListener('keydown', (event) => {
   keys.add(event.code);
 
   if (event.code === 'KeyE') {
-    if (mode === 'scope') {
-      exitScope();
-    } else if (mode === 'camera') {
-      exitCamera();
-    } else {
-      interact();
-    }
+    primaryAction();
     event.preventDefault();
   } else if (event.code === 'KeyF' && mode === 'scope') {
     toggleFinder();
@@ -1243,17 +1341,150 @@ window.addEventListener('keyup', (event) => {
   keys.delete(event.code);
 });
 
-window.addEventListener('blur', () => keys.clear());
+window.addEventListener('blur', () => {
+  keys.clear();
+  setJoystick(0, 0);
+});
+
+/* ---------------------------------------------------------------- 触屏操作 */
+
+const joystickEl = must<HTMLDivElement>('joystick');
+const joystickKnob = must<HTMLDivElement>('joystick-knob');
+const touchMove = { x: 0, y: 0 };
+const JOY_RADIUS = 42;
+let joystickPointer: number | null = null;
+
+function setJoystick(x: number, y: number): void {
+  const length = Math.hypot(x, y);
+  const scale = length > JOY_RADIUS ? JOY_RADIUS / length : 1;
+  const nx = x * scale;
+  const ny = y * scale;
+  joystickKnob.style.transform = `translate(${nx.toFixed(1)}px, ${ny.toFixed(1)}px)`;
+  touchMove.x = nx / JOY_RADIUS;
+  touchMove.y = ny / JOY_RADIUS;
+}
+
+function joystickCenter(): { x: number; y: number } {
+  const rect = joystickEl.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+
+joystickEl.addEventListener('pointerdown', (event) => {
+  if (joystickPointer !== null) return;
+  joystickPointer = event.pointerId;
+  joystickEl.setPointerCapture(event.pointerId);
+  const center = joystickCenter();
+  setJoystick(event.clientX - center.x, event.clientY - center.y);
+  event.preventDefault();
+});
+
+joystickEl.addEventListener('pointermove', (event) => {
+  if (event.pointerId !== joystickPointer) return;
+  const center = joystickCenter();
+  setJoystick(event.clientX - center.x, event.clientY - center.y);
+});
+
+const releaseJoystick = (event: PointerEvent): void => {
+  if (event.pointerId !== joystickPointer) return;
+  joystickPointer = null;
+  setJoystick(0, 0);
+};
+joystickEl.addEventListener('pointerup', releaseJoystick);
+joystickEl.addEventListener('pointercancel', releaseJoystick);
+
+const touchInteractButton = must<HTMLButtonElement>('touch-interact');
+const touchShutterButton = must<HTMLButtonElement>('touch-shutter');
+
+document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) => {
+  button.addEventListener('click', () => {
+    const action = button.dataset.touch;
+    if (action === 'menu') {
+      if (laptop.isOpen()) closeLaptop();
+      if (isDialogOpen()) closeDialog();
+      touchActive = false;
+      setJoystick(0, 0);
+      updateStartOverlay();
+      return;
+    }
+    if (!isLocked()) return;
+    switch (action) {
+      case 'interact':
+        primaryAction();
+        break;
+      case 'laptop':
+        toggleLaptop();
+        break;
+      case 'light':
+        toggleFlashlight();
+        break;
+      case 'case':
+        toggleCase();
+        break;
+      case 'finder':
+        toggleFinder();
+        break;
+      case 'record':
+        recordObservation();
+        break;
+      case 'lens':
+        applyLens(Number(button.dataset.lens ?? 0));
+        break;
+      case 'shutter':
+        if (photo.state === 'idle') startExposure();
+        else if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
+        else {
+          collectPhoto();
+          toast('照片已经存进观测日志', true);
+        }
+        break;
+    }
+  });
+});
+
+/** 根据当前模式切换屏幕按钮文字与高亮 */
+let lastTouchUiKey = '';
+
+function syncTouchUi(): void {
+  if (!isTouchDevice) return;
+  document.body.dataset.mode = mode;
+  if (mode !== 'walk') setJoystick(0, 0);
+
+  const interactLabel = mode === 'walk' ? '互动' : mode === 'scope' ? '退出目镜' : '退出相机';
+  if (touchInteractButton.textContent !== interactLabel) {
+    touchInteractButton.textContent = interactLabel;
+  }
+
+  const shutterLabel =
+    photo.state === 'ready' ? '取照片' : photo.state === 'exposing' ? '曝光中…' : '开始曝光';
+  if (touchShutterButton.textContent !== shutterLabel) {
+    touchShutterButton.textContent = shutterLabel;
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="lens"]').forEach((button) => {
+    button.classList.toggle('active', Number(button.dataset.lens) === photo.lens);
+  });
+}
 
 canvas.addEventListener('click', () => {
   if (!isDialogOpen() && !laptop.isOpen()) requestLock();
 });
 
 resumeButton.addEventListener('click', () => {
+  const first = !hasEntered;
   requestLock();
-  if (!hasEntered) {
-    window.setTimeout(() => toast('推门出去，按 3 把铝箱放在脚边再取出三脚架'), 500);
+  if (first) {
+    hasEntered = true;
+    window.setTimeout(
+      () =>
+        toast(
+          isTouchDevice
+            ? '推门出去，点右下角「铝箱」放下箱子，再点「互动」取出三脚架'
+            : '推门出去，按 3 把铝箱放在脚边再取出三脚架',
+        ),
+      500,
+    );
   }
+  updateStartOverlay();
 });
 
 document.querySelectorAll<HTMLButtonElement>('[data-panel]').forEach((button) => {
@@ -1309,7 +1540,7 @@ function resize(): void {
   renderer.setSize(width, height, false);
   camera.aspect = width / Math.max(height, 1);
   camera.updateProjectionMatrix();
-  sky?.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  sky?.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
 }
 window.addEventListener('resize', resize);
 
@@ -1356,11 +1587,15 @@ function animate(): void {
     player.update(
       dt,
       {
-        forward: locked && (keys.has('KeyW') || keys.has('ArrowUp')),
-        back: locked && (keys.has('KeyS') || keys.has('ArrowDown')),
-        left: locked && (keys.has('KeyA') || keys.has('ArrowLeft')),
-        right: locked && (keys.has('KeyD') || keys.has('ArrowRight')),
-        run: locked && (keys.has('ShiftLeft') || keys.has('ShiftRight')),
+        forward: locked && (keys.has('KeyW') || keys.has('ArrowUp') || touchMove.y < -0.3),
+        back: locked && (keys.has('KeyS') || keys.has('ArrowDown') || touchMove.y > 0.3),
+        left: locked && (keys.has('KeyA') || keys.has('ArrowLeft') || touchMove.x < -0.3),
+        right: locked && (keys.has('KeyD') || keys.has('ArrowRight') || touchMove.x > 0.3),
+        run:
+          locked &&
+          (keys.has('ShiftLeft') ||
+            keys.has('ShiftRight') ||
+            Math.hypot(touchMove.x, touchMove.y) > 0.85),
       },
       sceneMode === 'room' ? room.obstacles : world.obstacles,
       sceneMode === 'room' ? [] : world.boxes,
@@ -1418,6 +1653,12 @@ function animate(): void {
   }
 
   renderer.render(scene, camera);
+
+  const touchKey = `${mode}|${photo.state}|${photo.lens}`;
+  if (touchKey !== lastTouchUiKey) {
+    lastTouchUiKey = touchKey;
+    syncTouchUi();
+  }
 }
 
 async function init(): Promise<void> {
@@ -1431,7 +1672,7 @@ async function init(): Promise<void> {
   }
 
   sky = new SkyRenderer(stars);
-  sky.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  sky.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
   sky.setLimitMagnitude(WALK_LIMIT);
   scene.add(sky.group);
 
@@ -1454,6 +1695,7 @@ async function init(): Promise<void> {
   refreshMissionBanner();
   refreshWallet();
   updateStartOverlay();
+  syncTouchUi();
   animate();
 
   // 第一帧渲染出来后再撤掉加载动画，避免黑屏
@@ -1462,7 +1704,11 @@ async function init(): Promise<void> {
     window.setTimeout(() => loaderEl.remove(), 700);
   });
 
-  toast('开局在装备间：推门出去，按 3 放下铝箱，再按 E 取出三脚架');
+  toast(
+    isTouchDevice
+      ? '开局在装备间：点「互动」推门出去，再用「铝箱」和「互动」架望远镜'
+      : '开局在装备间：推门出去，按 3 放下铝箱，再按 E 取出三脚架',
+  );
 }
 
 void init();

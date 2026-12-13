@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Stargazer Simulator · 天文爱好者模拟器</title>
     <style>
       :root {
@@ -1142,6 +1142,127 @@
         color: var(--muted);
         text-align: left;
       }
+
+      /* --------------------------------------------------- 触屏操作 */
+
+      #touch-ui { display: none; }
+      body.touch #touch-ui { display: block; }
+
+      #touch-ui {
+        position: fixed;
+        inset: 0;
+        z-index: 6;
+        pointer-events: none;
+      }
+
+      #joystick {
+        position: absolute;
+        left: max(16px, env(safe-area-inset-left));
+        bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px));
+        width: 118px;
+        height: 118px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 50% 45%, rgba(22, 34, 52, 0.6), rgba(8, 12, 20, 0.42));
+        border: 1px solid rgba(127, 178, 255, 0.3);
+        box-shadow: inset 0 0 22px rgba(127, 178, 255, 0.08);
+        pointer-events: auto;
+        touch-action: none;
+        backdrop-filter: blur(6px);
+      }
+
+      #joystick-knob {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 50px;
+        height: 50px;
+        margin: -25px 0 0 -25px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 36% 30%, rgba(198, 220, 255, 0.9), rgba(84, 126, 188, 0.55));
+        box-shadow: 0 0 16px rgba(127, 178, 255, 0.35);
+        will-change: transform;
+      }
+
+      #touch-actions {
+        position: absolute;
+        right: max(14px, env(safe-area-inset-right));
+        bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px));
+        display: grid;
+        gap: 8px;
+        justify-items: end;
+      }
+
+      .touch-row { display: flex; gap: 8px; pointer-events: auto; }
+
+      #touch-actions button {
+        min-width: 54px;
+        height: 44px;
+        padding: 0 10px;
+        border-radius: 12px;
+        background: rgba(14, 21, 33, 0.8);
+        border: 1px solid rgba(127, 178, 255, 0.28);
+        color: var(--text);
+        font-size: 12px;
+        backdrop-filter: blur(8px);
+        touch-action: manipulation;
+      }
+
+      #touch-actions button.primary {
+        background: rgba(127, 178, 255, 0.24);
+        border-color: rgba(127, 178, 255, 0.58);
+        color: #eaf2ff;
+        font-weight: 600;
+      }
+
+      #touch-actions button.active {
+        border-color: var(--accent);
+        background: rgba(127, 178, 255, 0.3);
+      }
+
+      #touch-interact { min-width: 92px; font-size: 13px; }
+
+      body[data-mode="walk"] .touch-scope,
+      body[data-mode="walk"] .touch-camera { display: none; }
+
+      body[data-mode="scope"] .touch-walk,
+      body[data-mode="scope"] .touch-camera { display: none; }
+
+      body[data-mode="camera"] .touch-walk,
+      body[data-mode="camera"] .touch-scope { display: none; }
+
+      body[data-mode="scope"] #joystick,
+      body[data-mode="camera"] #joystick { display: none; }
+
+      body.touch #prompt {
+        top: calc(env(safe-area-inset-top) + 98px);
+        bottom: auto;
+        max-width: calc(100% - 32px);
+      }
+
+      body.touch #prompt kbd { display: none; }
+
+      body.touch .scope-help,
+      body.touch .photo-help { display: none; }
+
+      body.touch .keys.touch-hide { display: none; }
+
+      .keys.touch-only { display: none; }
+      body.touch .keys.touch-only { display: grid; }
+
+      @media (max-width: 620px) {
+        #mission-banner {
+          margin-top: 10px;
+          max-width: calc(100% - 132px);
+          font-size: 11px;
+          padding: 6px 10px;
+        }
+        #wallet { top: 10px; right: 10px; padding: 5px 10px; font-size: 11px; }
+        #camera-status { top: 50px; left: 10px; font-size: 11px; }
+        #dialog { padding: 10px; }
+        .dialog-card { max-height: calc(100dvh - 20px); }
+        #toast { max-width: calc(100% - 40px); }
+        .start-card { padding: 20px 18px 18px; max-height: calc(100dvh - 24px); overflow-y: auto; }
+      }
     </style>
   </head>
   <body>
@@ -1204,6 +1325,34 @@
       <div class="photo-help">拖动鼠标取景 · 1–4 换镜头 · 空格 开始长曝光 · E 退出（曝光会继续）</div>
     </div>
 
+    <div id="touch-ui">
+      <div id="joystick"><div id="joystick-knob"></div></div>
+      <div id="touch-actions">
+        <div class="touch-row touch-walk">
+          <button type="button" data-touch="laptop">电脑</button>
+          <button type="button" data-touch="light">手电</button>
+          <button type="button" data-touch="case">铝箱</button>
+        </div>
+        <div class="touch-row touch-scope">
+          <button type="button" data-touch="finder">寻星镜</button>
+          <button type="button" data-touch="record">记录</button>
+        </div>
+        <div class="touch-row touch-camera">
+          <button type="button" data-touch="lens" data-lens="0">8mm</button>
+          <button type="button" data-touch="lens" data-lens="1">25mm</button>
+          <button type="button" data-touch="lens" data-lens="2">50mm</button>
+          <button type="button" data-touch="lens" data-lens="3">85mm</button>
+        </div>
+        <div class="touch-row">
+          <button type="button" id="touch-interact" data-touch="interact" class="primary">互动</button>
+          <button type="button" data-touch="menu">菜单</button>
+        </div>
+        <div class="touch-row touch-camera">
+          <button type="button" id="touch-shutter" data-touch="shutter" class="primary">开始曝光</button>
+        </div>
+      </div>
+    </div>
+
     <div id="dialog" hidden>
       <div class="dialog-card">
         <header>
@@ -1226,13 +1375,19 @@
           <button type="button" data-panel="missions">社团任务</button>
           <button type="button" data-panel="log">观测日志</button>
         </div>
-        <ul class="keys">
+        <ul class="keys touch-hide">
           <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 走动　<kbd>Shift</kbd> 快走</li>
           <li><kbd>E</kbd> 交互 / 进出目镜　<kbd>Esc</kbd> 松开鼠标</li>
           <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
           <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 手电筒</li>
           <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>
           <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
+        </ul>
+        <ul class="keys touch-only">
+          <li>左下摇杆走动，拖动屏幕转头 / 转镜筒</li>
+          <li>右下「互动」：装配、取三脚架、进出目镜</li>
+          <li>「铝箱」「手电」「电脑」在步行时使用</li>
+          <li>目镜里用「寻星镜」「记录」，相机里用快门和镜头</li>
         </ul>
       </div>
     </div>
