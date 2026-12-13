@@ -17,6 +17,8 @@ export interface LogEntry {
   note: string;
   /** 星空照片里拍到的流星条数 */
   meteors?: number;
+  /** 其中火流星的条数，价值远高于普通流星 */
+  fireballs?: number;
   /** 拍照所用相机带来的打赏加成 */
   valueBonus?: number;
 }
@@ -65,6 +67,9 @@ export interface Deployment {
   z: number;
   rotation: number;
   state: TelescopeState;
+  /** 上次观测时的镜筒指向（度），退出目镜后镜筒会保持在这个方向 */
+  aimYaw?: number;
+  aimPitch?: number;
 }
 
 interface SavedState {
@@ -75,6 +80,7 @@ interface SavedState {
   published?: string[];
   assembled?: string[];
   deployments?: Record<string, Deployment>;
+  bounties?: string[];
 }
 
 /** 社团给的启动资金 */
@@ -97,6 +103,8 @@ export class Session {
   readonly assembled = new Set<string>();
   /** 每台望远镜当前的摆放位置与状态 */
   readonly deployments = new Map<string, Deployment>();
+  /** 已经领过赏金的社区悬赏 id */
+  readonly claimedBounties = new Set<string>();
 
   constructor(private readonly storage: Storage | null = safeStorage()) {
     this.load();
@@ -116,6 +124,7 @@ export class Session {
       for (const id of parsed.owned ?? []) this.owned.add(id);
       for (const id of parsed.published ?? []) this.published.add(id);
       for (const id of parsed.assembled ?? []) this.assembled.add(id);
+      for (const id of parsed.bounties ?? []) this.claimedBounties.add(id);
       for (const [id, deployment] of Object.entries(parsed.deployments ?? {})) {
         if (!deployment) continue;
         this.deployments.set(id, {
@@ -123,6 +132,8 @@ export class Session {
           z: Number(deployment.z) || 0,
           rotation: Number(deployment.rotation) || 0,
           state: deployment.state === 'assembled' || deployment.state === 'placed' ? deployment.state : 'packed',
+          aimYaw: Number.isFinite(deployment.aimYaw) ? Number(deployment.aimYaw) : undefined,
+          aimPitch: Number.isFinite(deployment.aimPitch) ? Number(deployment.aimPitch) : undefined,
         });
       }
     } catch {
@@ -142,6 +153,7 @@ export class Session {
       published: [...this.published],
       assembled: [...this.assembled],
       deployments: Object.fromEntries(this.deployments),
+      bounties: [...this.claimedBounties],
     };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -204,6 +216,18 @@ export class Session {
   packDeployment(id: string): void {
     this.deployments.set(id, { x: 0, z: 0, rotation: 0, state: 'packed' });
     this.save();
+  }
+
+  isBountyClaimed(id: string): boolean {
+    return this.claimedBounties.has(id);
+  }
+
+  /** 标记悬赏完成，返回是否是新完成的。 */
+  claimBounty(id: string): boolean {
+    if (this.claimedBounties.has(id)) return false;
+    this.claimedBounties.add(id);
+    this.save();
+    return true;
   }
 
   /** 完成一条任务，返回是否是新完成的。 */

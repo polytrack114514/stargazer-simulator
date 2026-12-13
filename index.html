@@ -592,6 +592,53 @@
 
       .post-list { display: grid; gap: 8px; }
 
+      .bounty-title {
+        margin: 2px 0 0;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        color: var(--accent);
+      }
+
+      .bounty-list { display: grid; gap: 8px; }
+
+      .bounty {
+        display: grid;
+        gap: 4px;
+        padding: 9px 11px;
+        background: linear-gradient(180deg, rgba(255, 196, 92, 0.09), rgba(255, 196, 92, 0.03));
+        border: 1px solid rgba(255, 196, 92, 0.28);
+        border-radius: 10px;
+      }
+
+      .bounty.done {
+        border-color: rgba(143, 227, 180, 0.32);
+        background: rgba(143, 227, 180, 0.06);
+      }
+
+      .bounty-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12px;
+      }
+
+      .bounty-reward {
+        color: #ffd27a;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .bounty-detail {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+
+      .bounty-status { font-size: 10px; color: rgba(255, 210, 122, 0.85); }
+      .bounty.done .bounty-status { color: var(--good); }
+
       .post-row {
         display: grid;
         grid-template-columns: 64px minmax(0, 1fr) auto;

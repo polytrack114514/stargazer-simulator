@@ -14,11 +14,28 @@ export interface TelescopeRig {
   z: number;
   /** 正在播放装配动画 */
   assembling: boolean;
+  /** 让镜筒指向天空（世界坐标的 yaw / pitch，单位度） */
+  setAim(yawDeg: number, pitchDeg: number): void;
   /** 从脚架开始依次装上赤道仪、配重、镜筒、寻星镜 */
   startAssembly(): void;
 }
 
 export interface CasePlacement {
+  x: number;
+  z: number;
+  rotation: number;
+}
+
+/** 相机三脚架的摆放点，买的相机按顺序各占一个 */
+const CAMERA_SPOTS: ReadonlyArray<{ x: number; z: number; rotation: number }> = [
+  { x: 6.4, z: -3.4, rotation: 0.6 },
+  { x: -2.0, z: 5.4, rotation: -0.75 },
+  { x: -4.8, z: -5.6, rotation: 2.3 },
+];
+
+export interface CameraRigView {
+  id: string;
+  group: THREE.Group;
   x: number;
   z: number;
   rotation: number;
@@ -31,8 +48,8 @@ export interface World {
   boxes: BoxObstacle[];
   /** 红光头灯，跟随玩家，模拟观星时保护暗适应的照明 */
   headlamp: THREE.PointLight;
-  /** 三脚架上的相机，可以进入相机模式拍星野 */
-  cameraRig: THREE.Group;
+  /** 相机三脚架 */
+  addCameraRig(id: string): CameraRigView;
   /** 在指定位置立起一台望远镜（脚架已经展开，部件还没装） */
   addTelescope(spec: TelescopeSpec, x: number, z: number, rotation: number): TelescopeRig;
   /** 把望远镜从场地上收走（拆回箱子） */
@@ -41,7 +58,7 @@ export interface World {
   showCase(at: CasePlacement): void;
   hideCase(): void;
   /** 相机上方的红色指示：关 / 曝光中（呼吸）/ 拍完（常亮） */
-  setCameraAlert(mode: 'off' | 'busy' | 'ready'): void;
+  setCameraAlert(id: string, mode: 'off' | 'busy' | 'ready'): void;
   setRigStage(id: string, stage: number): void;
   update(elapsed: number, dt: number): void;
 }
@@ -396,6 +413,18 @@ export function buildWorld(): World {
       x,
       z,
       assembling: false,
+      setAim(yawDeg: number, pitchDeg: number): void {
+        // 镜筒绕赤道仪头部转，位置补偿保证支点不挪
+        const localYaw = THREE.MathUtils.degToRad(yawDeg) - this.group.rotation.y;
+        const pitch = THREE.MathUtils.degToRad(pitchDeg);
+        const pivot = new THREE.Vector3(0, this.parts.pivotY, 0);
+        for (const part of [this.parts.tube, this.parts.finder]) {
+          part.rotation.order = 'YXZ';
+          part.rotation.set(pitch, localYaw, 0);
+          const swing = pivot.clone().applyEuler(part.rotation);
+          part.position.set(pivot.x - swing.x, pivot.y - swing.y, pivot.z - swing.z);
+        }
+      },
       startAssembly(): void {
         this.assembling = true;
         this.stage = 0;
@@ -616,38 +645,40 @@ export function buildWorld(): World {
   };
 
 
-  // 三脚架上的相机
-  const cameraRig = new THREE.Group();
-  cameraRig.position.set(6.4, 0, -3.4);
-  cameraRig.rotation.y = 0.6;
-  for (let i = 0; i < 3; i += 1) {
-    const angle = (i / 3) * Math.PI * 2 + Math.PI / 6;
-    const foot = new THREE.Vector3(Math.cos(angle) * 0.42, 0, Math.sin(angle) * 0.42);
-    cameraRig.add(strut(new THREE.Vector3(0, 1.04, 0), foot, 0.017, METAL));
-  }
-  const ballHead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), DARK_METAL);
-  ballHead.position.y = 1.06;
-  cameraRig.add(ballHead);
-  const cameraBody = new THREE.Group();
-  cameraBody.position.set(0, 1.14, 0);
-  cameraBody.rotation.x = -0.75;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.13, 0.1), DARK_METAL);
-  cameraBody.add(body);
-  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.052, 0.17, 16), DARK_METAL);
-  lens.rotation.x = Math.PI / 2;
-  lens.position.z = -0.13;
-  cameraBody.add(lens);
-  const lensGlass = new THREE.Mesh(
-    new THREE.CircleGeometry(0.042, 16),
-    new THREE.MeshBasicMaterial({ color: 0x2a4a6a }),
-  );
-  lensGlass.position.set(0, 0, -0.216);
-  lensGlass.rotation.y = Math.PI;
-  cameraBody.add(lensGlass);
-  cameraRig.add(cameraBody);
-  group.add(cameraRig);
+  // 三脚架上的相机：每台买回来的相机都单独架一个三脚架
+  const cameraRigGroup = (spot: { x: number; z: number; rotation: number }): THREE.Group => {
+    const rigGroup = new THREE.Group();
+    rigGroup.position.set(spot.x, 0, spot.z);
+    rigGroup.rotation.y = spot.rotation;
+    for (let i = 0; i < 3; i += 1) {
+      const angle = (i / 3) * Math.PI * 2 + Math.PI / 6;
+      const foot = new THREE.Vector3(Math.cos(angle) * 0.42, 0, Math.sin(angle) * 0.42);
+      rigGroup.add(strut(new THREE.Vector3(0, 1.04, 0), foot, 0.017, METAL));
+    }
+    const ballHead = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), DARK_METAL);
+    ballHead.position.y = 1.06;
+    rigGroup.add(ballHead);
+    const cameraBody = new THREE.Group();
+    cameraBody.position.set(0, 1.14, 0);
+    cameraBody.rotation.x = -0.75;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.13, 0.1), DARK_METAL);
+    cameraBody.add(body);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.052, 0.17, 16), DARK_METAL);
+    lens.rotation.x = Math.PI / 2;
+    lens.position.z = -0.13;
+    cameraBody.add(lens);
+    const lensGlass = new THREE.Mesh(
+      new THREE.CircleGeometry(0.042, 16),
+      new THREE.MeshBasicMaterial({ color: 0x2a4a6a }),
+    );
+    lensGlass.position.set(0, 0, -0.216);
+    lensGlass.rotation.y = Math.PI;
+    cameraBody.add(lensGlass);
+    rigGroup.add(cameraBody);
+    return rigGroup;
+  };
 
-  // 相机上方的状态指示灯
+  // 相机上方的状态指示灯（多台相机共用一张贴图）
   const alertCanvas = document.createElement('canvas');
   alertCanvas.width = 64;
   alertCanvas.height = 64;
@@ -664,22 +695,53 @@ export function buildWorld(): World {
   const alertTexture = new THREE.CanvasTexture(alertCanvas);
   alertTexture.colorSpace = THREE.SRGBColorSpace;
 
-  const alertMaterial = new THREE.SpriteMaterial({
-    map: alertTexture,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const alertSprite = new THREE.Sprite(alertMaterial);
-  alertSprite.position.set(6.4, 2.42, -3.4);
-  alertSprite.scale.setScalar(0.24);
-  alertSprite.visible = false;
-  group.add(alertSprite);
+  const cameraUnits = new Map<
+    string,
+    CameraRigView & { sprite: THREE.Sprite; material: THREE.SpriteMaterial; mode: 'off' | 'busy' | 'ready' }
+  >();
+  const usedCameraSpots = new Set<number>();
 
-  let alertMode: 'off' | 'busy' | 'ready' = 'off';
-  const setCameraAlert = (value: 'off' | 'busy' | 'ready'): void => {
-    alertMode = value;
-    alertSprite.visible = value !== 'off';
+  const addCameraRig = (id: string): CameraRigView => {
+    let index = 0;
+    while (usedCameraSpots.has(index)) index += 1;
+    usedCameraSpots.add(index);
+    const spot = CAMERA_SPOTS[index % CAMERA_SPOTS.length];
+    const rigGroup = cameraRigGroup(spot);
+    group.add(rigGroup);
+
+    const material = new THREE.SpriteMaterial({
+      map: alertTexture,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.position.set(spot.x, 2.42, spot.z);
+    sprite.scale.setScalar(0.24);
+    sprite.visible = false;
+    group.add(sprite);
+
+    obstacles.push({ x: spot.x, z: spot.z, radius: 0.6 });
+
+    const unit = {
+      id,
+      group: rigGroup,
+      x: spot.x,
+      z: spot.z,
+      rotation: spot.rotation,
+      sprite,
+      material,
+      mode: 'off' as const,
+    };
+    cameraUnits.set(id, unit);
+    return unit;
+  };
+
+  const setCameraAlert = (id: string, value: 'off' | 'busy' | 'ready'): void => {
+    const unit = cameraUnits.get(id);
+    if (!unit) return;
+    unit.mode = value;
+    unit.sprite.visible = value !== 'off';
   };
 
   const ambient = new THREE.AmbientLight(0x4a1c18, 0.7);
@@ -693,10 +755,7 @@ export function buildWorld(): World {
   headlamp.position.set(0, 1.7, 5);
   group.add(headlamp);
 
-  obstacles.push(
-    { x: 3.1, z: 2.2, radius: 0.95 },
-    { x: 6.4, z: -3.4, radius: 0.6 },
-  );
+  obstacles.push({ x: 3.1, z: 2.2, radius: 0.95 });
 
   const boxes: BoxObstacle[] = [{ minX: -11.2, maxX: -6.0, minZ: 6.0, maxZ: 10.4 }];
 
@@ -712,7 +771,7 @@ export function buildWorld(): World {
     obstacles,
     boxes,
     headlamp,
-    cameraRig,
+    addCameraRig,
     addTelescope,
     removeTelescope,
     showCase,
@@ -723,12 +782,14 @@ export function buildWorld(): World {
       // 灯火轻微摇曳，夜里看起来更真实
       lantern.intensity = 6.2 + Math.sin(elapsed * 7.3) * 0.35 + Math.sin(elapsed * 2.1) * 0.2;
 
-      if (alertMode === 'busy') {
-        alertMaterial.opacity = 0.22 + 0.2 * Math.sin(elapsed * 2.4);
-        alertSprite.scale.setScalar(0.2);
-      } else if (alertMode === 'ready') {
-        alertMaterial.opacity = 0.72 + 0.28 * Math.sin(elapsed * 5.4);
-        alertSprite.scale.setScalar(0.3);
+      for (const unit of cameraUnits.values()) {
+        if (unit.mode === 'busy') {
+          unit.material.opacity = 0.22 + 0.2 * Math.sin(elapsed * 2.4);
+          unit.sprite.scale.setScalar(0.2);
+        } else if (unit.mode === 'ready') {
+          unit.material.opacity = 0.72 + 0.28 * Math.sin(elapsed * 5.4);
+          unit.sprite.scale.setScalar(0.3);
+        }
       }
 
       // 自动装配动画：各部件依次从上方落到位置，落定时轻轻一顿

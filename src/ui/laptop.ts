@@ -1,18 +1,22 @@
 import { TELESCOPES, typeLabel, type TelescopeSpec } from '../game/telescopes';
 import { CAMERAS, type CameraSpec } from '../game/cameras';
+import { BOUNTIES, bountyForEntry } from '../game/bounties';
 import type { LogEntry, Session } from '../game/session';
 import { drawSketchCard } from './panels';
 
 export type LaptopApp = 'shop' | 'community';
 
+export interface PublishResult {
+  likes: number;
+  tips: number;
+  bounty?: { title: string; reward: number };
+}
+
 export interface LaptopHandlers {
   /** 返回是否购买成功 */
   onBuy(spec: TelescopeSpec): boolean;
-  onPublish(entry: LogEntry): { likes: number; tips: number } | null;
-  /** 当前使用的相机 id */
-  getCamera(): string;
   onBuyCamera(spec: CameraSpec): boolean;
-  onUseCamera(spec: CameraSpec): void;
+  onPublish(entry: LogEntry): PublishResult | null;
   onClose(): void;
 }
 
@@ -39,9 +43,10 @@ function hash(text: string): number {
 export function tipFor(entry: LogEntry): number {
   let base = TIP_BASE[entry.kind] ?? 110;
 
-  // 流星照片在社区里最抢手：每拍到一条流星额外加钱
+  // 流星照片在社区里最抢手：每拍到一条流星额外加钱，火流星更值钱
   if (entry.kind === '星空照片') {
     base += Math.min(8, entry.meteors ?? 0) * 110;
+    base += (entry.fireballs ?? 0) * 520;
   }
 
   const jitter = (hash(entry.id) % 41) / 100;
@@ -218,15 +223,18 @@ export class Laptop {
   private renderCameras(): void {
     this.content.append(
       el('h3', 'laptop-title', '相机'),
-      el('p', 'laptop-note', '相机不影响目视，只影响拍星野：曝光更短、出片更讨社区喜欢。'),
+      el(
+        'p',
+        'laptop-note',
+        '每台相机都会单独架在三脚架上摆在观测场，买回来就能走过去用；越好的相机曝光越短、出片打赏越高。',
+      ),
     );
 
     const grid = el('div', 'shop-grid');
-    const current = this.handlers.getCamera();
 
     for (const spec of CAMERAS) {
       const owned = this.session.isOwned(spec.id);
-      const card = el('article', `scope-card${spec.id === current ? ' equipped' : ''}`);
+      const card = el('article', `scope-card${owned ? ' equipped' : ''}`);
 
       const head = el('div', 'scope-head');
       head.append(
@@ -249,15 +257,10 @@ export class Laptop {
       const action = el('button', 'scope-action');
       action.type = 'button';
 
-      if (spec.id === current) {
-        action.textContent = '使用中';
+      if (owned) {
+        action.textContent = '已架在场地上';
         action.disabled = true;
-      } else if (owned) {
-        action.textContent = '换上这台';
-        action.addEventListener('click', () => {
-          this.handlers.onUseCamera(spec);
-          this.render();
-        });
+        action.classList.add('done');
       } else {
         const affordable = this.session.money >= spec.price;
         action.textContent = affordable ? `购买 ${money(spec.price)}` : `${money(spec.price)} · 余额不足`;
@@ -281,20 +284,24 @@ export class Laptop {
       el(
         'p',
         'laptop-note',
-        '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次。',
+        '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次；拍到悬赏目标还能额外领一笔赏金。',
       ),
     );
 
     if (this.session.entries.length === 0) {
+      this.renderBounties();
       this.content.append(
         el('p', 'laptop-empty', '还没有观测记录。先去目镜里按 R 记录一个目标，再回来发帖。'),
       );
       return;
     }
 
+    this.renderBounties();
+
     const list = el('div', 'post-list');
     for (const entry of this.session.entries) {
       const published = this.session.isPublished(entry.id);
+      const bounty = published ? undefined : bountyForEntry(entry, this.session.claimedBounties);
       const row = el('div', `post-row${published ? ' published' : ''}`);
 
       const thumb = el('canvas', 'post-thumb');
@@ -315,24 +322,43 @@ export class Laptop {
         action.disabled = true;
         action.classList.add('done');
       } else {
-        action.textContent = `上传草图 · 预计 ${money(tipFor(entry))}`;
+        action.textContent = bounty
+          ? `上传 · 预计 ${money(tipFor(entry))} + 悬赏 ${money(bounty.reward)}`
+          : `上传草图 · 预计 ${money(tipFor(entry))}`;
         action.classList.add('buy');
         action.addEventListener('click', () => {
           const result = this.handlers.onPublish(entry);
-          if (result) {
-            action.textContent = `已发布 · ${result.likes} 赞`;
-            action.disabled = true;
-            action.classList.add('done');
-            action.classList.remove('buy');
-            row.classList.add('published');
-            this.moneyLabel.textContent = money(this.session.money);
-          }
+          if (result) this.render();
         });
       }
 
       row.append(thumb, info, action);
       list.append(row);
     }
+    this.content.append(list);
+  }
+
+  /** 社区顶部的悬赏栏 */
+  private renderBounties(): void {
+    this.content.append(el('h4', 'bounty-title', '社区悬赏'));
+    const list = el('div', 'bounty-list');
+
+    for (const bounty of BOUNTIES) {
+      const done = this.session.isBountyClaimed(bounty.id);
+      const card = el('div', `bounty${done ? ' done' : ''}`);
+      const head = el('div', 'bounty-head');
+      head.append(
+        el('strong', undefined, bounty.title),
+        el('span', 'bounty-reward', money(bounty.reward)),
+      );
+      card.append(
+        head,
+        el('p', 'bounty-detail', bounty.detail),
+        el('span', 'bounty-status', done ? '已完成' : '待完成 · 上传对应观测记录即可领取'),
+      );
+      list.append(card);
+    }
+
     this.content.append(list);
   }
 }

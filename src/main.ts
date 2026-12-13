@@ -7,7 +7,7 @@ import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
 import { Player, EYE_HEIGHT } from './game/player';
-import { buildWorld, createFlashlight, type TelescopeRig } from './game/world';
+import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
 import {
   EYEPIECES,
@@ -25,7 +25,8 @@ import {
   type TelescopeSpec,
 } from './game/telescopes';
 import { Laptop, likesFor, tipFor } from './ui/laptop';
-import { findCamera, type CameraSpec } from './game/cameras';
+import { CAMERAS, findCamera, type CameraSpec } from './game/cameras';
+import { bountyForEntry } from './game/bounties';
 import { DEEP_SKY_IDS, TARGETS, findTarget, kindLabel, type SkyTarget } from './game/targets';
 import { MISSIONS, Session } from './game/session';
 import {
@@ -137,6 +138,7 @@ function createRig(
   z: number,
   rotation: number,
   assembled: boolean,
+  aim?: { yaw: number; pitch: number },
 ): Rig {
   const view = world.addTelescope(spec, x, z, rotation);
   const mount = new TelescopeMount();
@@ -152,12 +154,38 @@ function createRig(
     assembling: false,
   };
   if (assembled) {
+    const yaw = aim?.yaw ?? 0;
+    const pitch = aim?.pitch ?? 35;
+    mount.aimYaw = yaw;
+    mount.aimPitch = pitch;
     Object.assign(mount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
     mount.refresh();
     world.setRigStage(spec.id, 3);
+    view.setAim(yaw, pitch);
   }
   rigs.push(rig);
   return rig;
+}
+
+/** 把赤道仪的当前指向同步到镜筒模型上 */
+function applyRigAim(rig: Rig): void {
+  const [x, y, z] = rig.mount.pointing();
+  const { yaw, pitch } = directionToYawPitch(x, y, z);
+  rig.view.setAim(yaw, pitch);
+}
+
+/** 记录望远镜当前指向，读档后镜筒还停在这个方向 */
+function saveRigDeployment(rig: Rig): void {
+  const [x, y, z] = rig.mount.pointing();
+  const { yaw, pitch } = directionToYawPitch(x, y, z);
+  session.setDeployment(rig.id, {
+    x: rig.x,
+    z: rig.z,
+    rotation: rig.rotation,
+    state: rig.state,
+    aimYaw: yaw,
+    aimPitch: pitch,
+  });
 }
 
 /** 已拥有但还装在铝箱里的望远镜 */
@@ -216,15 +244,45 @@ const LENSES = [
   { mm: 85, fov: 16, label: '85 mm', seconds: 90 },
 ];
 
-const PHOTO_POS = new THREE.Vector3(6.4, 1.22, -3.4);
+/** 场地上的一台相机（各自有独立三脚架与取景方向） */
+interface CameraUnit {
+  id: string;
+  spec: CameraSpec;
+  view: CameraRigView;
+  x: number;
+  z: number;
+  rotation: number;
+  yaw: number;
+  pitch: number;
+}
 
-/** 相机状态：镜头、取景方向、曝光进度。曝光可以离开相机继续跑。 */
+const cameraUnits: CameraUnit[] = [];
+let activeCameraUnit: CameraUnit | null = null;
+
+/** 把一台相机架到场地空位上 */
+function addCameraUnit(spec: CameraSpec): CameraUnit {
+  const view = world.addCameraRig(spec.id);
+  const unit: CameraUnit = {
+    id: spec.id,
+    spec,
+    view,
+    x: view.x,
+    z: view.z,
+    rotation: view.rotation,
+    yaw: THREE.MathUtils.radToDeg(view.rotation),
+    pitch: 40,
+  };
+  cameraUnits.push(unit);
+  return unit;
+}
+
+/** 相机状态：镜头、曝光进度。曝光可以离开相机继续跑。 */
 const photo = {
   lens: 2,
-  yaw: 0,
-  pitch: 40,
   state: 'idle' as 'idle' | 'exposing' | 'ready',
   elapsed: 0,
+  /** 正在用 / 正在曝光的那台相机 */
+  unit: null as CameraUnit | null,
 };
 
 /* ---------------------------------------------------------------- 界面反馈 */
@@ -300,29 +358,35 @@ const laptop = new Laptop(session, {
     toast(`买下 ${spec.name}，已经装进铝箱；按 3 放下箱子再取出来`, true);
     return true;
   },
-  getCamera: () => state.cameraId,
   onBuyCamera(spec): boolean {
     if (session.isOwned(spec.id)) return false;
     if (!session.spend(spec.price)) return false;
     session.own(spec.id);
-    state.cameraId = spec.id;
+    addCameraUnit(spec);
     refreshWallet();
-    toast(`买下 ${spec.name}，已经装到三脚架上`, true);
+    toast(`买下 ${spec.name}，已经单独架在观测场的三脚架上，走过去按 E 使用`, true);
     return true;
   },
-  onUseCamera(spec): void {
-    if (!session.isOwned(spec.id)) return;
-    state.cameraId = spec.id;
-    toast(`换上 ${spec.name}`);
-  },
-  onPublish(entry): { likes: number; tips: number } | null {
+  onPublish(entry) {
     if (!session.publish(entry.id)) return null;
     const tips = tipFor(entry);
     const likes = likesFor(entry);
     session.addMoney(tips);
+
+    const bounty = bountyForEntry(entry, session.claimedBounties);
+    let claimed: { title: string; reward: number } | undefined;
+    if (bounty && session.claimBounty(bounty.id)) {
+      session.addMoney(bounty.reward);
+      claimed = { title: bounty.title, reward: bounty.reward };
+    }
     refreshWallet();
-    toast(`《${entry.targetName}》收到 ${likes} 个赞，打赏 ${tips} 元`, true);
-    return { likes, tips };
+    toast(
+      claimed
+        ? `《${entry.targetName}》打赏 ${tips} 元，完成悬赏《${claimed.title}》再得 ${claimed.reward} 元`
+        : `《${entry.targetName}》收到 ${likes} 个赞，打赏 ${tips} 元`,
+      true,
+    );
+    return { likes, tips, bounty: claimed };
   },
   onClose(): void {
     updateStartOverlay();
@@ -344,16 +408,24 @@ for (const spec of TELESCOPES) {
   if (!session.isOwned(spec.id)) continue;
   const saved = session.getDeployment(spec.id);
   if (saved && saved.state !== 'packed') {
-    createRig(spec, saved.x, saved.z, saved.rotation, saved.state === 'assembled');
+    createRig(spec, saved.x, saved.z, saved.rotation, saved.state === 'assembled', {
+      yaw: saved.aimYaw ?? 0,
+      pitch: saved.aimPitch ?? 35,
+    });
     continue;
   }
   // 旧存档没有摆放信息但记着已经装好：挪到默认位置，免得读档后凭空消失
   if (!saved && session.isAssembled(spec.id)) {
     const spot = LEGACY_SPOTS[legacyIndex % LEGACY_SPOTS.length];
     legacyIndex += 1;
-    createRig(spec, spot.x, spot.z, spot.rotation, true);
-    session.setDeployment(spec.id, { ...spot, state: 'assembled' });
+    createRig(spec, spot.x, spot.z, spot.rotation, true, { yaw: 0, pitch: 35 });
+    session.setDeployment(spec.id, { ...spot, state: 'assembled', aimYaw: 0, aimPitch: 35 });
   }
+}
+
+// 相机：社团的入门机一直架在场上，买来的相机也各占一台三脚架
+for (const spec of CAMERAS) {
+  if (spec.price === 0 || session.isOwned(spec.id)) addCameraUnit(spec);
 }
 
 /* ---------------------------------------------------------------- 天体工具 */
@@ -401,6 +473,8 @@ interface Interactable {
   label(): string;
   /** 望远镜交互时指向具体那一台 */
   rig?: Rig;
+  /** 相机交互时指向具体那一台 */
+  camera?: CameraUnit;
 }
 
 function rigLabel(rig: Rig): string {
@@ -412,6 +486,14 @@ function rigLabel(rig: Rig): string {
 function caseLabel(): string {
   const spec = packedSpecs()[0];
   return spec ? `从铝箱取出 ${spec.name}` : '铝箱已经空了';
+}
+
+function cameraLabel(unit: CameraUnit): string {
+  if (photo.unit === unit) {
+    if (photo.state === 'ready') return `取照片 · ${unit.spec.name}`;
+    if (photo.state === 'exposing') return `${unit.spec.name} 曝光中 ${photo.elapsed.toFixed(0)} s`;
+  }
+  return `用 ${unit.spec.name} 拍星野`;
 }
 
 /** 场地交互物：每台望远镜、铝箱、星图桌、相机、回屋的门 */
@@ -430,17 +512,13 @@ function fieldInteractables(): Interactable[] {
 
   list.push(
     { kind: 'table', x: 3.1, z: 2.2, label: () => '查看星图' },
-    {
-      kind: 'camera',
-      x: 6.4,
-      z: -3.4,
-      label: () =>
-        photo.state === 'ready'
-          ? '取照片（拍摄完成）'
-          : photo.state === 'exposing'
-            ? '相机曝光中…（还能去看别的）'
-            : '使用相机拍星野',
-    },
+    ...cameraUnits.map((unit) => ({
+      kind: 'camera' as const,
+      x: unit.x,
+      z: unit.z,
+      camera: unit,
+      label: () => cameraLabel(unit),
+    })),
     { kind: 'houseDoor', x: -5.9, z: 8.2, label: () => '回到装备间' },
   );
   return list;
@@ -522,7 +600,7 @@ function interact(): void {
       openLogPanel(session);
       break;
     case 'camera':
-      enterCamera();
+      if (nearby.camera) enterCamera(nearby.camera);
       break;
     case 'case':
       if (sceneMode === 'room') {
@@ -560,6 +638,9 @@ function findPlacement(): { x: number; z: number; rotation: number } | null {
     let blocked = false;
     for (const rig of rigs) {
       if (Math.hypot(x - rig.x, z - rig.z) < 1.9) blocked = true;
+    }
+    for (const unit of cameraUnits) {
+      if (Math.hypot(x - unit.x, z - unit.z) < 1.8) blocked = true;
     }
     if (!blocked) return { x, z, rotation: player.yaw };
   }
@@ -603,8 +684,9 @@ function finishAssembly(rig: Rig): void {
   rig.state = 'assembled';
   Object.assign(rig.mount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
   rig.mount.refresh();
+  applyRigAim(rig);
   session.markAssembled(rig.id);
-  session.setDeployment(rig.id, { x: rig.x, z: rig.z, rotation: rig.rotation, state: 'assembled' });
+  saveRigDeployment(rig);
   if (session.complete('setup')) {
     refreshMissionBanner();
     toast('任务完成：望远镜架好了，走近按 E 进目镜', true);
@@ -764,6 +846,9 @@ function exitScope(): void {
     const { yaw, pitch } = directionToYawPitch(x, y, z);
     player.yaw = yaw * DEG;
     player.pitch = clamp(pitch * DEG, -1.15, 1.15);
+    // 镜筒停在刚才观测的方向，下次走近看到的就是它正对着月亮
+    rig.view.setAim(yaw, pitch);
+    saveRigDeployment(rig);
   }
   applyFlashlight();
 }
@@ -780,19 +865,29 @@ function applyLens(index: number): void {
   photoEl.classList.toggle('fisheye', LENSES[index].mm === 8);
 }
 
-function enterCamera(): void {
+function enterCamera(unit: CameraUnit): void {
   if (mode === 'camera') return;
+  if (photo.state === 'exposing' && photo.unit && photo.unit !== unit) {
+    toast(`${photo.unit.spec.name} 还在曝光，等它拍完再来`);
+    return;
+  }
+  if (photo.state === 'ready' && photo.unit && photo.unit !== unit) {
+    toast('另一台相机上有拍好的照片，先回去取');
+    return;
+  }
+  if (photo.state === 'ready' && photo.unit === unit) {
+    collectPhoto();
+    toast('照片已经存进观测日志');
+  }
   mode = 'camera';
-  world.cameraRig.visible = false;
+  activeCameraUnit = unit;
+  state.cameraId = unit.id;
+  unit.view.group.visible = false;
   photoEl.hidden = false;
   photoEl.classList.toggle('fisheye', LENSES[photo.lens].mm === 8);
   crosshair.hidden = true;
   promptEl.hidden = true;
   applyFlashlight();
-  if (photo.state === 'ready') {
-    collectPhoto();
-    toast('上一张照片已经存进观测日志');
-  }
   requestLock();
 }
 
@@ -800,7 +895,8 @@ function exitCamera(): void {
   if (mode !== 'camera') return;
   // 曝光不会被中断：离开相机后它继续跑，拍完会在相机上方亮红点
   mode = 'walk';
-  world.cameraRig.visible = true;
+  if (activeCameraUnit) activeCameraUnit.view.group.visible = true;
+  activeCameraUnit = null;
   photoEl.hidden = true;
   crosshair.hidden = false;
   sky?.setLimitMagnitude(WALK_LIMIT);
@@ -809,12 +905,13 @@ function exitCamera(): void {
 }
 
 function startExposure(): void {
-  if (photo.state !== 'idle') return;
+  if (photo.state !== 'idle' || !activeCameraUnit) return;
+  photo.unit = activeCameraUnit;
   photo.state = 'exposing';
   photo.elapsed = 0;
   meteors?.clearTrails();
   meteors?.startRecording();
-  world.setCameraAlert('busy');
+  world.setCameraAlert(photo.unit.id, 'busy');
   toast(`开始曝光 ${exposureSeconds()} 秒，可以先去干别的`);
 }
 
@@ -822,7 +919,8 @@ function collectPhoto(): void {
   if (photo.state !== 'ready') return;
   photo.state = 'idle';
   photo.elapsed = 0;
-  world.setCameraAlert('off');
+  if (photo.unit) world.setCameraAlert(photo.unit.id, 'off');
+  photo.unit = null;
   meteors?.clearTrails();
 }
 
@@ -830,12 +928,13 @@ function completeExposure(): void {
   if (photo.state !== 'exposing') return;
   photo.state = 'ready';
   meteors?.stopRecording();
-  world.setCameraAlert('ready');
+  if (photo.unit) world.setCameraAlert(photo.unit.id, 'ready');
 
   const lens = LENSES[photo.lens];
   const seconds = exposureSeconds();
-  const camera = currentCamera();
+  const camera = photo.unit?.spec ?? currentCamera();
   const trails = meteors?.trailCount ?? 0;
+  const fireballs = meteors?.fireballCount ?? 0;
 
   // 只有在相机取景里才需要把画面亮度调回来
   if (mode === 'camera') {
@@ -852,14 +951,19 @@ function completeExposure(): void {
     site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
     gear: `三脚架相机 · ${lens.label} · ${camera.name}`,
     magnitude: 0,
-    note: `长曝光 ${seconds} 秒，记录到 ${trails} 条流星轨迹。`,
+    note:
+      `长曝光 ${seconds} 秒，记录到 ${trails} 条流星轨迹` +
+      (fireballs > 0 ? `，其中 ${fireballs} 颗火流星。` : '。'),
     meteors: trails,
+    fireballs,
     valueBonus: camera.tipBonus,
   });
 
   if (session.complete('photo')) {
     refreshMissionBanner();
     toast('相机曝光完成，第一张星空照片已存进日志', true);
+  } else if (fireballs > 0) {
+    toast(`拍到 ${fireballs} 颗火流星！照片已存进日志，社区打赏会高不少`, true);
   } else {
     toast(`相机曝光完成，照片已存进观测日志（${trails} 条流星）`, true);
   }
@@ -881,7 +985,9 @@ function updatePhotoHud(dt: number): void {
     const progress = Math.min(1, photo.elapsed / total);
     photoStatusEl.textContent = `曝光中 ${photo.elapsed.toFixed(0)} / ${total} s`;
     photoFillEl.style.width = `${(progress * 100).toFixed(1)}%`;
-    photoTrailsEl.textContent = `流星 ${meteors?.trailCount ?? 0} 条`;
+    const fireballs = meteors?.fireballCount ?? 0;
+    photoTrailsEl.textContent =
+      `流星 ${meteors?.trailCount ?? 0} 条` + (fireballs > 0 ? ` · 火流星 ${fireballs}` : '');
   } else if (photo.state === 'ready') {
     photoStatusEl.textContent = '拍摄完成 · 按 E 收起相机';
     photoFillEl.style.width = '100%';
@@ -1078,10 +1184,11 @@ window.addEventListener('mousemove', (event) => {
     activeRig?.mount.slew(-event.movementX * perPixel, -event.movementY * perPixel);
   } else {
     if (photo.state === 'exposing') return;
+    if (!activeCameraUnit) return;
     const fov = LENSES[photo.lens].fov;
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
-    photo.yaw -= event.movementX * perPixel;
-    photo.pitch = clamp(photo.pitch - event.movementY * perPixel, -3, 88);
+    activeCameraUnit.yaw -= event.movementX * perPixel;
+    activeCameraUnit.pitch = clamp(activeCameraUnit.pitch - event.movementY * perPixel, -3, 88);
   }
 });
 
@@ -1281,7 +1388,10 @@ function animate(): void {
       promptText.textContent = found.label();
     }
   } else if (mode === 'scope') {
-    activeRig?.mount.tick(dt);
+    if (activeRig) {
+      activeRig.mount.tick(dt);
+      applyRigAim(activeRig);
+    }
     world.headlamp.intensity = 0;
     const [x, y, z] = aimingMount().pointing();
     const { yaw, pitch } = directionToYawPitch(x, y, z);
@@ -1296,8 +1406,9 @@ function animate(): void {
   } else {
     // 相机模式
     world.headlamp.intensity = 0;
-    camera.position.copy(PHOTO_POS);
-    camera.rotation.set(photo.pitch * DEG, photo.yaw * DEG, 0, 'YXZ');
+    const unit = activeCameraUnit;
+    camera.position.set(unit ? unit.x : 0, 1.22, unit ? unit.z : 0);
+    camera.rotation.set((unit ? unit.pitch : 40) * DEG, (unit ? unit.yaw : 0) * DEG, 0, 'YXZ');
     const fov = LENSES[photo.lens].fov;
     if (Math.abs(camera.fov - fov) > 1e-4) camera.fov = fov;
     camera.updateProjectionMatrix();

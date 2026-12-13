@@ -130,6 +130,8 @@ export interface TelescopeModelParts {
   tube: THREE.Object3D;
   counterweight: THREE.Object3D;
   finder: THREE.Object3D;
+  /** 镜筒的俯仰/回旋中心高度，用来让镜筒指向天空 */
+  pivotY: number;
 }
 
 function makeStrut(
@@ -225,7 +227,7 @@ export function buildTelescopeModel(spec: TelescopeSpec): {
     finder.add(finderBarrel);
     group.add(finder);
 
-    return { group, parts: { mount: tube, tube, counterweight, finder } };
+    return { group, parts: { mount: tube, tube, counterweight, finder, pivotY: tubeY } };
   }
 
   // 三脚架 + 赤道仪
@@ -324,5 +326,5 @@ export function buildTelescopeModel(spec: TelescopeSpec): {
   }
   group.add(finder);
 
-  return { group, parts: { mount, tube, counterweight, finder } };
+  return { group, parts: { mount, tube, counterweight, finder, pivotY: tubeY } };
 }
