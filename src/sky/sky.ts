@@ -19,7 +19,6 @@ const VERTEX_SHADER = /* glsl */ `
 
   attribute float aMag;
   attribute float aSize;
-  attribute float aVisible;
   attribute vec3 aColor;
 
   varying vec3 vColor;
@@ -30,13 +29,18 @@ const VERTEX_SHADER = /* glsl */ `
     float brightness = pow(t, 0.8);
     // 极轻的闪烁，靠位置错开相位，像有薄薄一层大气在抖
     float twinkle = 0.94 + 0.06 * sin(uTime * 1.3 + position.x * 0.7 + position.y * 1.1 + position.z * 0.9);
-    vAlpha = brightness * aVisible * twinkle;
+
+    // 整片星空作为一个刚体旋转，地平线以下按高度淡出，不再逐帧重算坐标
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
+    float horizonFade = smoothstep(-0.01, 0.05, altitude);
+    vAlpha = brightness * twinkle * horizonFade;
     vColor = aColor;
 
     // 暗星保持一个像素左右的锐点，只有真正的亮星才长出光晕和星芒
     float sizeBoost = 0.9 + 2.2 * brightness + 3.0 * pow(brightness, 5.0);
-    gl_PointSize = sizeBoost * aSize * uPixelRatio;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    gl_PointSize = brightness < 0.01 ? 0.0 : sizeBoost * aSize * uPixelRatio;
+    gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
 
@@ -299,8 +303,8 @@ export function buildMilkyWayPoints(): THREE.Points {
 }
 
 /**
- * 背景暗星：星表只到 6 等，肉眼到望远镜之间那一层暗星是程序生成的。
- * 位置固定在天球赤道坐标系里，整组跟着天球旋转，不占 CPU。
+ * 背景暗星：星表到 13.8 等就没了，再往暗的一层用程序生成。
+ * 这一层专门给大镜子看：小口径时完全看不见，口径越大越密。
  */
 const FAINT_VERTEX_SHADER = /* glsl */ `
   uniform float uPixelRatio;
@@ -314,8 +318,8 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
   varying float vAlpha;
 
   void main() {
-    // 暗星层专门压缩 6–8 等这一段的动态范围，让星空看起来更密
-    float t = clamp((uLimitMagnitude - aMag) / 2.4, 0.0, 1.0);
+    // 贴着极限星等的星刚刚能看见，低于极限越多越亮
+    float t = clamp((uLimitMagnitude - aMag) / 2.2, 0.0, 1.0);
     float brightness = pow(t, 0.85);
 
     vec4 world = modelMatrix * vec4(position, 1.0);
@@ -328,12 +332,12 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
 
     vAlpha = brightness * horizonFade * 0.75 * twinkle;
     vColor = aColor;
-    gl_PointSize = (0.9 + 1.7 * brightness) * uPixelRatio;
+    gl_PointSize = brightness < 0.01 ? 0.0 : (0.9 + 1.7 * brightness) * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
 
-function buildFaintStars(count = 24_000): THREE.Points {
+function buildFaintStars(count = 380_000): THREE.Points {
   const positions = new Float32Array(count * 3);
   const magnitudes = new Float32Array(count);
   const colors = new Float32Array(count * 3);
@@ -356,8 +360,8 @@ function buildFaintStars(count = 24_000): THREE.Points {
     positions[i * 3 + 1] = cosDec * Math.sin(ra) * radius;
     positions[i * 3 + 2] = sinDec * radius;
 
-    // 越暗的星越多
-    magnitudes[i] = 5.9 + 2.0 * Math.pow(random(), 0.65);
+    // 11.8–15.4 等，近似均匀铺开，口径越大露出来的越多
+    magnitudes[i] = 11.8 + random() * 3.6;
 
     // 蓝白 / 纯白 / 橙黄三种色调，暗星看起来才有层次
     const tint = random();
@@ -408,9 +412,9 @@ export class SkyRenderer {
 
   private readonly geometry = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
-  private readonly positions: Float32Array;
-  private readonly visibility: Float32Array;
-  private readonly stars: Star[];
+
+  /** 整片星空（真实星表）作为一个刚体跟着天球旋转 */
+  private readonly starField = new THREE.Group();
 
   private readonly milkyWay = new THREE.Group();
   private readonly milkyWayPoints: THREE.Points;
@@ -419,6 +423,13 @@ export class SkyRenderer {
   private readonly faintStars = new THREE.Group();
   private readonly faintPoints: THREE.Points;
   private readonly faintMaterial: THREE.ShaderMaterial;
+
+  private readonly domeMaterial: THREE.MeshBasicMaterial;
+  private readonly glowMaterial: THREE.MeshBasicMaterial;
+
+  /** 月光把夜空整体提亮，0 为无月，1 为满月高悬 */
+  private moonlight = 0;
+  private milkyWayOpacity = 0.8;
 
   private readonly e1 = new THREE.Vector3();
   private readonly e2 = new THREE.Vector3();
@@ -429,11 +440,8 @@ export class SkyRenderer {
   private readonly basis = new THREE.Matrix4();
 
   constructor(stars: Star[]) {
-    this.stars = stars;
-
     const count = stars.length;
-    this.positions = new Float32Array(count * 3);
-    this.visibility = new Float32Array(count);
+    const positions = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
     const colors = new Float32Array(count * 3);
     const magnitudes = new Float32Array(count);
@@ -446,10 +454,17 @@ export class SkyRenderer {
       colors[i * 3] = r;
       colors[i * 3 + 1] = g;
       colors[i * 3 + 2] = b;
+
+      // 位置固定在赤道坐标系里：整片星空一起转，不必逐帧重算每颗星
+      const ra = star.ra * DEG;
+      const dec = star.dec * DEG;
+      const cosDec = Math.cos(dec);
+      positions[i * 3] = cosDec * Math.cos(ra) * SKY_RADIUS;
+      positions[i * 3 + 1] = cosDec * Math.sin(ra) * SKY_RADIUS;
+      positions[i * 3 + 2] = Math.sin(dec) * SKY_RADIUS;
     });
 
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
-    this.geometry.setAttribute('aVisible', new THREE.BufferAttribute(this.visibility, 1));
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.geometry.setAttribute('aMag', new THREE.BufferAttribute(magnitudes, 1));
     this.geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     this.geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
@@ -468,29 +483,28 @@ export class SkyRenderer {
     });
 
     // 天穹底色
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(SKY_RADIUS - 1, 32, 24),
-      new THREE.MeshBasicMaterial({
-        map: makeDomeTexture(),
-        side: THREE.BackSide,
-        depthWrite: false,
-      }),
-    );
+    this.domeMaterial = new THREE.MeshBasicMaterial({
+      map: makeDomeTexture(),
+      side: THREE.BackSide,
+      depthWrite: false,
+    });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(SKY_RADIUS - 1, 32, 24), this.domeMaterial);
     dome.renderOrder = -100;
     dome.frustumCulled = false;
     this.group.add(dome);
 
     // 地平辉光
+    this.glowMaterial = new THREE.MeshBasicMaterial({
+      map: makeHorizonGlowTexture(),
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
     const glow = new THREE.Mesh(
       new THREE.CylinderGeometry(SKY_RADIUS - 3, SKY_RADIUS - 3, 46, 96, 1, true),
-      new THREE.MeshBasicMaterial({
-        map: makeHorizonGlowTexture(),
-        side: THREE.BackSide,
-        transparent: true,
-        opacity: 0.55,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
+      this.glowMaterial,
     );
     glow.position.y = 21;
     glow.renderOrder = -90;
@@ -526,7 +540,8 @@ export class SkyRenderer {
 
     const points = new THREE.Points(this.geometry, this.material);
     points.frustumCulled = false;
-    this.group.add(points);
+    this.starField.add(points);
+    this.group.add(this.starField);
 
     this.group.add(createHorizon());
   }
@@ -541,43 +556,34 @@ export class SkyRenderer {
   setLimitMagnitude(mag: number): void {
     this.material.uniforms.uLimitMagnitude.value = mag;
     this.faintMaterial.uniforms.uLimitMagnitude.value = mag;
+    // 肉眼模式下这层 380k 暗星一颗都看不到，整层跳过省掉光栅化开销
+    this.faintPoints.visible = mag > 8.6;
   }
 
-  /** 银河的亮度，长曝光时逐渐显现。 */
+  /** 月光强度 0–1：把天穹整体提亮，银河被冲淡。 */
+  setMoonlight(strength: number): void {
+    this.moonlight = Math.max(0, Math.min(1, strength));
+    const lift = 1 + this.moonlight * 2.1;
+    this.domeMaterial.color.setRGB(lift * 0.92, lift * 0.96, lift);
+    this.glowMaterial.opacity = 0.55 + this.moonlight * 0.3;
+    this.setMilkyWayOpacity(this.milkyWayOpacity);
+  }
+
+  /** 银河的亮度，长曝光时逐渐显现；月光下会被压暗。 */
   setMilkyWayOpacity(value: number): void {
-    (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75;
-    (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97;
+    this.milkyWayOpacity = value;
+    const dim = 1 - this.moonlight * 0.78;
+    (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75 * dim;
+    (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
   }
 
-  /** 按观测时刻与地点重算每颗星的方位高度。 */
+  /** 整片星空跟着天球一起转：只更新一次旋转矩阵，不再逐颗重算。 */
   update(jd: number, latitude: number, longitude: number): void {
     const time = performance.now() * 0.001;
     this.material.uniforms.uTime.value = time;
     this.faintMaterial.uniforms.uTime.value = time;
 
     const lst = localSiderealTime(jd, longitude);
-    const positionAttr = this.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const visibilityAttr = this.geometry.getAttribute('aVisible') as THREE.BufferAttribute;
-
-    for (let i = 0; i < this.stars.length; i += 1) {
-      const star = this.stars[i];
-      const { altitude, azimuth } = equatorialToHorizontal(star.ra, star.dec, lst, latitude);
-      const alt = altitude * DEG;
-      const az = azimuth * DEG;
-      const cosAlt = Math.cos(alt);
-      const offset = i * 3;
-
-      // +X 东，+Y 天顶，-Z 正北
-      this.positions[offset] = cosAlt * Math.sin(az) * SKY_RADIUS;
-      this.positions[offset + 1] = Math.sin(alt) * SKY_RADIUS;
-      this.positions[offset + 2] = -cosAlt * Math.cos(az) * SKY_RADIUS;
-
-      // 贴地时被大气消光压暗，地平线附近自然淡出
-      this.visibility[i] = altitude > -0.5 ? Math.min(1, Math.max(0, (altitude + 1) / 10)) : 0;
-    }
-
-    positionAttr.needsUpdate = true;
-    visibilityAttr.needsUpdate = true;
 
     // 银河跟着天球转：用银心方向当 +X、银河北极当 +Z 构造一组基
     const pole = equatorialToHorizontal(GALACTIC_POLE.ra, GALACTIC_POLE.dec, lst, latitude);
@@ -603,7 +609,7 @@ export class SkyRenderer {
     this.basis.makeBasis(this.e1, this.e2, this.e3);
     this.milkyWay.quaternion.setFromRotationMatrix(this.basis);
 
-    // 暗星层按赤道坐标系摆放：+X 是春分点，+Z 是天北极
+    // 星表层与暗星层都按赤道坐标系摆放：+X 是春分点，+Z 是天北极
     const eq0 = equatorialToHorizontal(0, 0, lst, latitude);
     const eq90 = equatorialToHorizontal(90, 0, lst, latitude);
     const ncp = equatorialToHorizontal(0, 90, lst, latitude);
@@ -624,6 +630,7 @@ export class SkyRenderer {
     );
     this.basis.makeBasis(this.eqE1, this.eqE2, this.eqE3);
     this.faintStars.quaternion.setFromRotationMatrix(this.basis);
+    this.starField.quaternion.setFromRotationMatrix(this.basis);
   }
 }
 

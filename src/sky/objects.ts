@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DEG, equatorialToHorizontal, localSiderealTime } from '../core/astro';
 import { moonState, sunEquatorial } from '../core/moon';
+import { planetEquatorial, type PlanetId } from '../core/planets';
 import type { SkyTarget } from '../game/targets';
 import { directionFromAltAz } from '../game/telescope';
 
@@ -138,15 +139,58 @@ const DEEP_SKY_COLORS: Record<string, string> = {
 };
 
 /** 深空天体用的贴图：一圈一圈的模糊光斑，按类型画成不同形状。 */
-function makeDeepSkyTexture(kind: SkyTarget['kind'], seed: number): THREE.CanvasTexture {
+function makeDeepSkyTexture(
+  kind: SkyTarget['kind'],
+  seed: number,
+  detailed: boolean,
+): THREE.CanvasTexture {
   return makeTexture(128, (ctx, size) => {
+    const color = DEEP_SKY_COLORS[kind] ?? '#dfe6f5';
+    const center = size / 2;
+
+    const blob = (x: number, y: number, radius: number, alpha: number): void => {
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      gradient.addColorStop(0, `rgba(226, 230, 238, ${alpha})`);
+      gradient.addColorStop(0.4, `rgba(190, 198, 214, ${alpha * 0.42})`);
+      gradient.addColorStop(1, 'rgba(150, 160, 190, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    // 小口径看到的就是一团没有细节的雾
+    if (!detailed) {
+      if (kind === 'galaxy') {
+        ctx.save();
+        ctx.translate(center, center);
+        ctx.rotate(-0.45);
+        ctx.scale(1, 0.55);
+        blob(0, 0, center * 0.92, 0.4);
+        ctx.restore();
+        blob(center, center, center * 0.16, 0.3);
+      } else if (kind === 'nebula') {
+        blob(center * 0.8, center * 0.92, size * 0.3, 0.32);
+        blob(center * 1.18, center * 0.84, size * 0.24, 0.24);
+      } else if (kind === 'planetary') {
+        blob(center, center, size * 0.3, 0.34);
+      } else {
+        blob(center, center, size * 0.34, 0.28);
+        for (let i = 0; i < 16; i += 1) {
+          ctx.fillStyle = 'rgba(220, 226, 240, 0.35)';
+          ctx.beginPath();
+          ctx.arc(center + (Math.random() - 0.5) * size * 0.4, center + (Math.random() - 0.5) * size * 0.4, 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      return;
+    }
+
     let value = seed;
     const random = () => {
       value = (value * 1_103_515_245 + 12_345) % 2_147_483_648;
       return value / 2_147_483_648;
     };
-    const color = DEEP_SKY_COLORS[kind] ?? '#dfe6f5';
-    const center = size / 2;
 
     if (kind === 'galaxy') {
       ctx.save();
@@ -214,30 +258,73 @@ function makeDeepSkyTexture(kind: SkyTarget['kind'], seed: number): THREE.Canvas
   });
 }
 
-/** 深空天体精灵，只在目镜模式下显示。 */
+/** 深空天体的视表面亮度（mag/arcsec²），数值越小越亮。 */
+export function surfaceBrightness(target: SkyTarget): number {
+  const areaArcsec2 = Math.max(1, Math.PI * Math.pow((target.sizeArcmin * 60) / 2, 2));
+  return target.magnitude + 2.5 * Math.log10(areaArcsec2);
+}
+
+/** 当前观测条件：口径、月光、星云滤镜。 */
+export interface ContrastSettings {
+  apertureMm: number;
+  /** 月光强度 0–1 */
+  skyBrightness: number;
+  filter: boolean;
+}
+
+/**
+ * 深空天体精灵，只在目镜模式下显示。
+ * 每个目标有两层贴图：糊的一层给小口径，带结构的一层给大口径，
+ * 亮度则由表面亮度和当下的观测条件决定。
+ */
 export class DeepSkyRenderer {
   readonly group = new THREE.Group();
-  private readonly sprites: Array<{ target: SkyTarget; sprite: THREE.Sprite }> = [];
+  private readonly sprites: Array<{
+    target: SkyTarget;
+    blur: THREE.Sprite;
+    sharp: THREE.Sprite;
+    brightness: number;
+  }> = [];
 
   constructor(targets: readonly SkyTarget[]) {
     targets
-      .filter((target) => target.kind !== 'star' && target.kind !== 'moon')
+      .filter(
+        (target) =>
+          target.kind === 'galaxy' ||
+          target.kind === 'nebula' ||
+          target.kind === 'cluster' ||
+          target.kind === 'planetary',
+      )
       .forEach((target, index) => {
-        const sprite = new THREE.Sprite(
+        const angularSizeDeg = target.sizeArcmin / 60;
+        const worldSize = Math.max(0.35, SKY_RADIUS * Math.tan(angularSizeDeg * DEG));
+
+        const blur = new THREE.Sprite(
           new THREE.SpriteMaterial({
-            map: makeDeepSkyTexture(target.kind, 1013 + index * 37),
+            map: makeDeepSkyTexture(target.kind, 1013 + index * 37, false),
             transparent: true,
-            opacity: 0.62,
+            opacity: 0,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           }),
         );
-        const angularSizeDeg = target.sizeArcmin / 60;
-        const worldSize = Math.max(0.35, SKY_RADIUS * Math.tan(angularSizeDeg * DEG));
-        sprite.scale.setScalar(worldSize);
-        sprite.visible = false;
-        this.sprites.push({ target, sprite });
-        this.group.add(sprite);
+        blur.scale.setScalar(worldSize * 1.2);
+        blur.visible = false;
+
+        const sharp = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: makeDeepSkyTexture(target.kind, 1013 + index * 37, true),
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          }),
+        );
+        sharp.scale.setScalar(worldSize);
+        sharp.visible = false;
+
+        this.group.add(blur, sharp);
+        this.sprites.push({ target, blur, sharp, brightness: surfaceBrightness(target) });
       });
   }
 
@@ -245,13 +332,244 @@ export class DeepSkyRenderer {
     this.group.visible = visible;
   }
 
+  /** 口径越大、月光越少、开了星云滤镜，能看到的表面亮度极限越暗。 */
+  setContrast(settings: ContrastSettings): void {
+    const detail = Math.max(0, Math.min(1, (settings.apertureMm - 55) / 170));
+    for (const item of this.sprites) {
+      const isNebula = item.target.kind === 'nebula' || item.target.kind === 'planetary';
+      const filterBonus = settings.filter && isNebula ? 0.9 : 0;
+      const threshold =
+        23.4 +
+        2.5 * Math.log10(Math.max(settings.apertureMm, 40) / 80) +
+        filterBonus -
+        settings.skyBrightness * 2.1;
+      const contrast = Math.max(0, Math.min(1, (threshold - item.brightness) / 2.2));
+      const base = 0.1 + 0.82 * contrast;
+      (item.blur.material as THREE.SpriteMaterial).opacity = base * (1 - 0.5 * detail);
+      (item.sharp.material as THREE.SpriteMaterial).opacity = base * (0.12 + 0.88 * detail);
+    }
+  }
+
   update(jd: number, latitude: number, longitude: number): void {
     const lst = localSiderealTime(jd, longitude);
-    for (const { target, sprite } of this.sprites) {
+    for (const { target, blur, sharp } of this.sprites) {
       const position = equatorialToHorizontal(target.ra, target.dec, lst, latitude);
       const [x, y, z] = directionFromAltAz(position.altitude, position.azimuth);
-      sprite.position.set(x * SKY_RADIUS, y * SKY_RADIUS, z * SKY_RADIUS);
-      sprite.visible = this.group.visible && position.altitude > 0;
+      const visible = this.group.visible && position.altitude > 0;
+      blur.position.set(x * SKY_RADIUS, y * SKY_RADIUS, z * SKY_RADIUS);
+      sharp.position.copy(blur.position);
+      blur.visible = visible;
+      sharp.visible = visible;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ 行星 */
+
+const PLANET_IDS = new Set(['mars', 'jupiter', 'saturn']);
+
+/** 画一颗行星的圆面：火星发红、木星有云带和大红斑、土星带环。 */
+function makePlanetTexture(id: string): THREE.CanvasTexture {
+  return makeTexture(512, (ctx, size) => {
+    const center = size / 2;
+    const disc = (radius: number, inner: string, mid: string, outer: string): void => {
+      const gradient = ctx.createRadialGradient(
+        center - radius * 0.32,
+        center - radius * 0.32,
+        radius * 0.08,
+        center,
+        center,
+        radius,
+      );
+      gradient.addColorStop(0, inner);
+      gradient.addColorStop(0.6, mid);
+      gradient.addColorStop(1, outer);
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(center, center, radius, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    if (id === 'saturn') {
+      // 先画环，再让球面盖住后半环，看起来是斜着套在行星上
+      ctx.save();
+      ctx.translate(center, center);
+      ctx.rotate(-0.16);
+      ctx.scale(1, 0.3);
+      ctx.strokeStyle = 'rgba(214, 198, 158, 0.88)';
+      ctx.lineWidth = size * 0.075;
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.46, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(110, 96, 70, 0.55)';
+      ctx.lineWidth = size * 0.018;
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.39, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      disc(size * 0.26, '#f2e7c6', '#d9c79a', '#8e7a52');
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(center, center, size * 0.26, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(160, 138, 96, 0.22)';
+      for (let i = 0; i < 6; i += 1) {
+        ctx.beginPath();
+        ctx.ellipse(center, center + (i - 2.5) * size * 0.055, size * 0.3, size * 0.022, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (id === 'jupiter') {
+      disc(size * 0.3, '#f5ecd2', '#dcc9a1', '#8b7854');
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(center, center, size * 0.3, 0, Math.PI * 2);
+      ctx.clip();
+      const bands: Array<[number, number, string]> = [
+        [-0.2, 0.07, 'rgba(150, 118, 80, 0.3)'],
+        [-0.05, 0.055, 'rgba(176, 146, 108, 0.28)'],
+        [0.09, 0.06, 'rgba(140, 108, 74, 0.3)'],
+        [0.22, 0.05, 'rgba(166, 138, 100, 0.24)'],
+      ];
+      for (const [y, h, color] of bands) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(center, center + y * size, size * 0.32, h * size, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // 大红斑
+      ctx.fillStyle = 'rgba(184, 96, 62, 0.75)';
+      ctx.beginPath();
+      ctx.ellipse(center + size * 0.1, center + size * 0.11, size * 0.055, size * 0.032, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // 火星：橙红色圆面、暗色斑块与极冠
+    disc(size * 0.32, '#e08a5a', '#c05a32', '#7d301c');
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(center, center, size * 0.32, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(78, 44, 34, 0.35)';
+    for (const [x, y, rx, ry, angle] of [
+      [-0.12, -0.04, 0.16, 0.06, 0.3],
+      [0.1, 0.1, 0.12, 0.05, -0.4],
+      [-0.04, 0.19, 0.09, 0.035, 0.1],
+    ]) {
+      ctx.beginPath();
+      ctx.ellipse(center + x * size, center + y * size, rx * size, ry * size, angle, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(246, 240, 226, 0.9)';
+    ctx.beginPath();
+    ctx.ellipse(center, center - size * 0.29, size * 0.1, size * 0.035, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(center, center + size * 0.31, size * 0.08, size * 0.028, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+}
+
+function makeMoonletTexture(): THREE.CanvasTexture {
+  return makeTexture(32, (ctx, size) => {
+    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    gradient.addColorStop(0.35, 'rgba(220, 228, 245, 0.7)');
+    gradient.addColorStop(1, 'rgba(180, 200, 235, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+  });
+}
+
+/** 行星渲染：木星旁画四颗伽利略卫星，一直排成一排。 */
+export class PlanetRenderer {
+  readonly group = new THREE.Group();
+  private readonly bodies: Array<{
+    id: string;
+    sprite: THREE.Sprite;
+    sizeArcmin: number;
+    moons: THREE.Sprite[];
+  }> = [];
+
+  constructor(targets: readonly SkyTarget[]) {
+    const moonlet = makeMoonletTexture();
+    const offsets = [-2.6, 2.2, -4.3, 5.1];
+
+    for (const target of targets) {
+      if (target.kind !== 'planet' || !PLANET_IDS.has(target.id)) continue;
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: makePlanetTexture(target.id),
+          transparent: true,
+          depthWrite: false,
+        }),
+      );
+      sprite.visible = false;
+      this.group.add(sprite);
+
+      const moons: THREE.Sprite[] = [];
+      if (target.id === 'jupiter') {
+        for (let i = 0; i < offsets.length; i += 1) {
+          const moon = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: moonlet,
+              transparent: true,
+              depthWrite: false,
+              blending: THREE.AdditiveBlending,
+            }),
+          );
+          moon.visible = false;
+          this.group.add(moon);
+          moons.push(moon);
+        }
+      }
+
+      this.bodies.push({ id: target.id, sprite, sizeArcmin: target.sizeArcmin, moons });
+    }
+    this.offsets = offsets;
+  }
+
+  private readonly offsets: number[];
+
+  update(
+    jd: number,
+    latitude: number,
+    longitude: number,
+    camera: THREE.Camera,
+    /** 肉眼 / 广角取景时给小星体一个可见的最小尺寸；目镜里传 0，用真实视直径 */
+    minWorldSize: number,
+  ): void {
+    const lst = localSiderealTime(jd, longitude);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+
+    for (const body of this.bodies) {
+      const eq = planetEquatorial(body.id as PlanetId, jd);
+      const position = equatorialToHorizontal(eq.ra, eq.dec, lst, latitude);
+      const [x, y, z] = directionFromAltAz(position.altitude, position.azimuth);
+      const visible = this.group.visible && position.altitude > -1;
+
+      const realSize = Math.max(0.01, SKY_RADIUS * Math.tan((body.sizeArcmin / 60) * DEG));
+      const worldSize = Math.max(realSize, minWorldSize);
+      body.sprite.position.set(x * SKY_RADIUS, y * SKY_RADIUS, z * SKY_RADIUS);
+      body.sprite.scale.setScalar(worldSize);
+      body.sprite.visible = visible;
+
+      for (let i = 0; i < body.moons.length; i += 1) {
+        const moon = body.moons[i];
+        moon.position
+          .copy(body.sprite.position)
+          .addScaledVector(right, this.offsets[i] * worldSize * 0.5);
+        moon.scale.setScalar(worldSize * 0.16);
+        // 木星的卫星要进目镜才看得到，肉眼和相机广角里不画
+        moon.visible = visible && minWorldSize === 0;
+      }
     }
   }
 }

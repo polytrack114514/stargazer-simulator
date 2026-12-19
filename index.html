@@ -128,6 +128,30 @@
         text-transform: uppercase;
       }
 
+      #time-status {
+        position: absolute;
+        top: 58px;
+        left: 18px;
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 5px 12px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        background: rgba(12, 17, 26, 0.72);
+        border: 1px solid var(--panel-border);
+        border-radius: 999px;
+      }
+
+      #time-status .t-label {
+        font-size: 10px;
+        letter-spacing: 0.1em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+
+      #time-speed { color: var(--warn); }
+
       #camera-status {
         position: absolute;
         top: 18px;
@@ -864,6 +888,15 @@
         overflow: hidden;
       }
 
+      .sketch-save {
+        margin-top: 6px;
+        padding: 4px 8px;
+        font-size: 10px;
+        color: #3d3528;
+        background: rgba(120, 100, 72, 0.16);
+        border-color: rgba(96, 82, 62, 0.35);
+      }
+
       /* ------------------------------------------------------- 装配 */
 
       .steps { display: grid; gap: 8px; }
@@ -1280,6 +1313,7 @@
         <span id="mission-text">在公告板查看今晚的观测清单</span>
       </div>
       <div id="wallet"><span class="w-label">余额</span><span id="wallet-value">¥ 0</span></div>
+      <div id="time-status"><span class="t-label">时间</span><span id="time-speed">实时</span></div>
       <div id="camera-status" hidden>
         <span class="cs-dot"></span>
         <span id="camera-status-text">相机曝光中</span>
@@ -1301,7 +1335,7 @@
         <div class="scope-line muted"><span id="scope-distance">—</span><span id="scope-meta">—</span></div>
         <div class="scope-line"><span id="scope-guide" class="scope-guide">—</span></div>
       </div>
-      <div class="scope-help">拖动鼠标转动镜筒 · F 切换寻星镜 · R 记录本次观测 · E 退出目镜</div>
+      <div class="scope-help">拖动鼠标转动镜筒 · F 切换寻星镜 · G 滤镜 · R 记录本次观测 · E 退出目镜</div>
     </div>
 
     <div id="photo" hidden>
@@ -1333,8 +1367,13 @@
           <button type="button" data-touch="light">手电</button>
           <button type="button" data-touch="case">铝箱</button>
         </div>
+        <div class="touch-row touch-walk">
+          <button type="button" data-touch="slower">慢放</button>
+          <button type="button" data-touch="faster">快进</button>
+        </div>
         <div class="touch-row touch-scope">
           <button type="button" data-touch="finder">寻星镜</button>
+          <button type="button" data-touch="filter">滤镜</button>
           <button type="button" data-touch="record">记录</button>
         </div>
         <div class="touch-row touch-camera">
@@ -1378,7 +1417,8 @@
         <ul class="keys touch-hide">
           <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 走动　<kbd>Shift</kbd> 快走</li>
           <li><kbd>E</kbd> 交互 / 进出目镜　<kbd>Esc</kbd> 松开鼠标</li>
-          <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
+          <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标　<kbd>G</kbd> 星云滤镜</li>
+          <li><kbd>[</kbd><kbd>]</kbd> 时间慢放 / 快进　<kbd>M</kbd> 环境音静音</li>
           <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 手电筒</li>
           <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>
           <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
@@ -1387,7 +1427,8 @@
           <li>左下摇杆走动，拖动屏幕转头 / 转镜筒</li>
           <li>右下「互动」：装配、取三脚架、进出目镜</li>
           <li>「铝箱」「手电」「电脑」在步行时使用</li>
-          <li>目镜里用「寻星镜」「记录」，相机里用快门和镜头</li>
+          <li>目镜里用「寻星镜」「滤镜」「记录」，相机里用快门和镜头</li>
+          <li>步行时「慢放 / 快进」控制时间流速</li>
         </ul>
       </div>
     </div>

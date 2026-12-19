@@ -1,6 +1,7 @@
 /**
- * 星表。数据来自 d3-celestial 的 stars.6.json（6 等以上亮星，J2000 赤道坐标），
- * 原始数据派生自 HYG 数据库。
+ * 星表。数据来自 d3-celestial 的 stars.14.json（13.8 等以上，J2000 赤道坐标），
+ * 原始数据派生自 HYG 数据库。为了控制首屏体积，已离线转成紧凑二进制：
+ *   magic "SGR1" + uint32 数量 + 每颗星 4 个 float32（赤经、赤纬、视星等、B−V）
  */
 
 export interface Star {
@@ -14,28 +15,33 @@ export interface Star {
   bv: number;
 }
 
-interface GeoJsonStar {
-  properties: { mag: number; bv?: string };
-  geometry: { coordinates: [number, number] };
-}
+const MAGIC = 0x3152_4753; // "SGR1" 的小端读法
 
-/** 加载星表并把 GeoJSON 的 [-180,180] 经度写法还原成 0–360 赤经。 */
+/** 加载二进制星表。 */
 export async function loadCatalog(url: string): Promise<Star[]> {
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`星表加载失败：${response.status} ${response.statusText}`);
   }
-  const data = (await response.json()) as { features: GeoJsonStar[] };
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength < 8) throw new Error('星表文件不完整');
 
-  return data.features.map((feature) => {
-    const [lon, lat] = feature.geometry.coordinates;
-    return {
-      ra: lon < 0 ? lon + 360 : lon,
-      dec: lat,
-      mag: feature.properties.mag,
-      bv: Number(feature.properties.bv ?? 0.5) || 0.5,
+  const view = new DataView(buffer);
+  if (view.getUint32(0, true) !== MAGIC) throw new Error('星表格式不正确');
+  const count = view.getUint32(4, true);
+  if (buffer.byteLength < 8 + count * 16) throw new Error('星表数据被截断');
+
+  const stars: Star[] = new Array(count);
+  for (let i = 0; i < count; i += 1) {
+    const offset = 8 + i * 16;
+    stars[i] = {
+      ra: view.getFloat32(offset, true),
+      dec: view.getFloat32(offset + 4, true),
+      mag: view.getFloat32(offset + 8, true),
+      bv: view.getFloat32(offset + 12, true),
     };
-  });
+  }
+  return stars;
 }
 
 /** B−V 色指数 → 近似目视颜色（0–1 线性 RGB）。 */

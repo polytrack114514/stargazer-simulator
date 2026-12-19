@@ -16,9 +16,19 @@ export interface LaptopHandlers {
   /** 返回是否购买成功 */
   onBuy(spec: TelescopeSpec): boolean;
   onBuyCamera(spec: CameraSpec): boolean;
+  onBuyFilter(): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
   onClose(): void;
 }
+
+/** 目镜前端拧的星云滤镜 */
+export const NEBULA_FILTER = {
+  id: 'uhc',
+  name: 'UHC 星云滤镜',
+  price: 900,
+  description:
+    '压掉城市光与天光，只让氧 III 和氢 β 的谱线通过。星云和行星状星云的对比度明显提升，小镜子也能看出和不开滤镜的差别。',
+} as const;
 
 const TIP_BASE: Record<string, number> = {
   星系: 340,
@@ -27,6 +37,7 @@ const TIP_BASE: Record<string, number> = {
   行星状星云: 240,
   月球: 110,
   恒星: 60,
+  行星: 180,
   星空照片: 130,
 };
 
@@ -218,6 +229,7 @@ export class Laptop {
 
     this.content.append(grid);
     this.renderCameras();
+    this.renderFilters();
   }
 
   private renderCameras(): void {
@@ -275,6 +287,55 @@ export class Laptop {
       grid.append(card);
     }
 
+    this.content.append(grid);
+  }
+
+  /** 目镜滤镜商品 */
+  private renderFilters(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '配件'),
+      el('p', 'laptop-note', '滤镜拧在目镜前端，目镜里按 G 开关，只影响目视观察。'),
+    );
+
+    const grid = el('div', 'shop-grid');
+    const owned = this.session.isOwned(NEBULA_FILTER.id);
+    const card = el('article', `scope-card${owned ? ' equipped' : ''}`);
+
+    const head = el('div', 'scope-head');
+    head.append(el('strong', 'scope-name', NEBULA_FILTER.name), el('span', 'scope-type', '目镜滤镜'));
+
+    const specs = el('div', 'scope-specs');
+    for (const [key, value] of [
+      ['安装', '25 / 10 mm 目镜通用'],
+      ['效果', '星云对比度 +0.9 等'],
+    ]) {
+      const row = el('div', 'scope-row');
+      row.append(el('span', undefined, key), el('span', undefined, value));
+      specs.append(row);
+    }
+
+    const desc = el('p', 'scope-desc', NEBULA_FILTER.description);
+    const action = el('button', 'scope-action');
+    action.type = 'button';
+
+    if (owned) {
+      action.textContent = '已拥有 · 目镜里按 G 使用';
+      action.disabled = true;
+      action.classList.add('done');
+    } else {
+      const affordable = this.session.money >= NEBULA_FILTER.price;
+      action.textContent = affordable
+        ? `购买 ${money(NEBULA_FILTER.price)}`
+        : `${money(NEBULA_FILTER.price)} · 余额不足`;
+      action.disabled = !affordable;
+      action.classList.toggle('buy', affordable);
+      action.addEventListener('click', () => {
+        if (this.handlers.onBuyFilter()) this.render();
+      });
+    }
+
+    card.append(head, specs, desc, action);
+    grid.append(card);
     this.content.append(grid);
   }
 

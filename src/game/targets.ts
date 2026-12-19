@@ -3,7 +3,7 @@
  * 月球不在此表中，由 core/moon.ts 按观测时刻实时计算。
  */
 
-export type TargetKind = 'star' | 'moon' | 'galaxy' | 'nebula' | 'cluster' | 'planetary';
+export type TargetKind = 'star' | 'moon' | 'planet' | 'galaxy' | 'nebula' | 'cluster' | 'planetary';
 
 export interface SkyTarget {
   id: string;
@@ -772,6 +772,39 @@ export const TARGETS: readonly SkyTarget[] = [
     description: '室女座星系团中心的大椭圆星系，也是第一张黑洞照片的主角。',
   },
   {
+    id: 'mars',
+    name: '火星',
+    catalog: 'Mars',
+    kind: 'planet',
+    ra: 0,
+    dec: 0,
+    magnitude: 0.6,
+    sizeArcmin: 0.22,
+    description: '橙红色的圆面，暗色斑块与白色极冠在好天气里能看出来，颜色是它最好认的特征。',
+  },
+  {
+    id: 'jupiter',
+    name: '木星',
+    catalog: 'Jupiter',
+    kind: 'planet',
+    ra: 0,
+    dec: 0,
+    magnitude: -2.2,
+    sizeArcmin: 0.67,
+    description: '四颗伽利略卫星排成一排挂在木星两侧，云带与大红斑要等视宁度好的时候才看得清。',
+  },
+  {
+    id: 'saturn',
+    name: '土星',
+    catalog: 'Saturn',
+    kind: 'planet',
+    ra: 0,
+    dec: 0,
+    magnitude: 0.7,
+    sizeArcmin: 0.75,
+    description: '小望远镜里也能看到环，只是口径越大，卡西尼环缝和环面细节才越清楚。',
+  },
+  {
     id: 'moon',
     name: '月球',
     catalog: 'Luna',
@@ -786,7 +819,9 @@ export const TARGETS: readonly SkyTarget[] = [
 
 /** 深空天体：需要望远镜才能看见，用于判断任务完成。 */
 export const DEEP_SKY_IDS = new Set(
-  TARGETS.filter((t) => t.kind !== 'star' && t.kind !== 'moon').map((t) => t.id),
+  TARGETS.filter(
+    (t) => t.kind === 'galaxy' || t.kind === 'nebula' || t.kind === 'cluster' || t.kind === 'planetary',
+  ).map((t) => t.id),
 );
 
 export function findTarget(id: string): SkyTarget | undefined {
@@ -800,6 +835,8 @@ export function kindLabel(kind: TargetKind): string {
       return '恒星';
     case 'moon':
       return '月球';
+    case 'planet':
+      return '行星';
     case 'galaxy':
       return '星系';
     case 'nebula':

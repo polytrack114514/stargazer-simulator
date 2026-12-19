@@ -3,9 +3,11 @@ import { DEG, clamp, equatorialToHorizontal, horizontalToEquatorial, localSidere
 import { loadCatalog, type Star } from './core/catalog';
 import { resolveOptics, type Eyepiece } from './core/optics';
 import { moonState } from './core/moon';
+import { planetEquatorial, type PlanetId } from './core/planets';
 import { SkyRenderer } from './sky/sky';
-import { DeepSkyRenderer, MoonRenderer } from './sky/objects';
+import { DeepSkyRenderer, MoonRenderer, PlanetRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
+import { Soundscape } from './audio/soundscape';
 import { Player, EYE_HEIGHT } from './game/player';
 import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
@@ -24,7 +26,7 @@ import {
   typeLabel,
   type TelescopeSpec,
 } from './game/telescopes';
-import { Laptop, likesFor, tipFor } from './ui/laptop';
+import { Laptop, NEBULA_FILTER, likesFor, tipFor } from './ui/laptop';
 import { CAMERAS, findCamera, type CameraSpec } from './game/cameras';
 import { bountyForEntry } from './game/bounties';
 import { DEEP_SKY_IDS, TARGETS, findTarget, kindLabel, type SkyTarget } from './game/targets';
@@ -70,6 +72,7 @@ const photoTrailsEl = must<HTMLSpanElement>('photo-trails');
 const photoFillEl = must<HTMLDivElement>('photo-fill');
 const cameraStatusEl = must<HTMLDivElement>('camera-status');
 const cameraStatusText = must<HTMLSpanElement>('camera-status-text');
+const timeSpeedEl = must<HTMLSpanElement>('time-speed');
 const fadeEl = must<HTMLDivElement>('fade');
 const loaderEl = must<HTMLDivElement>('loader');
 
@@ -254,15 +257,31 @@ let finderMode = false;
 let selectedTargetId: string | null = null;
 let sky: SkyRenderer | null = null;
 let moon: MoonRenderer | null = null;
+let planetView: PlanetRenderer | null = null;
 let deepSky: DeepSkyRenderer | null = null;
 let meteors: MeteorField | null = null;
 let stars: Star[] = [];
 let hasEntered = false;
 
+/** 月光把夜空提亮的程度，0 无月 – 1 满月高悬 */
+let glare = 0;
+let glareTimer = 0;
+
+/** 是否装了星云滤镜（买了之后才允许打开） */
+let nebulaFilter = false;
+
+const sound = new Soundscape();
+
 /** 装备间的进度 */
 const roomState = { opened: false };
 
-const WALK_LIMIT = 7.15;
+/** 暗夜肉眼极限星等；月光会把它压暗 */
+const NAKED_EYE_LIMIT = 6.8;
+/** 目镜里的星等上限，避免要求超出星表太多 */
+const MAX_SCOPE_LIMIT = 15.2;
+
+/** 时间流速档位 */
+const TIME_SPEEDS = [0, 1, 60, 600] as const;
 
 const LENSES = [
   { mm: 8, fov: 112, label: '8 mm 全天', seconds: 30 },
@@ -375,6 +394,89 @@ function currentFov(): number {
   return currentOptics().trueFovDeg;
 }
 
+/** 买了滤镜并且打开了才算生效 */
+function filterActive(): boolean {
+  return nebulaFilter && session.isOwned(NEBULA_FILTER.id);
+}
+
+/** 月光有多亮：满月当空最亮，落山后归零。 */
+function computeGlare(): number {
+  const jd = toJulianDate(state.time);
+  const lunar = moonState(jd);
+  const lst = localSiderealTime(jd, state.longitude);
+  const horizontal = equatorialToHorizontal(lunar.ra, lunar.dec, lst, state.latitude);
+  const altitude = clamp((horizontal.altitude + 2) / 30, 0, 1);
+  return Math.pow(lunar.phase, 2.2) * altitude;
+}
+
+/** 肉眼能看到的极限星等，满月时掉到 4 等左右。 */
+function nakedLimit(): number {
+  return Math.max(2.2, NAKED_EYE_LIMIT - glare * 2.8);
+}
+
+/** 目镜里的极限星等由口径决定，再被月光和滤镜修正。 */
+function scopeLimit(): number {
+  const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT);
+  return Math.max(3, base - glare * 2.2 - (filterActive() ? 0.4 : 0));
+}
+
+/** 把当下该看到的星等交给画面。 */
+function applySkyLimit(): void {
+  if (!sky) return;
+  if (mode === 'scope') {
+    sky.setLimitMagnitude(scopeLimit());
+  } else if (mode === 'camera' && photo.state === 'exposing') {
+    const progress = Math.min(1, photo.elapsed / exposureSeconds());
+    sky.setLimitMagnitude(nakedLimit() + progress * 0.7);
+  } else {
+    sky.setLimitMagnitude(nakedLimit());
+  }
+}
+
+/** 深空天体的可见度跟着口径、月光和滤镜走。 */
+function updateDeepSkyContrast(): void {
+  deepSky?.setContrast({
+    apertureMm: currentTelescope().apertureMm,
+    skyBrightness: glare,
+    filter: filterActive(),
+  });
+}
+
+function speedLabel(speed: number): string {
+  if (speed === 0) return '暂停';
+  if (speed === 1) return '实时';
+  return `${speed}×`;
+}
+
+function setTimeSpeed(speed: number): void {
+  state.speed = speed;
+  timeSpeedEl.textContent = speedLabel(speed);
+}
+
+function stepTimeSpeed(direction: number): void {
+  let index = TIME_SPEEDS.indexOf(state.speed as (typeof TIME_SPEEDS)[number]);
+  if (index < 0) index = 1;
+  index = Math.max(0, Math.min(TIME_SPEEDS.length - 1, index + direction));
+  setTimeSpeed(TIME_SPEEDS[index]);
+  toast(`时间流速：${speedLabel(state.speed)}`);
+}
+
+function toggleFilter(): void {
+  if (!session.isOwned(NEBULA_FILTER.id)) {
+    toast('还没有星云滤镜：按 1 打开电脑，在商店的「配件」里买一支');
+    return;
+  }
+  nebulaFilter = !nebulaFilter;
+  applySkyLimit();
+  updateDeepSkyContrast();
+  syncTouchUi();
+  toast(nebulaFilter ? '装上 UHC 星云滤镜：星云对比度更高，恒星稍暗' : '取下星云滤镜');
+}
+
+function toggleMute(): void {
+  toast(sound.toggleMute() ? '环境音已静音' : '恢复环境音');
+}
+
 const laptop = new Laptop(session, {
   onBuy(spec): boolean {
     if (session.isOwned(spec.id)) return false;
@@ -392,6 +494,14 @@ const laptop = new Laptop(session, {
     addCameraUnit(spec);
     refreshWallet();
     toast(`买下 ${spec.name}，已经单独架在观测场的三脚架上，走过去按 E 使用`, true);
+    return true;
+  },
+  onBuyFilter(): boolean {
+    if (session.isOwned(NEBULA_FILTER.id)) return false;
+    if (!session.spend(NEBULA_FILTER.price)) return false;
+    session.own(NEBULA_FILTER.id);
+    refreshWallet();
+    toast('买下 UHC 星云滤镜，进目镜后按 G 开关', true);
     return true;
   },
   onPublish(entry) {
@@ -464,6 +574,10 @@ function targetDirection(target: SkyTarget): { direction: [number, number, numbe
   let dec = target.dec;
   if (target.kind === 'moon') {
     const current = moonState(jd);
+    ra = current.ra;
+    dec = current.dec;
+  } else if (target.kind === 'planet') {
+    const current = planetEquatorial(target.id as PlanetId, jd);
     ra = current.ra;
     dec = current.dec;
   }
@@ -786,12 +900,14 @@ function leaveRoom(): void {
     world.group.visible = true;
     if (sky) sky.group.visible = true;
     if (moon) moon.group.visible = true;
+    if (planetView) planetView.group.visible = true;
     if (meteors) meteors.group.visible = true;
     player.position.set(-5.3, 0, 8.2);
     player.yaw = -Math.PI / 2;
     player.pitch = 0.12;
     player.setCircleBounds(17);
     fadeEl.classList.remove('on');
+    sound.setIndoor(false);
     toast('按 3 把铝箱放在脚边，按 E 取出三脚架；装好后按 E 进目镜');
   }, 420);
 }
@@ -805,6 +921,7 @@ function enterRoom(): void {
     world.group.visible = false;
     if (sky) sky.group.visible = false;
     if (moon) moon.group.visible = false;
+    if (planetView) planetView.group.visible = false;
     if (meteors) meteors.group.visible = false;
     room.openCase();
     player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
@@ -812,6 +929,7 @@ function enterRoom(): void {
     player.pitch = -0.05;
     player.setRectBounds(room.bounds);
     fadeEl.classList.remove('on');
+    sound.setIndoor(true);
   }, 420);
 }
 
@@ -821,6 +939,11 @@ function openStarChart(): void {
   const altAz = altAzFromDirection(pointing[0], pointing[1], pointing[2]);
   const lunar = moonState(jd);
 
+  const planetPositions: Record<string, { ra: number; dec: number }> = {};
+  for (const target of TARGETS) {
+    if (target.kind === 'planet') planetPositions[target.id] = planetEquatorial(target.id as PlanetId, jd);
+  }
+
   openStarChartPanel({
     latitude: state.latitude,
     longitude: state.longitude,
@@ -828,6 +951,7 @@ function openStarChart(): void {
     stars,
     targets: TARGETS,
     moon: { ra: lunar.ra, dec: lunar.dec },
+    planets: planetPositions,
     aim: { altitude: altAz.altitude, azimuth: altAz.azimuth },
     selectedId: selectedTargetId,
     onSelect(id: string): void {
@@ -851,7 +975,8 @@ function enterScope(rig: Rig): void {
   crosshair.hidden = true;
   promptEl.hidden = true;
   deepSky?.setVisible(true);
-  sky?.setLimitMagnitude(7.7);
+  applySkyLimit();
+  updateDeepSkyContrast();
   applyFlashlight();
   requestLock();
 }
@@ -864,7 +989,7 @@ function exitScope(): void {
   scopeEl.hidden = true;
   crosshair.hidden = false;
   deepSky?.setVisible(false);
-  sky?.setLimitMagnitude(WALK_LIMIT);
+  applySkyLimit();
 
   // 目镜相机就架在玩家眼睛的位置，退出时把视角留在刚才看的方向，
   // 位置与朝向都不跳，抬着头看天的感觉能接上
@@ -926,7 +1051,7 @@ function exitCamera(): void {
   activeCameraUnit = null;
   photoEl.hidden = true;
   crosshair.hidden = false;
-  sky?.setLimitMagnitude(WALK_LIMIT);
+  applySkyLimit();
   sky?.setMilkyWayOpacity(0.8);
   applyFlashlight();
 }
@@ -939,6 +1064,7 @@ function startExposure(): void {
   meteors?.clearTrails();
   meteors?.startRecording();
   world.setCameraAlert(photo.unit.id, 'busy');
+  sound.shutter();
   toast(`开始曝光 ${exposureSeconds()} 秒，可以先去干别的`);
 }
 
@@ -965,7 +1091,7 @@ function completeExposure(): void {
 
   // 只有在相机取景里才需要把画面亮度调回来
   if (mode === 'camera') {
-    sky?.setLimitMagnitude(WALK_LIMIT);
+    applySkyLimit();
     sky?.setMilkyWayOpacity(0.8);
   }
 
@@ -1114,10 +1240,13 @@ function updateScopeHud(dt: number): void {
   scopeHudTimer = 0.1;
 
   const optics = currentOptics();
-  scopeModeEl.textContent = finderMode ? '寻星镜' : `主镜 ${state.eyepieceMm} mm`;
+  scopeModeEl.textContent = finderMode
+    ? '寻星镜'
+    : `主镜 ${state.eyepieceMm} mm${filterActive() ? ' · UHC' : ''}`;
   scopeMetaEl.textContent = finderMode
     ? '视场 6.00° · 粗对准用'
     : `${optics.magnification.toFixed(0)}× · 视场 ${optics.trueFovDeg.toFixed(2)}°`;
+  updateDeepSkyContrast();
 
   const pointing = aimingMount().pointing();
   const altAz = altAzFromDirection(pointing[0], pointing[1], pointing[2]);
@@ -1172,6 +1301,8 @@ function isLocked(): boolean {
 
 function requestLock(): void {
   if (isLocked()) return;
+  sound.start();
+  sound.setIndoor(sceneMode === 'room');
   if (isTouchDevice) {
     touchActive = true;
     updateStartOverlay();
@@ -1319,8 +1450,16 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   } else if (event.code === 'KeyF' && mode === 'scope') {
     toggleFinder();
+  } else if (event.code === 'KeyG' && mode === 'scope') {
+    toggleFilter();
   } else if (event.code === 'KeyR' && mode === 'scope') {
     recordObservation();
+  } else if (event.code === 'BracketLeft') {
+    stepTimeSpeed(-1);
+  } else if (event.code === 'BracketRight') {
+    stepTimeSpeed(1);
+  } else if (event.code === 'KeyM') {
+    toggleMute();
   } else if (event.code === 'Space' && mode === 'camera') {
     if (photo.state === 'idle') startExposure();
     else if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
@@ -1426,6 +1565,15 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
       case 'record':
         recordObservation();
         break;
+      case 'filter':
+        toggleFilter();
+        break;
+      case 'slower':
+        stepTimeSpeed(-1);
+        break;
+      case 'faster':
+        stepTimeSpeed(1);
+        break;
       case 'lens':
         applyLens(Number(button.dataset.lens ?? 0));
         break;
@@ -1462,6 +1610,10 @@ function syncTouchUi(): void {
 
   document.querySelectorAll<HTMLButtonElement>('[data-touch="lens"]').forEach((button) => {
     button.classList.toggle('active', Number(button.dataset.lens) === photo.lens);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="filter"]').forEach((button) => {
+    button.classList.toggle('active', filterActive());
   });
 }
 
@@ -1514,7 +1666,7 @@ function openSettings(): void {
         state.time = date;
       },
       onSpeedChange(speed): void {
-        state.speed = speed;
+        setTimeSpeed(speed);
       },
       onEyepieceChange(focalLengthMm): void {
         state.eyepieceMm = focalLengthMm;
@@ -1556,7 +1708,7 @@ function animate(): void {
     photo.elapsed += dt;
     if (mode === 'camera') {
       const progress = Math.min(1, photo.elapsed / exposureSeconds());
-      sky?.setLimitMagnitude(WALK_LIMIT + progress * 0.7);
+      sky?.setLimitMagnitude(nakedLimit() + progress * 0.7);
       sky?.setMilkyWayOpacity(Math.min(1, 0.8 + progress * 0.2));
     }
     if (photo.elapsed >= exposureSeconds()) completeExposure();
@@ -1569,8 +1721,16 @@ function animate(): void {
 
   const jd = toJulianDate(state.time);
   if (sceneMode === 'field') {
+    glareTimer -= dt;
+    if (glareTimer <= 0) {
+      glareTimer = 0.3;
+      glare = computeGlare();
+      sky?.setMoonlight(glare);
+      applySkyLimit();
+    }
     sky?.update(jd, state.latitude, state.longitude);
     moon?.update(jd, state.latitude, state.longitude);
+    planetView?.update(jd, state.latitude, state.longitude, camera, mode === 'scope' ? 0 : 0.6);
     deepSky?.update(jd, state.latitude, state.longitude);
     meteors?.update(dt);
   }
@@ -1652,9 +1812,12 @@ function animate(): void {
     nearby = null;
   }
 
+  const label = speedLabel(state.speed);
+  if (timeSpeedEl.textContent !== label) timeSpeedEl.textContent = label;
+
   renderer.render(scene, camera);
 
-  const touchKey = `${mode}|${photo.state}|${photo.lens}`;
+  const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterActive()}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();
@@ -1665,7 +1828,7 @@ async function init(): Promise<void> {
   resize();
 
   try {
-    stars = await loadCatalog('./data/stars.6.json');
+    stars = await loadCatalog('./data/stars.deep.bin');
   } catch {
     toast('星表加载失败，只有太阳系天体可见');
     stars = [];
@@ -1673,12 +1836,15 @@ async function init(): Promise<void> {
 
   sky = new SkyRenderer(stars);
   sky.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
-  sky.setLimitMagnitude(WALK_LIMIT);
+  sky.setLimitMagnitude(nakedLimit());
   scene.add(sky.group);
 
   moon = new MoonRenderer();
   scene.add(moon.group);
   camera.layers.enable(1);
+
+  planetView = new PlanetRenderer(TARGETS);
+  scene.add(planetView.group);
 
   deepSky = new DeepSkyRenderer(TARGETS);
   deepSky.setVisible(false);
@@ -1690,10 +1856,12 @@ async function init(): Promise<void> {
   // 开局在装备间里，星空先藏起来
   sky.group.visible = false;
   moon.group.visible = false;
+  planetView.group.visible = false;
   meteors.group.visible = false;
 
   refreshMissionBanner();
   refreshWallet();
+  setTimeSpeed(state.speed);
   updateStartOverlay();
   syncTouchUi();
   animate();

@@ -424,6 +424,25 @@ export function drawSketchCard(canvas: HTMLCanvasElement, entry: LogEntry): void
   );
 }
 
+/** 把软木板上的手绘卡片导出成 PNG，方便直接发到社区。 */
+function exportSketch(canvas: HTMLCanvasElement, entry: LogEntry): void {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  canvas.toBlob((blob) => {
+    if (!blob) return;
+    const date = new Date(entry.isoTime);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download =
+      `${entry.targetName}-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
+      `-${pad(date.getHours())}${pad(date.getMinutes())}.png`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, 'image/png');
+}
+
 export function openLogPanel(session: Session): void {
   openDialog('观测日志', (body) => {
     if (session.entries.length === 0) {
@@ -453,7 +472,10 @@ export function openLogPanel(session: Session): void {
       drawSketchCard(canvas, entry);
 
       const note = element('p', 'sketch-note', entry.note);
-      card.append(pin, canvas, note);
+      const save = element('button', 'sketch-save', '存成图片');
+      save.type = 'button';
+      save.addEventListener('click', () => exportSketch(canvas, entry));
+      card.append(pin, canvas, note, save);
       board.append(card);
     }
     body.append(board);
@@ -470,6 +492,8 @@ export interface StarChartContext {
   targets: readonly SkyTarget[];
   /** 月球实时位置；为 null 时跳过 */
   moon: { ra: number; dec: number } | null;
+  /** 行星实时位置，按 id 索引 */
+  planets: Record<string, { ra: number; dec: number }>;
   aim: { altitude: number; azimuth: number };
   selectedId: string | null;
   onSelect(id: string): void;
@@ -605,7 +629,11 @@ export function drawStarChart(canvas: HTMLCanvasElement, context: StarChartConte
 
   for (const target of context.targets) {
     const position =
-      target.kind === 'moon' && context.moon ? context.moon : { ra: target.ra, dec: target.dec };
+      target.kind === 'moon' && context.moon
+        ? context.moon
+        : target.kind === 'planet' && context.planets[target.id]
+          ? context.planets[target.id]
+          : { ra: target.ra, dec: target.dec };
     const horizontal = equatorialToHorizontal(position.ra, position.dec, lst, context.latitude);
     if (horizontal.altitude < 0) continue;
     const [x, y] = project(horizontal.altitude, horizontal.azimuth);
@@ -712,7 +740,11 @@ export function openStarChartPanel(context: StarChartContext): void {
     const entries = context.targets
       .map((target) => {
         const position =
-          target.kind === 'moon' && context.moon ? context.moon : { ra: target.ra, dec: target.dec };
+          target.kind === 'moon' && context.moon
+            ? context.moon
+            : target.kind === 'planet' && context.planets[target.id]
+              ? context.planets[target.id]
+              : { ra: target.ra, dec: target.dec };
         const horizontal = equatorialToHorizontal(
           position.ra,
           position.dec,
@@ -768,6 +800,7 @@ export function openStarChartPanel(context: StarChartContext): void {
     const filterKinds: Array<TargetKind | 'all'> = [
       'all',
       'star',
+      'planet',
       'nebula',
       'cluster',
       'galaxy',
