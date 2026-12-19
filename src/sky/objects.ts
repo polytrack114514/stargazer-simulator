@@ -84,11 +84,12 @@ export class MoonRenderer {
   private readonly mesh: THREE.Mesh;
   private readonly glow: THREE.Sprite;
   private readonly sunlight = new THREE.DirectionalLight(0xfff6e5, 2.1);
+  private daylight = 0;
 
   constructor() {
     this.mesh = new THREE.Mesh(
       new THREE.SphereGeometry(1, 48, 32),
-      new THREE.MeshLambertMaterial({ map: makeMoonTexture() }),
+      new THREE.MeshLambertMaterial({ map: makeMoonTexture(), transparent: true }),
     );
     // 月球单独放在 layer 1，让它的"阳光"只照亮月面，不污染地面场景
     this.mesh.layers.set(1);
@@ -107,6 +108,13 @@ export class MoonRenderer {
     this.group.add(this.sunlight);
     this.sunlight.layers.set(1);
     this.group.add(this.sunlight.target);
+  }
+
+  /** 白昼时月亮被天光压淡。 */
+  setDaylight(strength: number): void {
+    this.daylight = Math.max(0, Math.min(1, strength));
+    (this.mesh.material as THREE.MeshLambertMaterial).opacity = 1 - this.daylight * 0.85;
+    (this.glow.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - this.daylight * 1.2);
   }
 
   update(jd: number, latitude: number, longitude: number): void {
@@ -258,6 +266,62 @@ function makeDeepSkyTexture(
   });
 }
 
+/* ------------------------------------------------------------------ 太阳 */
+
+function makeSunTexture(): THREE.CanvasTexture {
+  return makeTexture(256, (ctx, size) => {
+    const center = size / 2;
+    const gradient = ctx.createRadialGradient(center, center, 0, center, center, center);
+    gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    gradient.addColorStop(0.1, 'rgba(255, 252, 236, 1)');
+    gradient.addColorStop(0.16, 'rgba(255, 238, 190, 0.85)');
+    gradient.addColorStop(0.32, 'rgba(255, 208, 130, 0.28)');
+    gradient.addColorStop(0.6, 'rgba(255, 186, 105, 0.1)');
+    gradient.addColorStop(1, 'rgba(255, 170, 90, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+  });
+}
+
+/** 太阳：白昼挂在天空，接近地平线时变橙红。 */
+export class SunRenderer {
+  readonly group = new THREE.Group();
+  private readonly material: THREE.SpriteMaterial;
+  private readonly sprite: THREE.Sprite;
+
+  constructor() {
+    this.material = new THREE.SpriteMaterial({
+      map: makeSunTexture(),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.sprite = new THREE.Sprite(this.material);
+    this.sprite.scale.setScalar(9);
+    this.group.add(this.sprite);
+    this.group.visible = false;
+  }
+
+  update(jd: number, latitude: number, longitude: number): void {
+    const lst = localSiderealTime(jd, longitude);
+    const sun = sunEquatorial(jd);
+    const position = equatorialToHorizontal(sun.ra, sun.dec, lst, latitude);
+    const [x, y, z] = directionFromAltAz(position.altitude, position.azimuth);
+
+    const radius = SKY_RADIUS - 3;
+    this.sprite.position.set(x * radius, y * radius, z * radius);
+
+    const visibility = Math.max(0, Math.min(1, (position.altitude + 5) / 6));
+    this.material.opacity = visibility;
+    this.group.visible = visibility > 0.01;
+
+    // 低空偏橙红，升高后接近暖白
+    const warmth = Math.max(0, Math.min(1, 1 - position.altitude / 20));
+    this.material.color.setRGB(1, 0.95 - warmth * 0.35, 0.82 - warmth * 0.55);
+  }
+}
+
 /** 深空天体的视表面亮度（mag/arcsec²），数值越小越亮。 */
 export function surfaceBrightness(target: SkyTarget): number {
   const areaArcsec2 = Math.max(1, Math.PI * Math.pow((target.sizeArcmin * 60) / 2, 2));
@@ -269,6 +333,8 @@ export interface ContrastSettings {
   apertureMm: number;
   /** 月光强度 0–1 */
   skyBrightness: number;
+  /** 白昼程度 0–1 */
+  daylight: number;
   filter: boolean;
 }
 
@@ -342,7 +408,8 @@ export class DeepSkyRenderer {
         23.4 +
         2.5 * Math.log10(Math.max(settings.apertureMm, 40) / 80) +
         filterBonus -
-        settings.skyBrightness * 2.1;
+        settings.skyBrightness * 2.1 -
+        settings.daylight * 12;
       const contrast = Math.max(0, Math.min(1, (threshold - item.brightness) / 2.2));
       const base = 0.1 + 0.82 * contrast;
       (item.blur.material as THREE.SpriteMaterial).opacity = base * (1 - 0.5 * detail);
@@ -545,9 +612,12 @@ export class PlanetRenderer {
     camera: THREE.Camera,
     /** 肉眼 / 广角取景时给小星体一个可见的最小尺寸；目镜里传 0，用真实视直径 */
     minWorldSize: number,
+    /** 白昼程度，白天行星被天光冲淡 */
+    daylight: number,
   ): void {
     const lst = localSiderealTime(jd, longitude);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const opacity = Math.max(0, Math.min(1, 1 - daylight * 1.2));
 
     for (const body of this.bodies) {
       const eq = planetEquatorial(body.id as PlanetId, jd);
@@ -559,6 +629,7 @@ export class PlanetRenderer {
       const worldSize = Math.max(realSize, minWorldSize);
       body.sprite.position.set(x * SKY_RADIUS, y * SKY_RADIUS, z * SKY_RADIUS);
       body.sprite.scale.setScalar(worldSize);
+      body.sprite.material.opacity = opacity;
       body.sprite.visible = visible;
 
       for (let i = 0; i < body.moons.length; i += 1) {
@@ -567,6 +638,7 @@ export class PlanetRenderer {
           .copy(body.sprite.position)
           .addScaledVector(right, this.offsets[i] * worldSize * 0.5);
         moon.scale.setScalar(worldSize * 0.16);
+        moon.material.opacity = opacity;
         // 木星的卫星要进目镜才看得到，肉眼和相机广角里不画
         moon.visible = visible && minWorldSize === 0;
       }

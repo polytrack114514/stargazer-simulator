@@ -92,6 +92,29 @@ function makeDomeTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** 白昼的蓝天：天顶深蓝，越靠近地平越浅，带一点大气散射的灰白。 */
+function makeDayDomeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 2;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const gradient = ctx.createLinearGradient(0, 0, 0, 512);
+    gradient.addColorStop(0, '#1f52a8');
+    gradient.addColorStop(0.22, '#2e6cc0');
+    gradient.addColorStop(0.38, '#4f8cd6');
+    gradient.addColorStop(0.47, '#8db4e2');
+    gradient.addColorStop(0.5, '#d6e6f2');
+    gradient.addColorStop(0.62, '#c9d8e2');
+    gradient.addColorStop(1, '#9aa8b2');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 2, 512);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 /** 地平线上方的暖色辉光，带几个远处的城市光穹。 */
 function makeHorizonGlowTexture(): THREE.CanvasTexture {
   const width = 512;
@@ -425,10 +448,13 @@ export class SkyRenderer {
   private readonly faintMaterial: THREE.ShaderMaterial;
 
   private readonly domeMaterial: THREE.MeshBasicMaterial;
+  private readonly dayMaterial: THREE.MeshBasicMaterial;
   private readonly glowMaterial: THREE.MeshBasicMaterial;
 
   /** 月光把夜空整体提亮，0 为无月，1 为满月高悬 */
   private moonlight = 0;
+  /** 白昼程度，0 为深夜，1 为太阳高悬 */
+  private daylight = 0;
   private milkyWayOpacity = 0.8;
 
   private readonly e1 = new THREE.Vector3();
@@ -492,6 +518,22 @@ export class SkyRenderer {
     dome.renderOrder = -100;
     dome.frustumCulled = false;
     this.group.add(dome);
+
+    // 白昼蓝天叠在夜空上，按太阳高度淡入
+    this.dayMaterial = new THREE.MeshBasicMaterial({
+      map: makeDayDomeTexture(),
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const dayDome = new THREE.Mesh(
+      new THREE.SphereGeometry(SKY_RADIUS - 1.5, 32, 24),
+      this.dayMaterial,
+    );
+    dayDome.renderOrder = -99;
+    dayDome.frustumCulled = false;
+    this.group.add(dayDome);
 
     // 地平辉光
     this.glowMaterial = new THREE.MeshBasicMaterial({
@@ -565,14 +607,26 @@ export class SkyRenderer {
     this.moonlight = Math.max(0, Math.min(1, strength));
     const lift = 1 + this.moonlight * 2.1;
     this.domeMaterial.color.setRGB(lift * 0.92, lift * 0.96, lift);
-    this.glowMaterial.opacity = 0.55 + this.moonlight * 0.3;
+    this.syncGlow();
     this.setMilkyWayOpacity(this.milkyWayOpacity);
   }
 
-  /** 银河的亮度，长曝光时逐渐显现；月光下会被压暗。 */
+  /** 白昼程度 0–1：蓝天淡入，星星由极限星等负责压掉。 */
+  setDaylight(strength: number): void {
+    this.daylight = Math.max(0, Math.min(1, strength));
+    this.dayMaterial.opacity = this.daylight;
+    this.syncGlow();
+    this.setMilkyWayOpacity(this.milkyWayOpacity);
+  }
+
+  private syncGlow(): void {
+    this.glowMaterial.opacity = (0.55 + this.moonlight * 0.3) * (1 - this.daylight * 0.85);
+  }
+
+  /** 银河的亮度，长曝光时逐渐显现；月光和日光都会把它压暗。 */
   setMilkyWayOpacity(value: number): void {
     this.milkyWayOpacity = value;
-    const dim = 1 - this.moonlight * 0.78;
+    const dim = (1 - this.moonlight * 0.78) * (1 - this.daylight * 0.96);
     (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75 * dim;
     (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
   }

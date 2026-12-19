@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEG } from '../core/astro';
 import type { BoxObstacle, Obstacle } from './player';
 import { buildTelescopeModel, type TelescopeModelParts, type TelescopeSpec } from './telescopes';
 
@@ -60,6 +61,8 @@ export interface World {
   /** 相机上方的红色指示：关 / 曝光中（呼吸）/ 拍完（常亮） */
   setCameraAlert(id: string, mode: 'off' | 'busy' | 'ready'): void;
   setRigStage(id: string, stage: number): void;
+  /** 白昼光照：强度 0–1，太阳高度与方位用于决定光的方向 */
+  setDaylight(strength: number, sunAltitude: number, sunAzimuth: number): void;
   update(elapsed: number, dt: number): void;
 }
 
@@ -358,8 +361,9 @@ export function buildWorld(): World {
   group.add(ground);
 
   // 两层山脊，远的更暗，形成剪影层次
-  group.add(buildRidge(54, 4.6, 0x070b13));
-  group.add(buildRidge(40, 2.2, 0x0a1018));
+  const farRidge = buildRidge(54, 4.6, 0x070b13);
+  const nearRidge = buildRidge(40, 2.2, 0x0a1018);
+  group.add(farRidge, nearRidge);
 
   // 边界暗示：一圈很淡的踩踏痕迹，而不是一块色块
   const boundary = new THREE.Mesh(
@@ -371,7 +375,8 @@ export function buildWorld(): World {
   group.add(boundary);
 
   group.add(buildGrass());
-  group.add(buildTreeLine());
+  const treeLine = buildTreeLine();
+  group.add(treeLine);
 
   const obstacles: Obstacle[] = [];
   const rigs = new Map<string, TelescopeRig>();
@@ -750,6 +755,44 @@ export function buildWorld(): World {
   moonlight.position.set(-30, 40, -20);
   group.add(moonlight);
 
+  // 白昼的太阳光，方向跟着真实太阳走
+  const daylightLight = new THREE.DirectionalLight(0xfff2de, 0);
+  group.add(daylightLight);
+
+  const ambientNight = new THREE.Color(0x4a1c18);
+  const ambientDay = new THREE.Color(0xdfe8f2);
+  const farNight = new THREE.Color(0x070b13);
+  const farDay = new THREE.Color(0x63768c);
+  const nearNight = new THREE.Color(0x0a1018);
+  const nearDay = new THREE.Color(0x77858f);
+  const treeNight = new THREE.Color(0x060a10);
+  const treeDay = new THREE.Color(0x33452f);
+
+  const farMaterial = farRidge.material as THREE.MeshBasicMaterial;
+  const nearMaterial = nearRidge.material as THREE.MeshBasicMaterial;
+  const treeMaterial = treeLine.material as THREE.MeshBasicMaterial;
+
+  const setDaylight = (strength: number, sunAltitude: number, sunAzimuth: number): void => {
+    const clamped = Math.max(0, Math.min(1, strength));
+    const altitude = sunAltitude * DEG;
+    const azimuth = sunAzimuth * DEG;
+    const cosAltitude = Math.max(0.1, Math.cos(altitude));
+    daylightLight.position.set(
+      Math.sin(azimuth) * cosAltitude * 70,
+      Math.max(0.12, Math.sin(altitude)) * 70 + 8,
+      -Math.cos(azimuth) * cosAltitude * 70,
+    );
+    daylightLight.intensity = clamped * 2.8;
+
+    // 夜里靠月光和红灯，白天让太阳接管
+    moonlight.intensity = 0.35 * (1 - clamped);
+    ambient.intensity = 0.7 + clamped * 0.75;
+    ambient.color.copy(ambientNight).lerp(ambientDay, clamped);
+    farMaterial.color.copy(farNight).lerp(farDay, clamped);
+    nearMaterial.color.copy(nearNight).lerp(nearDay, clamped);
+    treeMaterial.color.copy(treeNight).lerp(treeDay, clamped);
+  };
+
   // 观星用的红光头灯，位置由主循环跟随相机更新
   const headlamp = new THREE.PointLight(0xff4136, 4.2, 9, 2);
   headlamp.position.set(0, 1.7, 5);
@@ -778,6 +821,7 @@ export function buildWorld(): World {
     hideCase,
     setRigStage,
     setCameraAlert,
+    setDaylight,
     update(elapsed: number, dt: number): void {
       // 灯火轻微摇曳，夜里看起来更真实
       lantern.intensity = 6.2 + Math.sin(elapsed * 7.3) * 0.35 + Math.sin(elapsed * 2.1) * 0.2;

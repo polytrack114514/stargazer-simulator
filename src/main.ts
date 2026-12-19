@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { DEG, clamp, equatorialToHorizontal, horizontalToEquatorial, localSiderealTime, toJulianDate } from './core/astro';
 import { loadCatalog, type Star } from './core/catalog';
 import { resolveOptics, type Eyepiece } from './core/optics';
-import { moonState } from './core/moon';
+import { moonState, sunEquatorial } from './core/moon';
 import { planetEquatorial, type PlanetId } from './core/planets';
 import { SkyRenderer } from './sky/sky';
-import { DeepSkyRenderer, MoonRenderer, PlanetRenderer } from './sky/objects';
+import { DeepSkyRenderer, MoonRenderer, PlanetRenderer, SunRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
 import { Soundscape } from './audio/soundscape';
 import { Player, EYE_HEIGHT } from './game/player';
@@ -252,6 +252,7 @@ let finderMode = false;
 let selectedTargetId: string | null = null;
 let sky: SkyRenderer | null = null;
 let moon: MoonRenderer | null = null;
+let sunView: SunRenderer | null = null;
 let planetView: PlanetRenderer | null = null;
 let deepSky: DeepSkyRenderer | null = null;
 let meteors: MeteorField | null = null;
@@ -261,6 +262,11 @@ let hasEntered = false;
 /** 月光把夜空提亮的程度，0 无月 – 1 满月高悬 */
 let glare = 0;
 let glareTimer = 0;
+
+/** 白昼程度 0–1，以及当前的太阳高度 / 方位（度） */
+let daylight = 0;
+let sunAltitude = -90;
+let sunAzimuth = 0;
 
 /** 是否装了星云滤镜（买了之后才允许打开） */
 let nebulaFilter = false;
@@ -398,18 +404,18 @@ function computeGlare(): number {
   const lst = localSiderealTime(jd, state.longitude);
   const horizontal = equatorialToHorizontal(lunar.ra, lunar.dec, lst, state.latitude);
   const altitude = clamp((horizontal.altitude + 2) / 30, 0, 1);
-  return Math.pow(lunar.phase, 2.2) * altitude;
+  return Math.pow(lunar.phase, 2.2) * altitude * (1 - daylight);
 }
 
-/** 肉眼能看到的极限星等，满月时掉到 4 等左右。 */
+/** 肉眼能看到的极限星等，满月和白天都会把它压下去。 */
 function nakedLimit(): number {
-  return Math.max(2.2, NAKED_EYE_LIMIT - glare * 2.8);
+  return Math.max(-3, NAKED_EYE_LIMIT - glare * 2.8 - daylight * 16);
 }
 
-/** 目镜里的极限星等由口径决定，再被月光和滤镜修正。 */
+/** 目镜里的极限星等由口径决定，再被月光、日光和滤镜修正。 */
 function scopeLimit(): number {
   const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT);
-  return Math.max(3, base - glare * 2.2 - (filterActive() ? 0.4 : 0));
+  return Math.max(-3, base - glare * 2.2 - (filterActive() ? 0.4 : 0) - daylight * 16);
 }
 
 /** 把当下该看到的星等交给画面。 */
@@ -430,6 +436,7 @@ function updateDeepSkyContrast(): void {
   deepSky?.setContrast({
     apertureMm: currentTelescope().apertureMm,
     skyBrightness: glare,
+    daylight,
     filter: filterActive(),
   });
 }
@@ -873,6 +880,7 @@ function leaveRoom(): void {
     world.group.visible = true;
     if (sky) sky.group.visible = true;
     if (moon) moon.group.visible = true;
+    if (sunView) sunView.group.visible = true;
     if (planetView) planetView.group.visible = true;
     if (meteors) meteors.group.visible = true;
     player.position.set(-5.3, 0, 8.2);
@@ -894,6 +902,7 @@ function enterRoom(): void {
     world.group.visible = false;
     if (sky) sky.group.visible = false;
     if (moon) moon.group.visible = false;
+    if (sunView) sunView.group.visible = false;
     if (planetView) planetView.group.visible = false;
     if (meteors) meteors.group.visible = false;
     room.openCase();
@@ -1682,15 +1691,34 @@ function animate(): void {
     glareTimer -= dt;
     if (glareTimer <= 0) {
       glareTimer = 0.3;
+      // 先算太阳高度：低于地平 6° 开始算黄昏，升到 4° 以上是白天
+      const sun = sunEquatorial(jd);
+      const sunHorizontal = equatorialToHorizontal(
+        sun.ra,
+        sun.dec,
+        localSiderealTime(jd, state.longitude),
+        state.latitude,
+      );
+      sunAltitude = sunHorizontal.altitude;
+      sunAzimuth = sunHorizontal.azimuth;
+      daylight = clamp((sunAltitude + 6) / 10, 0, 1);
+
       glare = computeGlare();
+      sky?.setDaylight(daylight);
       sky?.setMoonlight(glare);
+      sunView?.update(jd, state.latitude, state.longitude);
+      moon?.setDaylight(daylight);
+      world.setDaylight(daylight, sunAltitude, sunAzimuth);
       applySkyLimit();
     }
     sky?.update(jd, state.latitude, state.longitude);
     moon?.update(jd, state.latitude, state.longitude);
-    planetView?.update(jd, state.latitude, state.longitude, camera, mode === 'scope' ? 0 : 0.6);
+    planetView?.update(jd, state.latitude, state.longitude, camera, mode === 'scope' ? 0 : 0.6, daylight);
     deepSky?.update(jd, state.latitude, state.longitude);
-    meteors?.update(dt);
+    if (meteors) {
+      meteors.group.visible = daylight < 0.45;
+      if (daylight < 0.45) meteors.update(dt);
+    }
   }
   world.update(elapsed, dt);
   room.update(elapsed, dt);
@@ -1725,7 +1753,7 @@ function animate(): void {
     // 红光头灯跟着人走，低头能看到脚边的装备
     if (sceneMode === 'field') {
       world.headlamp.position.set(camera.position.x, 1.72, camera.position.z);
-      world.headlamp.intensity = 4.2;
+      world.headlamp.intensity = 4.2 * (1 - daylight);
     }
 
     const found = isLocked() ? findNearby() : null;
@@ -1798,6 +1826,9 @@ async function init(): Promise<void> {
   scene.add(moon.group);
   camera.layers.enable(1);
 
+  sunView = new SunRenderer();
+  scene.add(sunView.group);
+
   planetView = new PlanetRenderer(TARGETS);
   scene.add(planetView.group);
 
@@ -1811,6 +1842,7 @@ async function init(): Promise<void> {
   // 开局在装备间里，星空先藏起来
   sky.group.visible = false;
   moon.group.visible = false;
+  sunView.group.visible = false;
   planetView.group.visible = false;
   meteors.group.visible = false;
 
