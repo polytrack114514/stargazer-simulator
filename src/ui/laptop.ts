@@ -1,10 +1,11 @@
 import { TELESCOPES, typeLabel, type TelescopeSpec } from '../game/telescopes';
 import { CAMERAS, type CameraSpec } from '../game/cameras';
 import { BOUNTIES, bountyForEntry } from '../game/bounties';
+import { LOCATIONS, type LocationId } from '../game/locations';
 import type { LogEntry, Session } from '../game/session';
 import { drawSketchCard } from './panels';
 
-export type LaptopApp = 'shop' | 'community';
+export type LaptopApp = 'shop' | 'community' | 'locations';
 
 export interface PublishResult {
   likes: number;
@@ -17,6 +18,10 @@ export interface LaptopHandlers {
   onBuy(spec: TelescopeSpec): boolean;
   onBuyCamera(spec: CameraSpec): boolean;
   onBuyFilter(): boolean;
+  /** 当前所在地 */
+  getLocation(): LocationId;
+  /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
+  onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
   onClose(): void;
 }
@@ -121,10 +126,12 @@ export class Laptop {
     const apps: Array<[LaptopApp, string]> = [
       ['shop', '商店'],
       ['community', '天文社区'],
+      ['locations', '地点'],
     ];
     for (const [id, label] of apps) {
       const button = el('button', 'dock-button', label);
       button.type = 'button';
+      button.dataset.app = id;
       button.addEventListener('click', () => this.switchTo(id));
       this.dockButtons.push(button);
       dock.append(button);
@@ -160,12 +167,13 @@ export class Laptop {
 
   private render(): void {
     this.moneyLabel.textContent = money(this.session.money);
-    this.dockButtons.forEach((button, index) => {
-      button.classList.toggle('active', (index === 0 ? 'shop' : 'community') === this.app);
+    this.dockButtons.forEach((button) => {
+      button.classList.toggle('active', button.dataset.app === this.app);
     });
     this.content.replaceChildren();
     if (this.app === 'shop') this.renderShop();
-    else this.renderCommunity();
+    else if (this.app === 'community') this.renderCommunity();
+    else this.renderLocations();
   }
 
   private renderShop(): void {
@@ -336,6 +344,67 @@ export class Laptop {
 
     card.append(head, specs, desc, action);
     grid.append(card);
+    this.content.append(grid);
+  }
+
+  /** 地点：买机票换观测点，装备全部打包带走 */
+  private renderLocations(): void {
+    const current = this.handlers.getLocation();
+    this.content.append(
+      el('h3', 'laptop-title', '地点'),
+      el(
+        'p',
+        'laptop-note',
+        '机票从余额里扣。出发前场地上的望远镜会全部拆回铝箱，相机也一起收走，到了新地方再重新架。',
+      ),
+    );
+
+    const grid = el('div', 'shop-grid');
+    for (const info of Object.values(LOCATIONS)) {
+      const isCurrent = info.id === current;
+      const card = el('article', `scope-card${isCurrent ? ' equipped' : ''}`);
+
+      const head = el('div', 'scope-head');
+      head.append(el('strong', 'scope-name', info.name), el('span', 'scope-type', info.region));
+
+      const coordinates = el(
+        'span',
+        'scope-bundle',
+        `${info.latitude.toFixed(2)}°${info.latitude >= 0 ? 'N' : 'S'} · ` +
+          `${Math.abs(info.longitude).toFixed(2)}°${info.longitude >= 0 ? 'E' : 'W'} · 海拔 ${info.altitudeM} m`,
+      );
+
+      const desc = el('p', 'scope-desc', info.description);
+      const auroraNote = el(
+        'p',
+        'laptop-note',
+        info.aurora
+          ? '夜够黑时，北天会挂起极光；把观测时间调到当地深夜（约比北京时间晚 10 小时）最容易看到。'
+          : '看不到极光，但银河和深空目标条件很好。',
+      );
+
+      const action = el('button', 'scope-action');
+      action.type = 'button';
+      if (isCurrent) {
+        action.textContent = '当前所在地';
+        action.disabled = true;
+        action.classList.add('done');
+      } else {
+        const affordable = this.session.money >= info.travelCost;
+        const homeward = info.id === 'sichuan';
+        action.textContent = affordable
+          ? `${homeward ? '返回' : '飞往'} · ${money(info.travelCost)}`
+          : `${money(info.travelCost)} · 余额不足`;
+        action.disabled = !affordable;
+        action.classList.toggle('buy', affordable);
+        action.addEventListener('click', () => {
+          if (this.handlers.onTravel(info.id)) this.render();
+        });
+      }
+
+      card.append(head, coordinates, desc, auroraNote, action);
+      grid.append(card);
+    }
     this.content.append(grid);
   }
 

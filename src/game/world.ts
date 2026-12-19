@@ -42,6 +42,8 @@ export interface CameraRigView {
   rotation: number;
 }
 
+export type WorldTheme = 'sichuan' | 'greenland';
+
 export interface World {
   group: THREE.Group;
   obstacles: Obstacle[];
@@ -61,6 +63,8 @@ export interface World {
   /** 相机上方的红色指示：关 / 曝光中（呼吸）/ 拍完（常亮） */
   setCameraAlert(id: string, mode: 'off' | 'busy' | 'ready'): void;
   setRigStage(id: string, stage: number): void;
+  /** 把场地上的相机三脚架全部收走 */
+  resetCameraRigs(): void;
   /** 白昼光照：强度 0–1，太阳高度与方位用于决定光的方向 */
   setDaylight(strength: number, sunAltitude: number, sunAzimuth: number): void;
   update(elapsed: number, dt: number): void;
@@ -188,6 +192,145 @@ function makeGroundTexture(): THREE.CanvasTexture {
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(24, 24);
   return texture;
+}
+
+/** 格陵兰苔原：冻土、碎石和斑驳残雪，没有草。 */
+function makeTundraTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    let seed = 24_681;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+
+    ctx.fillStyle = '#4a4842';
+    ctx.fillRect(0, 0, size, size);
+
+    // 冻土色块
+    for (let i = 0; i < 260; i += 1) {
+      const x = random() * size;
+      const y = random() * size;
+      const radius = 8 + random() * 46;
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      const tone = 0.06 + random() * 0.12;
+      const shade = 52 + random() * 44;
+      gradient.addColorStop(0, `rgba(${shade}, ${shade - 3}, ${shade - 9}, ${tone})`);
+      gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 残雪
+    for (let i = 0; i < 70; i += 1) {
+      const x = random() * size;
+      const y = random() * size;
+      const radius = 5 + random() * 22;
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      gradient.addColorStop(0, `rgba(232, 240, 245, ${0.5 + random() * 0.35})`);
+      gradient.addColorStop(0.7, 'rgba(210, 222, 230, 0.2)');
+      gradient.addColorStop(1, 'rgba(200, 215, 225, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 细碎砾石
+    for (let i = 0; i < 900; i += 1) {
+      const shade = 70 + random() * 60;
+      ctx.fillStyle = `rgba(${shade}, ${shade}, ${shade - 5}, ${0.25 + random() * 0.35})`;
+      ctx.beginPath();
+      ctx.arc(random() * size, random() * size, 0.5 + random() * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(20, 20);
+  return texture;
+}
+
+/** 雪原上的残雪斑块 */
+function buildSnowFields(count = 36): THREE.Group {
+  const group = new THREE.Group();
+  const geometry = new THREE.CircleGeometry(1, 18);
+  const material = new THREE.MeshStandardMaterial({ color: 0xdde8ef, roughness: 0.95 });
+
+  let seed = 3_919;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+
+  for (let i = 0; i < count; i += 1) {
+    const angle = random() * Math.PI * 2;
+    const distance = 5 + Math.sqrt(random()) * 30;
+    const x = Math.cos(angle) * distance;
+    const z = Math.sin(angle) * distance;
+    if (x > -12 && x < -5 && z > 5.5 && z < 11) continue;
+
+    const mesh = new THREE.Mesh(geometry, material);
+    const radius = 1.2 + random() * 3.6;
+    mesh.position.set(x, 0.012, z);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.rotation.z = random() * Math.PI;
+    mesh.scale.set(radius, radius * (0.45 + random() * 0.5), 1);
+    group.add(mesh);
+  }
+  return group;
+}
+
+/** 散落在苔原上的砾石堆 */
+function buildBoulders(count = 70): THREE.InstancedMesh {
+  const geometry = new THREE.DodecahedronGeometry(0.55, 0);
+  geometry.scale(1, 0.62, 0.86);
+  const material = new THREE.MeshStandardMaterial({ color: 0x707478, roughness: 0.95 });
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.frustumCulled = false;
+
+  let seed = 8_137;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+
+  let placed = 0;
+  let guard = 0;
+  while (placed < count && guard < count * 8) {
+    guard += 1;
+    const angle = random() * Math.PI * 2;
+    const distance = 4 + Math.sqrt(random()) * 31;
+    const x = Math.cos(angle) * distance;
+    const z = Math.sin(angle) * distance;
+    if (x > -12 && x < -5 && z > 5.5 && z < 11) continue;
+
+    position.set(x, 0.12 + random() * 0.1, z);
+    quaternion.setFromEuler(
+      new THREE.Euler(random() * 0.6, random() * Math.PI * 2, random() * 0.6),
+    );
+    const size = 0.35 + random() * 1.1;
+    scale.set(size, size * (0.6 + random() * 0.6), size);
+    matrix.compose(position, quaternion, scale);
+    mesh.setMatrixAt(placed, matrix);
+    placed += 1;
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
 }
 
 /** 草丛贴图：透明底上画几片草叶，用于实例化草丛。 */
@@ -343,14 +486,15 @@ export function createFlashlight(): { group: THREE.Group; spot: THREE.SpotLight 
 }
 
 /** 观测点：地面、望远镜、星图桌、社团公告板、观测笔记本。 */
-export function buildWorld(): World {
+export function buildWorld(theme: WorldTheme = 'sichuan'): World {
   const group = new THREE.Group();
+  const greenland = theme === 'greenland';
 
-  const groundTexture = makeGroundTexture();
+  const groundTexture = greenland ? makeTundraTexture() : makeGroundTexture();
   const ground = new THREE.Mesh(
     new THREE.CircleGeometry(60, 128),
     new THREE.MeshStandardMaterial({
-      color: 0xbfc4b0,
+      color: greenland ? 0xc3c8c5 : 0xbfc4b0,
       map: groundTexture,
       bumpMap: groundTexture,
       bumpScale: 0.05,
@@ -360,9 +504,13 @@ export function buildWorld(): World {
   ground.rotation.x = -Math.PI / 2;
   group.add(ground);
 
-  // 两层山脊，远的更暗，形成剪影层次
-  const farRidge = buildRidge(54, 4.6, 0x070b13);
-  const nearRidge = buildRidge(40, 2.2, 0x0a1018);
+  // 两层山脊，远的更暗，形成剪影层次；格陵兰的山脊更高、偏冷色
+  const farRidge = greenland
+    ? buildRidge(54, 7.2, 0x1b2733)
+    : buildRidge(54, 4.6, 0x070b13);
+  const nearRidge = greenland
+    ? buildRidge(40, 3.4, 0x273543)
+    : buildRidge(40, 2.2, 0x0a1018);
   group.add(farRidge, nearRidge);
 
   // 边界暗示：一圈很淡的踩踏痕迹，而不是一块色块
@@ -374,9 +522,14 @@ export function buildWorld(): World {
   boundary.position.y = 0.006;
   group.add(boundary);
 
-  group.add(buildGrass());
-  const treeLine = buildTreeLine();
-  group.add(treeLine);
+  if (greenland) {
+    // 北极苔原：没有草和树，只有残雪与砾石
+    group.add(buildSnowFields(), buildBoulders());
+  } else {
+    group.add(buildGrass());
+  }
+  const treeLine = greenland ? null : buildTreeLine();
+  if (treeLine) group.add(treeLine);
 
   const obstacles: Obstacle[] = [];
   const rigs = new Map<string, TelescopeRig>();
@@ -702,7 +855,12 @@ export function buildWorld(): World {
 
   const cameraUnits = new Map<
     string,
-    CameraRigView & { sprite: THREE.Sprite; material: THREE.SpriteMaterial; mode: 'off' | 'busy' | 'ready' }
+    CameraRigView & {
+      sprite: THREE.Sprite;
+      material: THREE.SpriteMaterial;
+      obstacle: { x: number; z: number; radius: number };
+      mode: 'off' | 'busy' | 'ready';
+    }
   >();
   const usedCameraSpots = new Set<number>();
 
@@ -726,7 +884,8 @@ export function buildWorld(): World {
     sprite.visible = false;
     group.add(sprite);
 
-    obstacles.push({ x: spot.x, z: spot.z, radius: 0.6 });
+    const obstacle = { x: spot.x, z: spot.z, radius: 0.6 };
+    obstacles.push(obstacle);
 
     const unit = {
       id,
@@ -736,10 +895,23 @@ export function buildWorld(): World {
       rotation: spot.rotation,
       sprite,
       material,
+      obstacle,
       mode: 'off' as const,
     };
     cameraUnits.set(id, unit);
     return unit;
+  };
+
+  /** 旅行前把场地上所有相机三脚架收走 */
+  const resetCameraRigs = (): void => {
+    for (const unit of cameraUnits.values()) {
+      group.remove(unit.group);
+      group.remove(unit.sprite);
+      const index = obstacles.indexOf(unit.obstacle);
+      if (index >= 0) obstacles.splice(index, 1);
+    }
+    cameraUnits.clear();
+    usedCameraSpots.clear();
   };
 
   const setCameraAlert = (id: string, value: 'off' | 'busy' | 'ready'): void => {
@@ -761,16 +933,16 @@ export function buildWorld(): World {
 
   const ambientNight = new THREE.Color(0x4a1c18);
   const ambientDay = new THREE.Color(0xdfe8f2);
-  const farNight = new THREE.Color(0x070b13);
-  const farDay = new THREE.Color(0x63768c);
-  const nearNight = new THREE.Color(0x0a1018);
-  const nearDay = new THREE.Color(0x77858f);
+  const farNight = new THREE.Color(greenland ? 0x1b2733 : 0x070b13);
+  const farDay = new THREE.Color(greenland ? 0xa7bccd : 0x63768c);
+  const nearNight = new THREE.Color(greenland ? 0x273543 : 0x0a1018);
+  const nearDay = new THREE.Color(greenland ? 0xbfd0dc : 0x77858f);
   const treeNight = new THREE.Color(0x060a10);
   const treeDay = new THREE.Color(0x33452f);
 
   const farMaterial = farRidge.material as THREE.MeshBasicMaterial;
   const nearMaterial = nearRidge.material as THREE.MeshBasicMaterial;
-  const treeMaterial = treeLine.material as THREE.MeshBasicMaterial;
+  const treeMaterial = treeLine ? (treeLine.material as THREE.MeshBasicMaterial) : null;
 
   const setDaylight = (strength: number, sunAltitude: number, sunAzimuth: number): void => {
     const clamped = Math.max(0, Math.min(1, strength));
@@ -790,7 +962,7 @@ export function buildWorld(): World {
     ambient.color.copy(ambientNight).lerp(ambientDay, clamped);
     farMaterial.color.copy(farNight).lerp(farDay, clamped);
     nearMaterial.color.copy(nearNight).lerp(nearDay, clamped);
-    treeMaterial.color.copy(treeNight).lerp(treeDay, clamped);
+    if (treeMaterial) treeMaterial.color.copy(treeNight).lerp(treeDay, clamped);
   };
 
   // 观星用的红光头灯，位置由主循环跟随相机更新
@@ -821,6 +993,7 @@ export function buildWorld(): World {
     hideCase,
     setRigStage,
     setCameraAlert,
+    resetCameraRigs,
     setDaylight,
     update(elapsed: number, dt: number): void {
       // 灯火轻微摇曳，夜里看起来更真实

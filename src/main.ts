@@ -7,10 +7,12 @@ import { planetEquatorial, type PlanetId } from './core/planets';
 import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer, PlanetRenderer, SunRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
+import { AuroraRenderer } from './sky/aurora';
 import { Soundscape } from './audio/soundscape';
 import { Player, EYE_HEIGHT } from './game/player';
-import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig } from './game/world';
+import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig, type World } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
+import { HOME_LOCATION, LOCATIONS, type LocationId } from './game/locations';
 import {
   EYEPIECES,
   FINDER_FOV_DEG,
@@ -52,6 +54,7 @@ function must<T extends HTMLElement>(id: string): T {
 const canvas = must<HTMLCanvasElement>('scene');
 const startOverlay = must<HTMLDivElement>('start');
 const resumeButton = must<HTMLButtonElement>('resume');
+const startSubEl = must<HTMLParagraphElement>('start-sub');
 const promptEl = must<HTMLDivElement>('prompt');
 const promptText = must<HTMLSpanElement>('prompt-text');
 const toastEl = must<HTMLDivElement>('toast');
@@ -119,13 +122,20 @@ flashlight.spot.visible = false;
 camera.add(flashlight.group, flashlight.spot, flashlight.spot.target);
 scene.add(camera);
 
-const world = buildWorld();
-scene.add(world.group);
+// 两个观测点各建一套场地，旅行时直接切换
+const worlds: Record<LocationId, World> = {
+  sichuan: buildWorld('sichuan'),
+  greenland: buildWorld('greenland'),
+};
+let currentLocation: LocationId = HOME_LOCATION;
+let world: World = worlds[currentLocation];
+
+scene.add(worlds.sichuan.group, worlds.greenland.group);
+for (const id of Object.keys(worlds) as LocationId[]) worlds[id].group.visible = false;
 
 const room = buildRoom();
 scene.add(room.group);
 room.group.visible = true;
-world.group.visible = false;
 
 const player = new Player();
 player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
@@ -230,7 +240,7 @@ function packedSpecs(): TelescopeSpec[] {
 const fieldCase = { visible: false, x: 0, z: 0, rotation: 0 };
 
 /**
- * 默认观测时刻：当前时间（观测站在云南，本机时钟为中国时区时即北京时间）。
+ * 默认观测时刻：当前时间（观测站在四川稻城亚丁，本机时钟为中国时区时即北京时间）。
  * 星空按这一时刻实时推进，不再提供快进。
  */
 function defaultObservingTime(): Date {
@@ -238,8 +248,8 @@ function defaultObservingTime(): Date {
 }
 
 const state = {
-  latitude: 26.7,
-  longitude: 100.03,
+  latitude: LOCATIONS[HOME_LOCATION].latitude,
+  longitude: LOCATIONS[HOME_LOCATION].longitude,
   time: defaultObservingTime(),
   eyepieceMm: 25,
   telescopeId: 'newton150',
@@ -256,6 +266,7 @@ let sunView: SunRenderer | null = null;
 let planetView: PlanetRenderer | null = null;
 let deepSky: DeepSkyRenderer | null = null;
 let meteors: MeteorField | null = null;
+let aurora: AuroraRenderer | null = null;
 let stars: Star[] = [];
 let hasEntered = false;
 
@@ -483,6 +494,12 @@ const laptop = new Laptop(session, {
     refreshWallet();
     toast('买下 UHC 星云滤镜，进目镜后按 G 开关', true);
     return true;
+  },
+  getLocation(): LocationId {
+    return currentLocation;
+  },
+  onTravel(id): boolean {
+    return travelTo(id);
   },
   onPublish(entry) {
     if (!session.publish(entry.id)) return null;
@@ -883,6 +900,7 @@ function leaveRoom(): void {
     if (sunView) sunView.group.visible = true;
     if (planetView) planetView.group.visible = true;
     if (meteors) meteors.group.visible = true;
+    if (aurora) aurora.group.visible = LOCATIONS[currentLocation].aurora;
     player.position.set(-5.3, 0, 8.2);
     player.yaw = -Math.PI / 2;
     player.pitch = 0.12;
@@ -897,22 +915,100 @@ function leaveRoom(): void {
 function enterRoom(): void {
   fadeEl.classList.add('on');
   window.setTimeout(() => {
-    sceneMode = 'room';
-    room.group.visible = true;
-    world.group.visible = false;
-    if (sky) sky.group.visible = false;
-    if (moon) moon.group.visible = false;
-    if (sunView) sunView.group.visible = false;
-    if (planetView) planetView.group.visible = false;
-    if (meteors) meteors.group.visible = false;
-    room.openCase();
-    player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
-    player.yaw = Math.PI;
-    player.pitch = -0.05;
-    player.setRectBounds(room.bounds);
+    enterRoomNow();
     fadeEl.classList.remove('on');
-    sound.setIndoor(true);
   }, 420);
+}
+
+/** 立即切到室内状态（不含淡入淡出），旅行到达时复用 */
+function enterRoomNow(): void {
+  sceneMode = 'room';
+  room.group.visible = true;
+  world.group.visible = false;
+  if (sky) sky.group.visible = false;
+  if (moon) moon.group.visible = false;
+  if (sunView) sunView.group.visible = false;
+  if (planetView) planetView.group.visible = false;
+  if (meteors) meteors.group.visible = false;
+  if (aurora) aurora.group.visible = false;
+  room.openCase();
+  player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
+  player.yaw = Math.PI;
+  player.pitch = -0.05;
+  player.setRectBounds(room.bounds);
+  sound.setIndoor(true);
+}
+
+/** 旅行前把场地上的望远镜和相机全部收走 */
+function packEquipmentForTravel(): void {
+  for (const rig of [...rigs]) {
+    world.removeTelescope(rig.id);
+    session.packDeployment(rig.id);
+  }
+  rigs.length = 0;
+  activeRig = null;
+  nearby = null;
+  if (fieldCase.visible) {
+    world.hideCase();
+    fieldCase.visible = false;
+  }
+  world.resetCameraRigs();
+  cameraUnits.length = 0;
+  activeCameraUnit = null;
+  photo.state = 'idle';
+  photo.elapsed = 0;
+  photo.unit = null;
+}
+
+/** 切换站点：坐标、场地、极光开关一起换，并把买下的相机重新架好 */
+function switchWorld(id: LocationId): void {
+  worlds[currentLocation].group.visible = false;
+  currentLocation = id;
+  const info = LOCATIONS[id];
+  state.latitude = info.latitude;
+  state.longitude = info.longitude;
+  world = worlds[id];
+  world.group.visible = sceneMode === 'field';
+  aurora?.setEnabled(info.aurora);
+  for (const spec of CAMERAS) {
+    if (spec.price === 0 || session.isOwned(spec.id)) addCameraUnit(spec);
+  }
+  updateStartSubtitle();
+}
+
+function updateStartSubtitle(): void {
+  const info = LOCATIONS[currentLocation];
+  startSubEl.textContent = `天文爱好者模拟器 · ${info.region}${info.name}观测点 · 当前北京时间实时星空`;
+}
+
+/** 买机票换观测点；出发前把所有望远镜装箱 */
+function travelTo(id: LocationId): boolean {
+  if (id === currentLocation) {
+    toast('你已经在这里了');
+    return false;
+  }
+  if (photo.state === 'exposing') {
+    toast('相机正在曝光，等曝光结束再出发');
+    return false;
+  }
+
+  const info = LOCATIONS[id];
+  if (!session.spend(info.travelCost)) {
+    toast(`余额不足：去${info.region}的机票要 ${info.travelCost.toLocaleString('zh-CN')} 元`);
+    return false;
+  }
+
+  packEquipmentForTravel();
+  refreshWallet();
+  closeLaptop();
+  fadeEl.classList.add('on');
+  window.setTimeout(() => {
+    switchWorld(id);
+    enterRoomNow();
+    fadeEl.classList.remove('on');
+    toast(`飞抵${info.region} · ${info.name}：望远镜已全部装箱，相机也收好了`, true);
+  }, 420);
+  return true;
 }
 
 function openStarChart(): void {
@@ -1719,6 +1815,7 @@ function animate(): void {
       meteors.group.visible = daylight < 0.45;
       if (daylight < 0.45) meteors.update(dt);
     }
+    aurora?.update(elapsed, daylight);
   }
   world.update(elapsed, dt);
   room.update(elapsed, dt);
@@ -1829,6 +1926,10 @@ async function init(): Promise<void> {
   sunView = new SunRenderer();
   scene.add(sunView.group);
 
+  aurora = new AuroraRenderer();
+  aurora.setEnabled(LOCATIONS[currentLocation].aurora);
+  scene.add(aurora.group);
+
   planetView = new PlanetRenderer(TARGETS);
   scene.add(planetView.group);
 
@@ -1849,6 +1950,7 @@ async function init(): Promise<void> {
   refreshMissionBanner();
   refreshWallet();
   updateStartOverlay();
+  updateStartSubtitle();
   syncTouchUi();
   animate();
 

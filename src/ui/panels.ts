@@ -114,7 +114,7 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     row.append(latLabel, lonLabel);
     site.append(row);
     site.append(
-      element('p', 'muted', '社团固定站点：云南丽江高美古（26.70°N, 100.03°E）。这一作暂时不能改观测点。'),
+      element('p', 'muted', '坐标随所在地变化。可以在电脑的「地点」里买机票换站点；出发前所有望远镜会自动装箱。'),
     );
 
     const time = element('section', 'field-group');
