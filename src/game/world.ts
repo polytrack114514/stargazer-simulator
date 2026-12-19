@@ -9,7 +9,7 @@ export interface TelescopeRig {
   spec: TelescopeSpec;
   group: THREE.Group;
   parts: TelescopeModelParts;
-  /** 0 只有脚架，1 装上赤道仪与镜筒，2 支配重，3 装寻星镜 */
+  /** 0 只有脚架，1 赤道仪，2 配重，3 镜筒，4 寻星镜，5 目镜，6 激光 */
   stage: number;
   x: number;
   z: number;
@@ -537,16 +537,20 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   const assemblyTimers = new Map<string, number>();
 
   const applyRigStage = (rig: TelescopeRig): void => {
-    rig.parts.mount.visible = rig.stage >= 1;
-    rig.parts.tube.visible = rig.stage >= 1;
+    // 道布森的底座就是“脚架”，一开始就立在地上
+    rig.parts.mount.visible = rig.spec.type === 'dob' || rig.stage >= 1;
     rig.parts.counterweight.visible = rig.stage >= 2;
-    rig.parts.finder.visible = rig.stage >= 3;
+    rig.parts.weights.visible = rig.stage >= 2;
+    rig.parts.tube.visible = rig.stage >= 3;
+    rig.parts.finder.visible = rig.stage >= 4;
+    rig.parts.eyepiece.visible = rig.stage >= 5;
+    rig.parts.laser.visible = rig.stage >= 6;
   };
 
-  /** 装配动画的节奏：赤道仪 → 配重杆 → 镜筒 → 寻星镜 */
-  const assemblyStarts = [0.15, 0.95, 1.7, 2.75];
-  const stepDuration = 0.62;
-  const assemblyTotal = assemblyStarts[assemblyStarts.length - 1] + stepDuration + 0.35;
+  /** 装配动画的节奏：赤道仪 → 配重杆 → 配重块 → 镜筒 → 寻星镜 → 目镜 → 激光 */
+  const assemblyStarts = [0.15, 0.85, 1.25, 1.75, 2.7, 3.15, 3.6];
+  const stepDuration = 0.55;
+  const assemblyTotal = assemblyStarts[assemblyStarts.length - 1] + stepDuration + 0.4;
 
   /** 在玩家放下的位置立起一台望远镜（三脚架展开，其余部件随后装） */
   const addTelescope = (
@@ -587,9 +591,22 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
         this.assembling = true;
         this.stage = 0;
         applyRigStage(this);
-        for (const part of [this.parts.mount, this.parts.counterweight, this.parts.tube, this.parts.finder]) {
+        for (const part of [
+          this.parts.mount,
+          this.parts.counterweight,
+          this.parts.weights,
+          this.parts.tube,
+          this.parts.finder,
+          this.parts.eyepiece,
+          this.parts.laser,
+        ]) {
           part.scale.setScalar(1);
-          part.position.y = 0;
+          part.position.set(
+            Number(part.userData.baseX ?? 0),
+            Number(part.userData.baseY ?? 0),
+            Number(part.userData.baseZ ?? 0),
+          );
+          part.rotation.y = Number(part.userData.baseRotY ?? 0);
         }
         assemblyTimers.set(this.id, 0);
       },
@@ -1009,36 +1026,79 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
         }
       }
 
-      // 自动装配动画：各部件依次从上方落到位置，落定时轻轻一顿
+      // 自动装配动画：部件依次落位，配重滑入、目镜拧上、激光点亮
       for (const rig of rigs.values()) {
         if (!rig.assembling) continue;
         const time = (assemblyTimers.get(rig.id) ?? 0) + dt;
         assemblyTimers.set(rig.id, time);
-        const parts = [rig.parts.mount, rig.parts.counterweight, rig.parts.tube, rig.parts.finder];
+        const parts = [
+          rig.parts.mount,
+          rig.parts.counterweight,
+          rig.parts.weights,
+          rig.parts.tube,
+          rig.parts.finder,
+          rig.parts.eyepiece,
+          rig.parts.laser,
+        ];
 
         parts.forEach((part, index) => {
           const start = assemblyStarts[index];
+          const dobBase = index === 0 && rig.spec.type === 'dob';
+          const baseX = Number(part.userData.baseX ?? 0);
+          const baseY = Number(part.userData.baseY ?? 0);
+          const baseZ = Number(part.userData.baseZ ?? 0);
+          const baseRotY = Number(part.userData.baseRotY ?? 0);
           if (time < start) {
-            part.visible = false;
-            part.position.y = 0;
+            // 道布森底座本来就立在地上，不用藏起来
+            part.visible = dobBase;
+            part.position.set(baseX, baseY, baseZ);
             part.scale.setScalar(1);
+            part.rotation.y = baseRotY;
             return;
           }
           const progress = Math.min(1, (time - start) / stepDuration);
           const eased = 1 - Math.pow(1 - progress, 3);
           part.visible = true;
-          part.position.y = (1 - eased) * 0.26;
-          part.scale.setScalar(0.72 + 0.28 * eased);
+
+          if (index === 0) {
+            // 赤道仪：从上方落下并旋正（道布森底座原地不动）
+            if (!dobBase) {
+              part.position.y = baseY + (1 - eased) * 0.32;
+              part.rotation.y = baseRotY + (1 - eased) * 0.8;
+            }
+          } else if (index === 1) {
+            // 配重杆
+            part.position.y = baseY + (1 - eased) * 0.28;
+            part.scale.setScalar(0.7 + 0.3 * eased);
+          } else if (index === 2) {
+            // 配重块
+            part.scale.setScalar(0.05 + 0.95 * eased);
+          } else if (index === 3) {
+            // 镜筒
+            part.position.y = baseY + (1 - eased) * 0.36;
+            part.scale.setScalar(0.8 + 0.2 * eased);
+          } else if (index === 4) {
+            // 寻星镜从侧面滑入
+            part.position.x = baseX + (1 - eased) * 0.2;
+            part.scale.setScalar(0.6 + 0.4 * eased);
+          } else {
+            // 目镜、激光：原地弹出
+            part.scale.setScalar(Math.max(0.02, eased));
+          }
         });
 
         if (time >= assemblyTotal) {
           for (const part of parts) {
-            part.visible = true;
-            part.position.y = 0;
+            part.position.set(
+              Number(part.userData.baseX ?? 0),
+              Number(part.userData.baseY ?? 0),
+              Number(part.userData.baseZ ?? 0),
+            );
+            part.rotation.y = Number(part.userData.baseRotY ?? 0);
             part.scale.setScalar(1);
           }
           rig.assembling = false;
-          rig.stage = 3;
+          rig.stage = 6;
           applyRigStage(rig);
           assemblyTimers.delete(rig.id);
         }

@@ -199,7 +199,7 @@ function createRig(
     mount.aimPitch = pitch;
     Object.assign(mount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
     mount.refresh();
-    world.setRigStage(spec.id, 3);
+    world.setRigStage(spec.id, 6);
     view.setAim(yaw, pitch);
   }
   rigs.push(rig);
@@ -809,12 +809,12 @@ function takeOutTripod(): void {
   toast(`取出 ${spec.name} 的三脚架，走近按 E 自动装配`, true);
 }
 
-/** 播放一次自动装配：赤道仪 → 配重 → 镜筒 → 寻星镜 */
+/** 播放一次自动装配：赤道仪 → 配重 → 镜筒 → 寻星镜 → 目镜 → 激光 */
 function startAssembly(rig: Rig): void {
   if (rig.assembling) return;
   rig.assembling = true;
   rig.view.startAssembly();
-  toast('自动装配中：赤道仪 → 配重 → 镜筒 → 寻星镜', true);
+  toast('自动装配中：赤道仪 → 配重 → 镜筒 → 寻星镜 → 目镜 → 激光', true);
 }
 
 function finishAssembly(rig: Rig): void {
@@ -1823,6 +1823,9 @@ function animate(): void {
   // 装配动画播完，把望远镜标记为可用
   for (const rig of rigs) {
     if (rig.assembling && !rig.view.assembling) finishAssembly(rig);
+    // 激光只在步行时显示，免得挡住目镜 / 相机视野
+    rig.view.parts.laser.visible =
+      mode === 'walk' && sceneMode === 'field' && rig.state === 'assembled' && !rig.assembling;
   }
 
   if (mode === 'walk') {
