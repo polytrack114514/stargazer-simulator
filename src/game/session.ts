@@ -2,6 +2,8 @@
  * 观测日志与社团任务。数据落在 localStorage 里，刷新页面不会丢。
  */
 
+import { HOME_LOCATION, LOCATIONS, type LocationId } from './locations';
+
 export interface LogEntry {
   id: string;
   targetId: string;
@@ -81,6 +83,8 @@ interface SavedState {
   assembled?: string[];
   deployments?: Record<string, Deployment>;
   bounties?: string[];
+  /** 当前所在地点 id */
+  location?: string;
 }
 
 /** 社团给的启动资金 */
@@ -105,6 +109,8 @@ export class Session {
   readonly deployments = new Map<string, Deployment>();
   /** 已经领过赏金的社区悬赏 id */
   readonly claimedBounties = new Set<string>();
+  /** 当前所在地点，换地点后会写进存档 */
+  location: LocationId = HOME_LOCATION;
 
   constructor(private readonly storage: Storage | null = safeStorage()) {
     this.load();
@@ -125,6 +131,12 @@ export class Session {
       for (const id of parsed.published ?? []) this.published.add(id);
       for (const id of parsed.assembled ?? []) this.assembled.add(id);
       for (const id of parsed.bounties ?? []) this.claimedBounties.add(id);
+      if (
+        typeof parsed.location === 'string' &&
+        Object.prototype.hasOwnProperty.call(LOCATIONS, parsed.location)
+      ) {
+        this.location = parsed.location as LocationId;
+      }
       for (const [id, deployment] of Object.entries(parsed.deployments ?? {})) {
         if (!deployment) continue;
         this.deployments.set(id, {
@@ -154,6 +166,7 @@ export class Session {
       assembled: [...this.assembled],
       deployments: Object.fromEntries(this.deployments),
       bounties: [...this.claimedBounties],
+      location: this.location,
     };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -172,6 +185,13 @@ export class Session {
     this.money -= amount;
     this.save();
     return true;
+  }
+
+  /** 记录当前所在地点，刷新后能回到同一片星空下 */
+  setLocation(id: LocationId): void {
+    if (this.location === id) return;
+    this.location = id;
+    this.save();
   }
 
   own(id: string): void {

@@ -12,7 +12,7 @@ import { Soundscape } from './audio/soundscape';
 import { Player, EYE_HEIGHT } from './game/player';
 import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig, type World } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
-import { HOME_LOCATION, LOCATIONS, type LocationId } from './game/locations';
+import { LOCATIONS, type LocationId } from './game/locations';
 import {
   EYEPIECES,
   FINDER_FOV_DEG,
@@ -122,12 +122,14 @@ flashlight.spot.visible = false;
 camera.add(flashlight.group, flashlight.spot, flashlight.spot.target);
 scene.add(camera);
 
-// 两个观测点各建一套场地，旅行时直接切换
+const session = new Session();
+
+// 两个观测点各建一套场地，旅行时直接切换；所在地从存档恢复
 const worlds: Record<LocationId, World> = {
   lijiang: buildWorld('lijiang'),
   greenland: buildWorld('greenland'),
 };
-let currentLocation: LocationId = HOME_LOCATION;
+let currentLocation: LocationId = session.location;
 let world: World = worlds[currentLocation];
 
 scene.add(worlds.lijiang.group, worlds.greenland.group);
@@ -142,8 +144,6 @@ player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
 player.yaw = Math.PI;
 player.pitch = -0.08;
 player.setRectBounds(room.bounds);
-
-const session = new Session();
 
 /** 场地上的一台望远镜及其运行时状态 */
 interface Rig {
@@ -248,8 +248,8 @@ function defaultObservingTime(): Date {
 }
 
 const state = {
-  latitude: LOCATIONS[HOME_LOCATION].latitude,
-  longitude: LOCATIONS[HOME_LOCATION].longitude,
+  latitude: LOCATIONS[currentLocation].latitude,
+  longitude: LOCATIONS[currentLocation].longitude,
   time: defaultObservingTime(),
   eyepieceMm: 25,
   telescopeId: 'newton150',
@@ -999,6 +999,7 @@ function travelTo(id: LocationId): boolean {
   }
 
   packEquipmentForTravel();
+  session.setLocation(id);
   refreshWallet();
   closeLaptop();
   fadeEl.classList.add('on');
