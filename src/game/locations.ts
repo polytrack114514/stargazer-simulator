@@ -1,6 +1,6 @@
 /** 可去的观测地点。机票价格与坐标都放在这里，界面和场景共用。 */
 
-export type LocationId = 'sichuan' | 'greenland';
+export type LocationId = 'lijiang' | 'greenland';
 
 export interface LocationInfo {
   id: LocationId;
@@ -20,17 +20,17 @@ export interface LocationInfo {
 }
 
 export const LOCATIONS: Record<LocationId, LocationInfo> = {
-  sichuan: {
-    id: 'sichuan',
-    name: '稻城亚丁',
-    region: '四川',
-    latitude: 28.44,
-    longitude: 100.33,
-    altitudeM: 4411,
+  lijiang: {
+    id: 'lijiang',
+    name: '丽江高美古',
+    region: '云南',
+    latitude: 26.7,
+    longitude: 100.03,
+    altitudeM: 3190,
     travelCost: 13_000,
     aurora: false,
     description:
-      '海拔 4411 米的高原暗夜，空气干透，银河核心从南天升起。你的主场，装备都在这儿。',
+      '海拔 3190 米的社团老站点，空气干透，银河核心从南天升起。你的主场，装备都在这儿。',
   },
   greenland: {
     id: 'greenland',
@@ -47,7 +47,7 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
 };
 
 /** 家 / 起始地点 */
-export const HOME_LOCATION: LocationId = 'sichuan';
+export const HOME_LOCATION: LocationId = 'lijiang';
 
 export function locationLabel(id: LocationId): string {
   const info = LOCATIONS[id];

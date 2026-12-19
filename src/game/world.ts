@@ -42,7 +42,7 @@ export interface CameraRigView {
   rotation: number;
 }
 
-export type WorldTheme = 'sichuan' | 'greenland';
+export type WorldTheme = 'lijiang' | 'greenland';
 
 export interface World {
   group: THREE.Group;
@@ -486,7 +486,7 @@ export function createFlashlight(): { group: THREE.Group; spot: THREE.SpotLight 
 }
 
 /** 观测点：地面、望远镜、星图桌、社团公告板、观测笔记本。 */
-export function buildWorld(theme: WorldTheme = 'sichuan'): World {
+export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   const group = new THREE.Group();
   const greenland = theme === 'greenland';
 

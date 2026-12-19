@@ -391,7 +391,7 @@ export class Laptop {
         action.classList.add('done');
       } else {
         const affordable = this.session.money >= info.travelCost;
-        const homeward = info.id === 'sichuan';
+        const homeward = info.id === 'lijiang';
         action.textContent = affordable
           ? `${homeward ? '返回' : '飞往'} · ${money(info.travelCost)}`
           : `${money(info.travelCost)} · 余额不足`;

@@ -124,13 +124,13 @@ scene.add(camera);
 
 // 两个观测点各建一套场地，旅行时直接切换
 const worlds: Record<LocationId, World> = {
-  sichuan: buildWorld('sichuan'),
+  lijiang: buildWorld('lijiang'),
   greenland: buildWorld('greenland'),
 };
 let currentLocation: LocationId = HOME_LOCATION;
 let world: World = worlds[currentLocation];
 
-scene.add(worlds.sichuan.group, worlds.greenland.group);
+scene.add(worlds.lijiang.group, worlds.greenland.group);
 for (const id of Object.keys(worlds) as LocationId[]) worlds[id].group.visible = false;
 
 const room = buildRoom();
@@ -240,7 +240,7 @@ function packedSpecs(): TelescopeSpec[] {
 const fieldCase = { visible: false, x: 0, z: 0, rotation: 0 };
 
 /**
- * 默认观测时刻：当前时间（观测站在四川稻城亚丁，本机时钟为中国时区时即北京时间）。
+ * 默认观测时刻：当前时间（观测站在云南丽江高美古，本机时钟为中国时区时即北京时间）。
  * 星空按这一时刻实时推进，不再提供快进。
  */
 function defaultObservingTime(): Date {
