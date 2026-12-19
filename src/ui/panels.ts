@@ -76,7 +76,6 @@ export interface SettingsState {
   latitude: number;
   longitude: number;
   time: Date;
-  speed: number;
   eyepieceMm: number;
   /** 当前望远镜的显示信息 */
   telescopeName: string;
@@ -86,7 +85,6 @@ export interface SettingsState {
 
 export interface SettingsHandlers {
   onTimeChange(date: Date): void;
-  onSpeedChange(speed: number): void;
   onEyepieceChange(focalLengthMm: number): void;
   onResetLog(): void;
 }
@@ -130,33 +128,6 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
       if (!Number.isNaN(parsed.getTime())) handlers.onTimeChange(parsed);
     });
     time.append(timeInput);
-
-    const speeds = element('div', 'chip-row');
-    const speedOptions: Array<[string, number]> = [
-      ['暂停', 0],
-      ['实时', 1],
-      ['×60', 60],
-      ['×600', 600],
-    ];
-    const speedButtons: HTMLButtonElement[] = [];
-    const syncSpeed = (speed: number) => {
-      speedButtons.forEach((button, index) => {
-        button.classList.toggle('active', speedOptions[index][1] === speed);
-      });
-    };
-    for (const [label, speed] of speedOptions) {
-      const button = element('button', 'chip', label);
-      button.type = 'button';
-      button.addEventListener('click', () => {
-        handlers.onSpeedChange(speed);
-        syncSpeed(speed);
-        state.speed = speed;
-      });
-      speedButtons.push(button);
-      speeds.append(button);
-    }
-    syncSpeed(state.speed);
-    time.append(speeds);
 
     const nowButton = element('button', 'chip wide', '回到此刻');
     nowButton.type = 'button';

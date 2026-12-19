@@ -72,7 +72,6 @@ const photoTrailsEl = must<HTMLSpanElement>('photo-trails');
 const photoFillEl = must<HTMLDivElement>('photo-fill');
 const cameraStatusEl = must<HTMLDivElement>('camera-status');
 const cameraStatusText = must<HTMLSpanElement>('camera-status-text');
-const timeSpeedEl = must<HTMLSpanElement>('time-speed');
 const fadeEl = must<HTMLDivElement>('fade');
 const loaderEl = must<HTMLDivElement>('loader');
 
@@ -231,21 +230,17 @@ function packedSpecs(): TelescopeSpec[] {
 const fieldCase = { visible: false, x: 0, z: 0, rotation: 0 };
 
 /**
- * 默认观测时刻：七月的夏夜。这时银河最亮的一段（人马座方向）正挂在南天，
- * 是看起来最漂亮的一晚；想回到今天可以在设置里点「回到此刻」。
+ * 默认观测时刻：当前时间（观测站在云南，本机时钟为中国时区时即北京时间）。
+ * 星空按这一时刻实时推进，不再提供快进。
  */
 function defaultObservingTime(): Date {
-  const now = new Date();
-  const date = new Date(now.getFullYear(), 6, 20, 22, 30, 0);
-  if (date.getTime() < now.getTime()) date.setFullYear(now.getFullYear() + 1);
-  return date;
+  return new Date();
 }
 
 const state = {
   latitude: 26.7,
   longitude: 100.03,
   time: defaultObservingTime(),
-  speed: 1,
   eyepieceMm: 25,
   telescopeId: 'newton150',
   cameraId: 'stock',
@@ -279,9 +274,6 @@ const roomState = { opened: false };
 const NAKED_EYE_LIMIT = 6.8;
 /** 目镜里的星等上限，避免要求超出星表太多 */
 const MAX_SCOPE_LIMIT = 15.2;
-
-/** 时间流速档位 */
-const TIME_SPEEDS = [0, 1, 60, 600] as const;
 
 const LENSES = [
   { mm: 8, fov: 112, label: '8 mm 全天', seconds: 30 },
@@ -440,25 +432,6 @@ function updateDeepSkyContrast(): void {
     skyBrightness: glare,
     filter: filterActive(),
   });
-}
-
-function speedLabel(speed: number): string {
-  if (speed === 0) return '暂停';
-  if (speed === 1) return '实时';
-  return `${speed}×`;
-}
-
-function setTimeSpeed(speed: number): void {
-  state.speed = speed;
-  timeSpeedEl.textContent = speedLabel(speed);
-}
-
-function stepTimeSpeed(direction: number): void {
-  let index = TIME_SPEEDS.indexOf(state.speed as (typeof TIME_SPEEDS)[number]);
-  if (index < 0) index = 1;
-  index = Math.max(0, Math.min(TIME_SPEEDS.length - 1, index + direction));
-  setTimeSpeed(TIME_SPEEDS[index]);
-  toast(`时间流速：${speedLabel(state.speed)}`);
 }
 
 function toggleFilter(): void {
@@ -1454,10 +1427,6 @@ window.addEventListener('keydown', (event) => {
     toggleFilter();
   } else if (event.code === 'KeyR' && mode === 'scope') {
     recordObservation();
-  } else if (event.code === 'BracketLeft') {
-    stepTimeSpeed(-1);
-  } else if (event.code === 'BracketRight') {
-    stepTimeSpeed(1);
   } else if (event.code === 'KeyM') {
     toggleMute();
   } else if (event.code === 'Space' && mode === 'camera') {
@@ -1568,12 +1537,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
       case 'filter':
         toggleFilter();
         break;
-      case 'slower':
-        stepTimeSpeed(-1);
-        break;
-      case 'faster':
-        stepTimeSpeed(1);
-        break;
       case 'lens':
         applyLens(Number(button.dataset.lens ?? 0));
         break;
@@ -1655,7 +1618,6 @@ function openSettings(): void {
       latitude: state.latitude,
       longitude: state.longitude,
       time: state.time,
-      speed: state.speed,
       eyepieceMm: state.eyepieceMm,
       telescopeName: telescope.name,
       apertureMm: telescope.apertureMm,
@@ -1664,9 +1626,6 @@ function openSettings(): void {
     {
       onTimeChange(date): void {
         state.time = date;
-      },
-      onSpeedChange(speed): void {
-        setTimeSpeed(speed);
       },
       onEyepieceChange(focalLengthMm): void {
         state.eyepieceMm = focalLengthMm;
@@ -1715,9 +1674,8 @@ function animate(): void {
   }
   updateCameraStatus(dt);
 
-  if (state.speed > 0) {
-    state.time = new Date(state.time.getTime() + dt * state.speed * 1000);
-  }
+  // 时间按真实速度推进，观测点始终显示当前时刻
+  state.time = new Date(state.time.getTime() + dt * 1000);
 
   const jd = toJulianDate(state.time);
   if (sceneMode === 'field') {
@@ -1812,9 +1770,6 @@ function animate(): void {
     nearby = null;
   }
 
-  const label = speedLabel(state.speed);
-  if (timeSpeedEl.textContent !== label) timeSpeedEl.textContent = label;
-
   renderer.render(scene, camera);
 
   const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterActive()}`;
@@ -1861,7 +1816,6 @@ async function init(): Promise<void> {
 
   refreshMissionBanner();
   refreshWallet();
-  setTimeSpeed(state.speed);
   updateStartOverlay();
   syncTouchUi();
   animate();
