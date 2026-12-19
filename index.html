@@ -1,0 +1,1408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Stargazer Simulator · 天文爱好者模拟器</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #05070d;
+        --panel: rgba(16, 21, 31, 0.92);
+        --panel-border: rgba(255, 255, 255, 0.1);
+        --text: #e8ecf5;
+        --muted: #8e9aae;
+        --accent: #7fb2ff;
+        --good: #8fe3b4;
+        --warn: #ffc98a;
+        font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        overflow: hidden;
+      }
+
+      #scene {
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+
+      button {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.07);
+        border: 1px solid var(--panel-border);
+        border-radius: 7px;
+        padding: 7px 10px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: border-color 0.15s, background 0.15s;
+      }
+
+      button:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.3); }
+      button:disabled { opacity: 0.42; cursor: default; }
+
+      button.primary {
+        background: linear-gradient(180deg, #4f8ff0, #2f6fd6);
+        border-color: #7fb2ff;
+        color: #fff;
+        font-weight: 600;
+      }
+
+      kbd {
+        display: inline-block;
+        min-width: 20px;
+        padding: 1px 5px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.08);
+        font: inherit;
+        font-size: 11px;
+        text-align: center;
+      }
+
+      .muted { color: var(--muted); }
+
+      /* ---------------------------------------------------------- HUD */
+
+      #hud {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        z-index: 5;
+      }
+
+      #mission-banner {
+        margin-top: 18px;
+        padding: 7px 14px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 12px;
+        background: rgba(12, 17, 26, 0.72);
+        border: 1px solid var(--panel-border);
+        border-radius: 999px;
+        backdrop-filter: blur(10px);
+      }
+
+      #mission-banner .m-label {
+        color: var(--accent);
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
+      #wallet {
+        position: absolute;
+        top: 18px;
+        right: 18px;
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        background: rgba(12, 17, 26, 0.72);
+        border: 1px solid var(--panel-border);
+        border-radius: 999px;
+        color: var(--good);
+      }
+
+      #wallet .w-label {
+        font-size: 10px;
+        letter-spacing: 0.1em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+
+      #camera-status {
+        position: absolute;
+        top: 18px;
+        left: 18px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        background: rgba(12, 17, 26, 0.72);
+        border: 1px solid rgba(255, 120, 100, 0.3);
+        border-radius: 999px;
+        color: #ffb4a8;
+      }
+
+      #camera-status[hidden] { display: none; }
+
+      #camera-status .cs-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #ff4136;
+        box-shadow: 0 0 9px #ff4136;
+        animation: cs-pulse 1.3s ease-in-out infinite;
+      }
+
+      #camera-status.ready { color: #8fe3b4; border-color: rgba(143, 227, 180, 0.45); }
+      #camera-status.ready .cs-dot { background: #8fe3b4; box-shadow: 0 0 10px #8fe3b4; animation: none; }
+
+      @keyframes cs-pulse {
+        0%, 100% { opacity: 0.3; }
+        50% { opacity: 1; }
+      }
+
+      #prompt {
+        position: absolute;
+        bottom: 76px;
+        padding: 8px 14px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 13px;
+        background: rgba(12, 17, 26, 0.78);
+        border: 1px solid var(--panel-border);
+        border-radius: 8px;
+        backdrop-filter: blur(10px);
+      }
+
+      #prompt[hidden] { display: none; }
+
+      #toast {
+        position: absolute;
+        top: 30%;
+        max-width: 340px;
+        padding: 10px 16px;
+        font-size: 13px;
+        line-height: 1.5;
+        text-align: center;
+        background: rgba(18, 26, 40, 0.92);
+        border: 1px solid rgba(127, 178, 255, 0.4);
+        border-radius: 10px;
+        opacity: 0;
+        transform: translateY(-8px);
+        transition: opacity 0.25s, transform 0.25s;
+      }
+
+      #toast.show { opacity: 1; transform: translateY(0); }
+      #toast.good { border-color: rgba(143, 227, 180, 0.6); }
+
+      #crosshair {
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.35);
+      }
+
+      /* ------------------------------------------------------ 目镜模式 */
+
+      #scope {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .scope-vignette {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(78vmin, 780px);
+        aspect-ratio: 1 / 1;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        box-shadow:
+          0 0 0 100vmax #000,
+          inset 0 0 90px 30px rgba(0, 0, 0, 0.75),
+          inset 0 0 0 2px rgba(180, 210, 255, 0.12);
+      }
+
+      .scope-rim {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(78vmin, 780px);
+        aspect-ratio: 1 / 1;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        border: 22px solid #03050a;
+        box-shadow:
+          inset 0 0 0 2px rgba(150, 175, 210, 0.16),
+          inset 0 0 46px 16px rgba(0, 0, 0, 0.88),
+          0 0 0 2px rgba(130, 155, 190, 0.09);
+      }
+
+      .scope-crosshair {
+        position: absolute;
+        inset: 0;
+        transform: rotate(3.2deg);
+      }
+
+      .scope-crosshair span {
+        position: absolute;
+      }
+
+      .scope-crosshair .ch-h {
+        left: 50%;
+        top: 50%;
+        width: min(27vmin, 270px);
+        height: 1px;
+        transform: translate(-50%, -50%);
+        background: linear-gradient(
+          90deg,
+          rgba(255, 72, 58, 0.6) 0 41%,
+          transparent 41% 59%,
+          rgba(255, 72, 58, 0.6) 59% 100%
+        );
+      }
+
+      .scope-crosshair .ch-v {
+        left: 50%;
+        top: 50%;
+        width: 1px;
+        height: min(27vmin, 270px);
+        transform: translate(-50%, -50%);
+        background: linear-gradient(
+          180deg,
+          rgba(255, 72, 58, 0.6) 0 41%,
+          transparent 41% 59%,
+          rgba(255, 72, 58, 0.6) 59% 100%
+        );
+      }
+
+      .scope-bar {
+        position: absolute;
+        left: 50%;
+        bottom: 26px;
+        transform: translateX(-50%);
+        min-width: 340px;
+        padding: 10px 18px;
+        display: grid;
+        gap: 4px;
+        font-size: 12px;
+        background: rgba(8, 12, 20, 0.82);
+        border: 1px solid rgba(150, 180, 230, 0.22);
+        border-radius: 10px;
+        backdrop-filter: blur(8px);
+      }
+
+      .scope-bar .scope-line {
+        display: flex;
+        justify-content: space-between;
+        gap: 18px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #scope-title { font-weight: 600; }
+      #scope-mode { color: var(--accent); }
+      .scope-guide { color: var(--warn); }
+
+      .scope-help {
+        position: absolute;
+        left: 50%;
+        bottom: 6px;
+        transform: translateX(-50%);
+        font-size: 11px;
+        color: rgba(160, 175, 200, 0.7);
+        white-space: nowrap;
+      }
+
+      /* ------------------------------------------------------ 相机模式 */
+
+      #photo {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .photo-frame {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(78vw, 1060px);
+        aspect-ratio: 3 / 2;
+        transform: translate(-50%, -50%);
+        border: 1px solid rgba(176, 198, 228, 0.16);
+        box-shadow: 0 0 0 100vmax #000, inset 0 0 60px rgba(0, 0, 0, 0.55);
+      }
+
+      #photo.fisheye .photo-frame {
+        width: min(68vmin, 660px);
+        aspect-ratio: 1 / 1;
+        border-radius: 50%;
+        border-color: rgba(176, 198, 228, 0.1);
+      }
+
+      .pc {
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        border: 1px solid rgba(200, 220, 255, 0.45);
+      }
+
+      #photo.fisheye .pc { display: none; }
+      .pc.tl { left: 9px; top: 9px; border-right: none; border-bottom: none; }
+      .pc.tr { right: 9px; top: 9px; border-left: none; border-bottom: none; }
+      .pc.bl { left: 9px; bottom: 9px; border-right: none; border-top: none; }
+      .pc.br { right: 9px; bottom: 9px; border-left: none; border-top: none; }
+
+      .photo-bar {
+        position: absolute;
+        left: 50%;
+        bottom: 26px;
+        transform: translateX(-50%);
+        width: min(78vw, 460px);
+        padding: 10px 14px 12px;
+        display: grid;
+        gap: 6px;
+        font-size: 12px;
+        background: rgba(8, 12, 20, 0.82);
+        border: 1px solid rgba(150, 180, 230, 0.22);
+        border-radius: 10px;
+        backdrop-filter: blur(8px);
+      }
+
+      .photo-line {
+        display: flex;
+        justify-content: space-between;
+        gap: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #photo-lens { color: var(--accent); font-weight: 600; }
+
+      .photo-progress {
+        height: 3px;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.14);
+        overflow: hidden;
+      }
+
+      #photo-fill {
+        width: 0;
+        height: 100%;
+        background: linear-gradient(90deg, #7fb2ff, #b6d6ff);
+        transition: width 0.1s linear;
+      }
+
+      .photo-help {
+        position: absolute;
+        left: 50%;
+        bottom: 6px;
+        transform: translateX(-50%);
+        font-size: 11px;
+        color: rgba(160, 175, 200, 0.7);
+        white-space: nowrap;
+      }
+
+      #fade {
+        position: fixed;
+        inset: 0;
+        background: #000;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.4s ease;
+        z-index: 60;
+      }
+
+      #fade.on { opacity: 1; }
+
+      /* ------------------------------------------------------ 笔记本电脑 */
+
+      .laptop[hidden] { display: none; }
+
+      .laptop {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: rgba(3, 5, 9, 0.82);
+        backdrop-filter: blur(6px);
+      }
+
+      .laptop-frame {
+        width: min(980px, 100%);
+        height: min(640px, 100%);
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        background: #0a0f17;
+        border: 1px solid rgba(127, 178, 255, 0.28);
+        border-radius: 14px;
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.72), 0 0 0 10px rgba(18, 24, 34, 0.9);
+        overflow: hidden;
+      }
+
+      .laptop-bar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 14px;
+        background: #111a26;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .laptop-brand {
+        font-size: 10px;
+        letter-spacing: 0.22em;
+        color: var(--accent);
+      }
+
+      .laptop-money {
+        margin-left: auto;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--good);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .laptop-close {
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border-radius: 6px;
+        font-size: 15px;
+        line-height: 1;
+      }
+
+      .laptop-main {
+        display: grid;
+        grid-template-columns: 128px minmax(0, 1fr);
+        min-height: 0;
+      }
+
+      .laptop-dock {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 12px 10px;
+        background: #0c121b;
+        border-right: 1px solid rgba(255, 255, 255, 0.07);
+      }
+
+      .dock-button {
+        text-align: left;
+        padding: 9px 10px;
+        border-radius: 8px;
+        font-size: 12px;
+      }
+
+      .dock-button.active {
+        background: #1b2a40;
+        border-color: rgba(127, 178, 255, 0.5);
+        color: #d5e5ff;
+        font-weight: 600;
+      }
+
+      .laptop-content {
+        padding: 16px 18px 20px;
+        overflow-y: auto;
+        display: grid;
+        gap: 14px;
+        align-content: start;
+      }
+
+      .laptop-title { margin: 0; font-size: 15px; }
+
+      .laptop-note {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+
+      .laptop-empty {
+        margin: 0;
+        padding: 18px;
+        font-size: 12px;
+        color: var(--muted);
+        text-align: center;
+        border: 1px dashed var(--panel-border);
+        border-radius: 10px;
+      }
+
+      .shop-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+        gap: 10px;
+      }
+
+      .scope-card {
+        display: grid;
+        gap: 7px;
+        padding: 12px 13px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+      }
+
+      .scope-card.equipped {
+        border-color: rgba(127, 178, 255, 0.55);
+        background: rgba(127, 178, 255, 0.08);
+      }
+
+      .scope-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+      }
+
+      .scope-name { font-size: 13px; }
+      .scope-type { font-size: 10px; color: var(--muted); }
+
+      .scope-bundle {
+        font-size: 10px;
+        color: rgba(143, 227, 180, 0.8);
+        letter-spacing: 0.02em;
+      }
+
+      .scope-specs {
+        display: grid;
+        gap: 2px;
+        font-size: 11px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .scope-row { display: flex; justify-content: space-between; }
+      .scope-desc { margin: 0; font-size: 11px; line-height: 1.55; color: #9aa8bd; }
+      .scope-action { margin-top: 2px; padding: 7px 10px; font-size: 11px; }
+
+      .scope-action.buy {
+        background: linear-gradient(180deg, #4f8ff0, #2f6fd6);
+        border-color: #7fb2ff;
+        color: #fff;
+        font-weight: 600;
+      }
+
+      .post-list { display: grid; gap: 8px; }
+
+      .bounty-title {
+        margin: 2px 0 0;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        color: var(--accent);
+      }
+
+      .bounty-list { display: grid; gap: 8px; }
+
+      .bounty {
+        display: grid;
+        gap: 4px;
+        padding: 9px 11px;
+        background: linear-gradient(180deg, rgba(255, 196, 92, 0.09), rgba(255, 196, 92, 0.03));
+        border: 1px solid rgba(255, 196, 92, 0.28);
+        border-radius: 10px;
+      }
+
+      .bounty.done {
+        border-color: rgba(143, 227, 180, 0.32);
+        background: rgba(143, 227, 180, 0.06);
+      }
+
+      .bounty-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12px;
+      }
+
+      .bounty-reward {
+        color: #ffd27a;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .bounty-detail {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+
+      .bounty-status { font-size: 10px; color: rgba(255, 210, 122, 0.85); }
+      .bounty.done .bounty-status { color: var(--good); }
+
+      .post-row {
+        display: grid;
+        grid-template-columns: 64px minmax(0, 1fr) auto;
+        gap: 12px;
+        align-items: center;
+        padding: 8px 10px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+      }
+
+      .post-row.published { border-color: rgba(143, 227, 180, 0.35); }
+
+      .post-thumb {
+        width: 64px;
+        height: 82px;
+        border-radius: 3px;
+      }
+
+      .post-info { display: grid; gap: 3px; min-width: 0; }
+      .post-info strong { font-size: 13px; }
+      .post-meta { font-size: 11px; color: var(--muted); }
+      .post-action { font-size: 11px; padding: 6px 10px; white-space: nowrap; }
+      .post-action.done { color: var(--good); }
+
+      .post-action.buy,
+      .chip.buy {
+        background: linear-gradient(180deg, #2f8f66, #1f6b4b);
+        border-color: #57b98d;
+        color: #fff;
+        font-weight: 600;
+      }
+
+      /* ---------------------------------------------------------- 模态 */
+
+      #dialog[hidden] { display: none; }
+
+      #dialog {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: rgba(3, 5, 9, 0.66);
+        backdrop-filter: blur(3px);
+        z-index: 20;
+      }
+
+      .dialog-card {
+        width: min(680px, 100%);
+        max-height: min(84vh, 860px);
+        display: flex;
+        flex-direction: column;
+        background: var(--panel);
+        border: 1px solid var(--panel-border);
+        border-radius: 14px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+      }
+
+      .dialog-card header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--panel-border);
+      }
+
+      .dialog-card h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+
+      #dialog-close {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        font-size: 16px;
+        line-height: 1;
+      }
+
+      #dialog-body {
+        padding: 16px 18px 20px;
+        overflow-y: auto;
+        display: grid;
+        gap: 16px;
+      }
+
+      /* ------------------------------------------------------- 设置 */
+
+      .field-group { display: grid; gap: 8px; }
+
+      .field-group h3 {
+        margin: 0;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .field-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      .field-group label {
+        display: grid;
+        gap: 4px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .field-group input[type='number'],
+      .field-group input[type='datetime-local'] {
+        width: 100%;
+        padding: 7px 9px;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--panel-border);
+        border-radius: 6px;
+        font: inherit;
+        font-size: 12px;
+      }
+
+      .field-group input:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+
+      .chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chip.active { background: var(--accent); border-color: var(--accent); color: #08101f; font-weight: 600; }
+      .chip.wide { width: 100%; }
+      .chip.danger { color: #ffb4a8; border-color: rgba(255, 180, 168, 0.35); }
+
+      .readout-line {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* ------------------------------------------------------- 任务 */
+
+      .mission-list { display: grid; gap: 8px; }
+
+      .mission {
+        display: flex;
+        gap: 12px;
+        padding: 10px 12px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 9px;
+      }
+
+      .mission.done { border-color: rgba(143, 227, 180, 0.4); background: rgba(143, 227, 180, 0.07); }
+
+      .mission-check {
+        flex: 0 0 18px;
+        height: 18px;
+        display: grid;
+        place-items: center;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 50%;
+        font-size: 11px;
+        color: var(--good);
+      }
+
+      .mission.done .mission-check { border-color: var(--good); }
+
+      .mission-text strong { font-size: 13px; }
+      .mission-text p { margin: 3px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+      /* ------------------------------------------------------- 日志 */
+
+      .sketch-board {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 16px 14px;
+        padding: 18px 16px 22px;
+        background:
+          repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.02) 0 2px, transparent 2px 4px),
+          #6d4026;
+        border: 6px solid #4a2a17;
+        border-radius: 10px;
+        box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.5);
+      }
+
+      .sketch-card {
+        position: relative;
+        display: grid;
+        justify-items: center;
+        padding: 8px 6px 6px;
+        background: #e0d9c4;
+        border-radius: 2px;
+        box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
+      }
+
+      .sketch-pin {
+        position: absolute;
+        top: 3px;
+        left: 50%;
+        width: 7px;
+        height: 7px;
+        margin-left: -3.5px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 35% 30%, #ffd9a0, #8a5a2a);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+      }
+
+      .sketch-canvas { display: block; }
+
+      .sketch-note {
+        margin: 6px 0 0;
+        font-size: 10px;
+        line-height: 1.4;
+        color: #5c5240;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      .sketch-save {
+        margin-top: 6px;
+        padding: 4px 8px;
+        font-size: 10px;
+        color: #3d3528;
+        background: rgba(120, 100, 72, 0.16);
+        border-color: rgba(96, 82, 62, 0.35);
+      }
+
+      /* ------------------------------------------------------- 装配 */
+
+      .steps { display: grid; gap: 8px; }
+
+      .step {
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.03);
+      }
+
+      .step.done { border-color: rgba(143, 227, 180, 0.35); }
+
+      .step-head {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 11px 12px;
+        background: none;
+        border: none;
+        border-radius: 0;
+        text-align: left;
+        font-size: 13px;
+      }
+
+      .step-index {
+        flex: 0 0 20px;
+        height: 20px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: rgba(127, 178, 255, 0.15);
+        color: var(--accent);
+        font-size: 11px;
+      }
+
+      .step.done .step-index { background: rgba(143, 227, 180, 0.16); color: var(--good); }
+
+      .step-title { font-weight: 500; }
+      .step-status { margin-left: auto; font-size: 11px; color: var(--muted); }
+      .step.done .step-status { color: var(--good); }
+
+      .step-body { display: none; padding: 0 12px 14px; }
+      .step.open .step-body { display: grid; gap: 10px; }
+
+      .dialog-footer { display: flex; justify-content: flex-end; }
+      .dialog-footer button { min-width: 132px; padding: 9px 16px; }
+
+      /* 校准小游戏 */
+      .align { display: grid; justify-items: center; gap: 8px; }
+
+      .align-hint {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--muted);
+        text-align: center;
+      }
+
+      .align-canvas {
+        touch-action: none;
+        cursor: crosshair;
+        border-radius: 50%;
+      }
+
+      .align-readout {
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .align-readout.good { color: var(--good); }
+
+      /* 配重 */
+      .balance-view {
+        position: relative;
+        height: 76px;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at 50% 50%, rgba(60, 80, 110, 0.25), transparent 70%);
+        border-radius: 8px;
+      }
+
+      .balance-tube {
+        width: 190px;
+        height: 16px;
+        border-radius: 8px;
+        background: linear-gradient(180deg, #e6ecf7, #96a3b8);
+        box-shadow: 0 0 14px rgba(160, 190, 240, 0.25);
+        transition: transform 0.08s linear;
+      }
+
+      .balance-slider { width: 100%; accent-color: var(--accent); }
+
+      .balance-labels {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      /* ------------------------------------------------------- 星图 */
+
+      .chart-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 216px;
+        gap: 16px;
+        align-items: start;
+      }
+
+      .chart-canvas {
+        width: 100%;
+        max-width: 420px;
+        height: auto;
+        aspect-ratio: 1 / 1;
+        border-radius: 3px;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+      }
+
+      .target-list { display: grid; gap: 6px; }
+
+      .target-items {
+        display: grid;
+        gap: 6px;
+        max-height: 430px;
+        padding-right: 4px;
+        overflow-y: auto;
+      }
+
+      .target-list .chip-row { margin-bottom: 2px; }
+
+      .target-list .chip {
+        padding: 4px 8px;
+        font-size: 11px;
+        border-radius: 999px;
+      }
+
+      .target-list h3 {
+        margin: 0 0 2px;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .target {
+        display: grid;
+        gap: 2px;
+        padding: 8px 10px;
+        text-align: left;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 8px;
+      }
+
+      .target.active { border-color: var(--accent); background: rgba(127, 178, 255, 0.14); }
+      .target.below { opacity: 0.42; }
+      .target-name { font-size: 12px; }
+      .target-meta { font-size: 11px; color: var(--muted); }
+
+      @media (max-width: 620px) {
+        .chart-layout { grid-template-columns: 1fr; }
+        .chart-canvas { margin: 0 auto; }
+      }
+
+      /* ------------------------------------------------------- 加载 */
+
+      #loader {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 16px;
+        background: radial-gradient(circle at 50% 42%, #0d1726 0%, #050910 58%, #02040a 100%);
+        transition: opacity 0.55s ease, visibility 0.55s ease;
+      }
+
+      #loader.done {
+        opacity: 0;
+        visibility: hidden;
+      }
+
+      .loader-ring {
+        width: 54px;
+        height: 54px;
+        border-radius: 50%;
+        border: 2px solid rgba(127, 178, 255, 0.16);
+        border-top-color: #9ec3ff;
+        border-right-color: rgba(158, 195, 255, 0.45);
+        box-shadow: 0 0 26px rgba(127, 178, 255, 0.28);
+        animation: loader-spin 1.05s linear infinite;
+      }
+
+      @keyframes loader-spin {
+        to { transform: rotate(360deg); }
+      }
+
+      .loader-title {
+        margin: 0;
+        font-size: 14px;
+        letter-spacing: 0.3em;
+        text-indent: 0.3em;
+        color: #cfe0ff;
+        animation: loader-breathe 2.4s ease-in-out infinite;
+      }
+
+      .loader-sub {
+        margin: 0;
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        color: rgba(150, 170, 200, 0.7);
+      }
+
+      @keyframes loader-breathe {
+        0%, 100% { opacity: 0.65; }
+        50% { opacity: 1; }
+      }
+
+      /* ------------------------------------------------------- 起始 */
+
+      #start[hidden] { display: none; }
+
+      #start {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: radial-gradient(circle at 50% 40%, rgba(16, 26, 44, 0.72), rgba(3, 5, 9, 0.92));
+        backdrop-filter: blur(6px);
+        z-index: 10;
+      }
+
+      .start-card {
+        width: min(420px, 100%);
+        padding: 26px 26px 22px;
+        display: grid;
+        gap: 14px;
+        text-align: center;
+        background: rgba(14, 19, 28, 0.9);
+        border: 1px solid var(--panel-border);
+        border-radius: 16px;
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+      }
+
+      .start-card h1 {
+        margin: 0;
+        font-size: 20px;
+        letter-spacing: 0.02em;
+      }
+
+      .start-card .sub {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      #resume { padding: 11px 16px; font-size: 13px; }
+
+      .start-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+      }
+
+      .keys {
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 5px;
+        list-style: none;
+        font-size: 11px;
+        color: var(--muted);
+        text-align: left;
+      }
+
+      /* --------------------------------------------------- 触屏操作 */
+
+      #touch-ui { display: none; }
+      body.touch #touch-ui { display: block; }
+
+      #touch-ui {
+        position: fixed;
+        inset: 0;
+        z-index: 6;
+        pointer-events: none;
+      }
+
+      #joystick {
+        position: absolute;
+        left: max(16px, env(safe-area-inset-left));
+        bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px));
+        width: 118px;
+        height: 118px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 50% 45%, rgba(22, 34, 52, 0.6), rgba(8, 12, 20, 0.42));
+        border: 1px solid rgba(127, 178, 255, 0.3);
+        box-shadow: inset 0 0 22px rgba(127, 178, 255, 0.08);
+        pointer-events: auto;
+        touch-action: none;
+        backdrop-filter: blur(6px);
+      }
+
+      #joystick-knob {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 50px;
+        height: 50px;
+        margin: -25px 0 0 -25px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 36% 30%, rgba(198, 220, 255, 0.9), rgba(84, 126, 188, 0.55));
+        box-shadow: 0 0 16px rgba(127, 178, 255, 0.35);
+        will-change: transform;
+      }
+
+      #touch-actions {
+        position: absolute;
+        right: max(14px, env(safe-area-inset-right));
+        bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px));
+        display: grid;
+        gap: 8px;
+        justify-items: end;
+      }
+
+      .touch-row { display: flex; gap: 8px; pointer-events: auto; }
+
+      #touch-actions button {
+        min-width: 54px;
+        height: 44px;
+        padding: 0 10px;
+        border-radius: 12px;
+        background: rgba(14, 21, 33, 0.8);
+        border: 1px solid rgba(127, 178, 255, 0.28);
+        color: var(--text);
+        font-size: 12px;
+        backdrop-filter: blur(8px);
+        touch-action: manipulation;
+      }
+
+      #touch-actions button.primary {
+        background: rgba(127, 178, 255, 0.24);
+        border-color: rgba(127, 178, 255, 0.58);
+        color: #eaf2ff;
+        font-weight: 600;
+      }
+
+      #touch-actions button.active {
+        border-color: var(--accent);
+        background: rgba(127, 178, 255, 0.3);
+      }
+
+      #touch-interact { min-width: 92px; font-size: 13px; }
+
+      body[data-mode="walk"] .touch-scope,
+      body[data-mode="walk"] .touch-camera { display: none; }
+
+      body[data-mode="scope"] .touch-walk,
+      body[data-mode="scope"] .touch-camera { display: none; }
+
+      body[data-mode="camera"] .touch-walk,
+      body[data-mode="camera"] .touch-scope { display: none; }
+
+      body[data-mode="scope"] #joystick,
+      body[data-mode="camera"] #joystick { display: none; }
+
+      body.touch #prompt {
+        top: calc(env(safe-area-inset-top) + 98px);
+        bottom: auto;
+        max-width: calc(100% - 32px);
+      }
+
+      body.touch #prompt kbd { display: none; }
+
+      body.touch .scope-help,
+      body.touch .photo-help { display: none; }
+
+      body.touch .keys.touch-hide { display: none; }
+
+      .keys.touch-only { display: none; }
+      body.touch .keys.touch-only { display: grid; }
+
+      @media (max-width: 620px) {
+        #mission-banner {
+          margin-top: 10px;
+          max-width: calc(100% - 132px);
+          font-size: 11px;
+          padding: 6px 10px;
+        }
+        #wallet { top: 10px; right: 10px; padding: 5px 10px; font-size: 11px; }
+        #camera-status { top: 50px; left: 10px; font-size: 11px; }
+        #dialog { padding: 10px; }
+        .dialog-card { max-height: calc(100dvh - 20px); }
+        #toast { max-width: calc(100% - 40px); }
+        .start-card { padding: 20px 18px 18px; max-height: calc(100dvh - 24px); overflow-y: auto; }
+      }
+    </style>
+    <script type="module" crossorigin src="./assets/index-BY1hsKjG.js"></script>
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <div id="loader">
+      <div class="loader-ring"></div>
+      <p class="loader-title">正在架设望远镜</p>
+      <p class="loader-sub">加载星表 · 校准极轴 · 等天黑</p>
+    </div>
+
+    <div id="hud">
+      <div id="mission-banner">
+        <span class="m-label">任务</span>
+        <span id="mission-text">在公告板查看今晚的观测清单</span>
+      </div>
+      <div id="wallet"><span class="w-label">余额</span><span id="wallet-value">¥ 0</span></div>
+      <div id="camera-status" hidden>
+        <span class="cs-dot"></span>
+        <span id="camera-status-text">相机曝光中</span>
+      </div>
+      <div id="crosshair"></div>
+      <div id="toast"></div>
+      <div id="prompt" hidden><kbd>E</kbd><span id="prompt-text"></span></div>
+    </div>
+
+    <div id="scope" hidden>
+      <div class="scope-vignette"></div>
+      <div class="scope-rim"></div>
+      <div class="scope-crosshair">
+        <span class="ch-h"></span>
+        <span class="ch-v"></span>
+      </div>
+      <div class="scope-bar">
+        <div class="scope-line"><span id="scope-mode">主镜</span><span id="scope-title">自由观测</span></div>
+        <div class="scope-line muted"><span id="scope-distance">—</span><span id="scope-meta">—</span></div>
+        <div class="scope-line"><span id="scope-guide" class="scope-guide">—</span></div>
+      </div>
+      <div class="scope-help">拖动鼠标转动镜筒 · F 切换寻星镜 · G 滤镜 · R 记录本次观测 · E 退出目镜</div>
+    </div>
+
+    <div id="photo" hidden>
+      <div class="photo-frame">
+        <span class="pc tl"></span>
+        <span class="pc tr"></span>
+        <span class="pc bl"></span>
+        <span class="pc br"></span>
+      </div>
+      <div class="photo-bar">
+        <div class="photo-line">
+          <span id="photo-lens">50 mm</span>
+          <span id="photo-exif" class="muted">f/2.8 · ISO 1600</span>
+        </div>
+        <div class="photo-line">
+          <span id="photo-status">按 空格 开始曝光</span>
+          <span id="photo-trails" class="muted"></span>
+        </div>
+        <div class="photo-progress"><div id="photo-fill"></div></div>
+      </div>
+      <div class="photo-help">拖动鼠标取景 · 1–4 换镜头 · 空格 开始长曝光 · E 退出（曝光会继续）</div>
+    </div>
+
+    <div id="touch-ui">
+      <div id="joystick"><div id="joystick-knob"></div></div>
+      <div id="touch-actions">
+        <div class="touch-row touch-walk">
+          <button type="button" data-touch="laptop">电脑</button>
+          <button type="button" data-touch="light">手电</button>
+          <button type="button" data-touch="case">铝箱</button>
+        </div>
+        <div class="touch-row touch-scope">
+          <button type="button" data-touch="finder">寻星镜</button>
+          <button type="button" data-touch="filter">滤镜</button>
+          <button type="button" data-touch="record">记录</button>
+        </div>
+        <div class="touch-row touch-camera">
+          <button type="button" data-touch="lens" data-lens="0">8mm</button>
+          <button type="button" data-touch="lens" data-lens="1">25mm</button>
+          <button type="button" data-touch="lens" data-lens="2">50mm</button>
+          <button type="button" data-touch="lens" data-lens="3">85mm</button>
+        </div>
+        <div class="touch-row">
+          <button type="button" id="touch-interact" data-touch="interact" class="primary">互动</button>
+          <button type="button" data-touch="menu">菜单</button>
+        </div>
+        <div class="touch-row touch-camera">
+          <button type="button" id="touch-shutter" data-touch="shutter" class="primary">开始曝光</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="dialog" hidden>
+      <div class="dialog-card">
+        <header>
+          <h2 id="dialog-title">标题</h2>
+          <button id="dialog-close" type="button" aria-label="关闭">×</button>
+        </header>
+        <div id="dialog-body"></div>
+      </div>
+    </div>
+
+    <div id="fade"></div>
+
+    <div id="start">
+      <div class="start-card">
+        <h1>Stargazer Simulator</h1>
+        <p class="sub" id="start-sub">天文爱好者模拟器 · 云南丽江高美古观测点 · 当前北京时间实时星空</p>
+        <button id="resume" class="primary" type="button">进入观测点</button>
+        <div class="start-grid">
+          <button type="button" data-panel="settings">观测设置</button>
+          <button type="button" data-panel="missions">社团任务</button>
+          <button type="button" data-panel="log">观测日志</button>
+        </div>
+        <ul class="keys touch-hide">
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 走动　<kbd>Shift</kbd> 快走</li>
+          <li><kbd>E</kbd> 交互 / 进出目镜　<kbd>Esc</kbd> 松开鼠标</li>
+          <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标　<kbd>G</kbd> 星云滤镜</li>
+          <li><kbd>M</kbd> 环境音静音</li>
+          <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 手电筒</li>
+          <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>
+          <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
+        </ul>
+        <ul class="keys touch-only">
+          <li>左下摇杆走动，拖动屏幕转头 / 转镜筒</li>
+          <li>右下「互动」：装配、取三脚架、进出目镜</li>
+          <li>「铝箱」「手电」「电脑」在步行时使用</li>
+          <li>目镜里用「寻星镜」「滤镜」「记录」，相机里用快门和镜头</li>
+        </ul>
+      </div>
+    </div>
+
+  </body>
+</html>
