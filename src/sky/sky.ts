@@ -23,6 +23,7 @@ const VERTEX_SHADER = /* glsl */ `
 
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vHorizon;
 
   void main() {
     float t = clamp((uLimitMagnitude - aMag) / 6.5, 0.0, 1.0);
@@ -35,6 +36,7 @@ const VERTEX_SHADER = /* glsl */ `
     vec4 world = modelMatrix * vec4(position, 1.0);
     float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
     float horizonFade = smoothstep(-0.01, 0.05, altitude);
+    vHorizon = 1.0 - smoothstep(0.0, 0.24, altitude);
     vAlpha = brightness * twinkle * horizonFade;
     vColor = aColor;
 
@@ -48,6 +50,7 @@ const VERTEX_SHADER = /* glsl */ `
 const FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vHorizon;
 
   void main() {
     vec2 offset = gl_PointCoord - 0.5;
@@ -62,10 +65,12 @@ const FRAGMENT_SHADER = /* glsl */ `
     float spikeV = exp(-abs(offset.x) * 26.0) * exp(-abs(offset.y) * 4.0);
     float spikes = (spikeH + spikeV) * pow(vAlpha, 2.5) * 0.6;
 
-    float alpha = clamp(core + halo * halo * 0.3 + spikes, 0.0, 1.0) * vAlpha;
+    // 靠近地平线的星被更厚的大气消光并偏红
+    vec3 tinted = mix(vColor, vec3(1.0, 0.62, 0.42), vHorizon * 0.45);
+    float alpha = clamp(core + halo * halo * 0.3 + spikes, 0.0, 1.0) * vAlpha * (1.0 - 0.18 * vHorizon);
     if (alpha < 0.004) discard;
 
-    gl_FragColor = vec4(vColor * alpha, alpha);
+    gl_FragColor = vec4(tinted * alpha, alpha);
   }
 `;
 
@@ -161,6 +166,61 @@ function makeHorizonGlowTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** 银道坐标里的亮星云团（银经 l、银纬 b、角宽、强度）：人马座、盾牌、天鹰、天鹅等 */
+const STAR_CLOUDS: ReadonlyArray<{ l: number; b: number; spread: number; strength: number }> = [
+  { l: 0, b: 0, spread: 0.17, strength: 1.45 },
+  { l: 0.42, b: -0.04, spread: 0.13, strength: 0.75 },
+  { l: 0.85, b: 0.02, spread: 0.13, strength: 0.6 },
+  { l: 1.25, b: 0.03, spread: 0.12, strength: 0.65 },
+  { l: 1.95, b: 0.02, spread: 0.16, strength: 0.85 },
+  { l: 2.6, b: 0.05, spread: 0.15, strength: 0.45 },
+  { l: 4.85, b: -0.02, spread: 0.14, strength: 0.5 },
+  { l: 5.55, b: 0.02, spread: 0.15, strength: 0.55 },
+];
+
+/** 大裂谷等暗尘带：沿着银道面把银河切开 */
+const DARK_RIFTS: ReadonlyArray<{
+  l: number;
+  b: number;
+  spreadL: number;
+  spreadB: number;
+  strength: number;
+}> = [
+  { l: 0.18, b: 0.015, spreadL: 0.3, spreadB: 0.04, strength: 0.78 },
+  { l: 0.78, b: -0.02, spreadL: 0.3, spreadB: 0.035, strength: 0.62 },
+  { l: 1.45, b: 0.015, spreadL: 0.32, spreadB: 0.035, strength: 0.68 },
+  { l: 2.15, b: 0.02, spreadL: 0.3, spreadB: 0.036, strength: 0.72 },
+  { l: 5.6, b: -0.015, spreadL: 0.36, spreadB: 0.032, strength: 0.48 },
+];
+
+function wrapLongitude(delta: number): number {
+  if (delta > Math.PI) return delta - Math.PI * 2;
+  if (delta < -Math.PI) return delta + Math.PI * 2;
+  return delta;
+}
+
+/** 银河里亮星云团的密度，0 附近是银心 */
+function starCloudDensity(longitude: number, latitude: number): number {
+  let sum = 0;
+  for (const cloud of STAR_CLOUDS) {
+    const dl = wrapLongitude(longitude - cloud.l);
+    const db = latitude - cloud.b;
+    sum += cloud.strength * Math.exp(-(dl * dl + db * db) / (2 * cloud.spread * cloud.spread));
+  }
+  return sum;
+}
+
+/** 暗尘带遮挡系数：0 全黑，1 无遮挡 */
+function darkRiftFactor(longitude: number, latitude: number): number {
+  let factor = 1;
+  for (const rift of DARK_RIFTS) {
+    const dl = wrapLongitude(longitude - rift.l) / rift.spreadL;
+    const db = (latitude - rift.b) / rift.spreadB;
+    factor *= 1 - rift.strength * Math.exp(-(dl * dl + db * db) * 0.5);
+  }
+  return Math.max(0, factor);
+}
+
 /** 银河的弥散底光：核心亮团、宽窄两层光带和几道暗尘带。 */
 function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
   const width = 1024;
@@ -194,14 +254,16 @@ function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
       // 人马座方向的银心亮团
       const bulge = Math.exp(-(offset * offset) / (2 * 0.075 * 0.075)) * core * 1.35;
 
-      // 沿银经的云团，让光带一坨一坨地亮
-      const clouds =
+      // 沿银经的星云团块：用真实星云团的位置叠加，再带一点细碎起伏
+      const cloudDensity = starCloudDensity(longitude, latitude);
+      const cloudBoost = 0.5 + 0.58 * Math.min(2.5, cloudDensity);
+      const fine =
         0.55 +
         0.28 * Math.sin(longitude * 4.3 + 1.1) * Math.sin(longitude * 7.7 + 2.3) +
         0.17 * Math.sin(longitude * 13.1 + 0.4);
 
-      let intensity = (narrow * 0.6 + wide + bulge) * (0.55 + 0.45 * clouds);
-      intensity *= 0.55 + 0.45 * towardsCenter;
+      let intensity = (narrow * 0.6 + wide + bulge) * cloudBoost * (0.55 + 0.45 * fine);
+      intensity *= 0.5 + 0.5 * towardsCenter;
 
       // 高处的丝状结构：很轻的一层，让光带不是完全平滑的色块
       const grain =
@@ -209,11 +271,12 @@ function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
         Math.sin(longitude * 19 - latitude * 33 + 1.9);
       intensity *= 0.9 + 0.1 * grain;
 
-      // 两道暗尘带：靠中心的一道窄而黑，外侧一道宽而淡
+      // 两道暗尘带：大裂谷 + 外侧一条更淡的暗带
+      intensity *= darkRiftFactor(longitude, latitude);
       const lane1 = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
       const lane2 = 0.035 + 0.055 * Math.sin(longitude * 2 + 2.4);
-      intensity *= 1 - 0.68 * Math.exp(-Math.pow((offset - lane1) / 0.024, 2));
-      intensity *= 1 - 0.3 * Math.exp(-Math.pow((offset - lane2) / 0.04, 2));
+      intensity *= 1 - 0.55 * Math.exp(-Math.pow((offset - lane1) / 0.024, 2));
+      intensity *= 1 - 0.28 * Math.exp(-Math.pow((offset - lane2) / 0.04, 2));
 
       const alpha = Math.max(0, Math.min(1, intensity)) * 0.7;
       const index = (y * width + x) * 4;
@@ -283,11 +346,12 @@ export function buildMilkyWayPoints(): THREE.Points {
     // 外侧一条更淡的暗带
     const outerLane = 0.035 + 0.055 * Math.sin(longitude * 2 + 2.4);
     if (Math.abs(latitude - outerLane) < 0.012 && random() < 0.55) continue;
+    // 大裂谷等暗尘带按位置遮挡
+    if (random() > 0.12 + 0.88 * darkRiftFactor(longitude, latitude)) continue;
 
-    // 沿银经的星云团块：两套不同尺度的明暗，叠出层次
-    const cloud = 0.5 + 0.5 * Math.sin(longitude * 2 + 1.1) * Math.sin(longitude * 5 + 2.3);
-    const knot = 0.5 + 0.5 * Math.sin(longitude * 9 + 0.7);
-    const accept = 0.2 + 0.42 * cloud + 0.18 * knot + 0.55 * core;
+    // 沿银经的星云团块：用真实星云团的位置，让光带一坨一坨地亮
+    const cloudDensity = starCloudDensity(longitude, latitude);
+    const accept = 0.16 + 0.5 * Math.min(1.4, cloudDensity) + 0.35 * core;
     if (random() > accept) continue;
 
     const cosLat = Math.cos(latitude);
@@ -298,7 +362,8 @@ export function buildMilkyWayPoints(): THREE.Points {
     positions[index + 2] = Math.sin(latitude) * radius;
 
     const warm = Math.max(0, towardsCenter);
-    const brightness = (0.16 + 0.84 * Math.pow(random(), 1.9)) * (0.62 + 0.38 * cloud);
+    const brightness =
+      (0.16 + 0.84 * Math.pow(random(), 1.9)) * (0.55 + 0.45 * Math.min(1, cloudDensity));
     colors[index] = (0.88 + 0.12 * warm) * brightness;
     colors[index + 1] = (0.9 + 0.06 * warm) * brightness;
     colors[index + 2] = (1.0 - 0.22 * warm) * brightness;
@@ -354,10 +419,10 @@ function buildMilkyWayClouds(): THREE.Points {
     // 避开暗尘带，别让团块长在缝里
     const lane = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
     if (Math.abs(latitude - lane) < 0.028) continue;
+    if (random() > 0.1 + 0.9 * darkRiftFactor(longitude, latitude)) continue;
 
-    const cloud = 0.5 + 0.5 * Math.sin(longitude * 2 + 1.1) * Math.sin(longitude * 5 + 2.3);
-    const knot = 0.5 + 0.5 * Math.sin(longitude * 9 + 0.7);
-    const accept = 0.2 + 0.5 * cloud + 0.25 * knot + 0.6 * core;
+    const cloudDensity = starCloudDensity(longitude, latitude);
+    const accept = 0.12 + 0.58 * Math.min(1.5, cloudDensity) + 0.55 * core;
     if (random() > accept) continue;
 
     const cosLat = Math.cos(latitude);
@@ -368,7 +433,8 @@ function buildMilkyWayClouds(): THREE.Points {
     positions[index + 2] = Math.sin(latitude) * radius;
 
     const warm = Math.max(0, towardsCenter);
-    const brightness = (0.3 + 0.7 * Math.pow(random(), 1.5)) * (0.65 + 0.35 * cloud);
+    const brightness =
+      (0.3 + 0.7 * Math.pow(random(), 1.5)) * (0.55 + 0.45 * Math.min(1, cloudDensity));
     colors[index] = (0.9 + 0.1 * warm) * brightness;
     colors[index + 1] = (0.92 + 0.04 * warm) * brightness;
     colors[index + 2] = (1.0 - 0.2 * warm) * brightness;
@@ -410,6 +476,7 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
 
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vHorizon;
 
   void main() {
     // 贴着极限星等的星刚刚能看见，低于极限越多越亮
@@ -419,6 +486,7 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
     vec4 world = modelMatrix * vec4(position, 1.0);
     float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
     float horizonFade = smoothstep(-0.04, 0.16, altitude);
+    vHorizon = 1.0 - smoothstep(0.0, 0.24, altitude);
 
     // 暗星闪烁更明显，越靠近地平线抖得越厉害
     float low = 1.0 - smoothstep(0.02, 0.5, altitude);

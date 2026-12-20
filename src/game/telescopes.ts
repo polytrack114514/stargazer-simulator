@@ -245,76 +245,106 @@ export function buildTelescopeModel(spec: TelescopeSpec): {
   };
 
   if (spec.type === 'dob') {
-    // 道布森：圆形转盘 + 摇架（两侧板 + 前后板）+ 镜筒两侧的高度轴承
+    // 道布森：方形底盘 + 转盘 + 摇架箱；摇架两侧板顶部有半圆缺口，托住镜筒两侧的高度轴承
     const mount = new THREE.Group();
     const boardWood = new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 0.86 });
     const edgeWood = new THREE.MeshStandardMaterial({ color: 0x48301c, roughness: 0.9 });
 
-    // 三个橡胶脚垫
-    for (let i = 0; i < 3; i += 1) {
-      const angle = (i / 3) * Math.PI * 2 + Math.PI / 6;
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.035, 12), rubber);
-      foot.position.set(Math.cos(angle) * 0.32, 0.0175, Math.sin(angle) * 0.32);
-      mount.add(foot);
+    // 四个橡胶脚垫
+    for (const sx of [-0.26, 0.26]) {
+      for (const sz of [-0.26, 0.26]) {
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.04, 12), rubber);
+        foot.position.set(sx, 0.02, sz);
+        mount.add(foot);
+      }
     }
-    // 圆形转盘底座
-    const turntable = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.46, 0.055, 36), boardWood);
-    turntable.position.y = 0.0625;
+    // 方形底盘
+    const groundBoard = box(0.66, 0.05, 0.66, boardWood);
+    groundBoard.position.y = 0.065;
+    mount.add(groundBoard);
+    const groundTrim = box(0.68, 0.015, 0.68, edgeWood);
+    groundTrim.position.y = 0.045;
+    mount.add(groundTrim);
+    // 转盘
+    const turntable = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 40), edgeWood);
+    turntable.position.y = 0.105;
     mount.add(turntable);
-    const turntableRim = new THREE.Mesh(new THREE.CylinderGeometry(0.455, 0.455, 0.02, 36), edgeWood);
-    turntableRim.position.y = 0.085;
-    mount.add(turntableRim);
 
     // 摇架底板
-    const rockerBottom = box(0.6, 0.04, 0.62, boardWood);
-    rockerBottom.position.y = 0.11;
+    const rockerBottom = box(0.58, 0.035, 0.62, boardWood);
+    rockerBottom.position.y = 0.1375;
     mount.add(rockerBottom);
+    const centerBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.02, 16), accent);
+    centerBolt.position.y = 0.165;
+    mount.add(centerBolt);
 
-    // 两侧摇架板（托住高度轴承）
-    for (const sx of [-0.3, 0.3]) {
-      const side = box(0.055, 0.49, 0.6, boardWood);
-      side.position.set(sx, 0.355, 0);
+    // 两侧摇架板：顶部挖出半径 0.22 的半圆缺口，正好托住高度轴承
+    const panelShape = new THREE.Shape();
+    const panelHalf = 0.3;
+    const panelHeight = 0.42;
+    const notchRadius = 0.22;
+    panelShape.moveTo(-panelHalf, 0);
+    panelShape.lineTo(panelHalf, 0);
+    panelShape.lineTo(panelHalf, panelHeight);
+    panelShape.lineTo(notchRadius, panelHeight);
+    panelShape.absarc(0, panelHeight, notchRadius, 0, Math.PI, true);
+    panelShape.lineTo(-panelHalf, panelHeight);
+    panelShape.closePath();
+
+    const panelGeometry = new THREE.ExtrudeGeometry(panelShape, {
+      depth: 0.045,
+      bevelEnabled: false,
+      curveSegments: 28,
+    });
+    panelGeometry.rotateY(Math.PI / 2);
+    panelGeometry.translate(-0.0225, 0, 0);
+
+    for (const sx of [-0.29, 0.29]) {
+      const side = new THREE.Mesh(panelGeometry, boardWood);
+      side.position.set(sx, 0.155, 0);
       mount.add(side);
-      const topTrim = box(0.07, 0.025, 0.62, edgeWood);
-      topTrim.position.set(sx, 0.6, 0);
-      mount.add(topTrim);
-      // 侧板外侧的金属提手
+      // 侧板外侧的提手与高度轴锁紧旋钮
       const handle = box(0.02, 0.035, 0.16, metal);
-      handle.position.set(sx + Math.sign(sx) * 0.045, 0.4, 0);
+      handle.position.set(sx + Math.sign(sx) * 0.045, 0.42, 0);
       mount.add(handle);
+      const tension = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 16), darkMetal);
+      tension.rotation.z = Math.PI / 2;
+      tension.position.set(sx + Math.sign(sx) * 0.04, 0.575, 0);
+      mount.add(tension);
+      const tensionCap = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.02, 12), accent);
+      tensionCap.rotation.z = Math.PI / 2;
+      tensionCap.position.set(sx + Math.sign(sx) * 0.065, 0.575, 0);
+      mount.add(tensionCap);
     }
-    // 前后连接板
-    for (const sz of [-0.28, 0.28]) {
-      const panel = box(0.55, 0.32, 0.045, boardWood);
-      panel.position.set(0, 0.27, sz);
+    // 前后连接板（比侧板矮，镜筒悬在摇架上方）
+    for (const sz of [-0.29, 0.29]) {
+      const panel = box(0.535, 0.2, 0.04, boardWood);
+      panel.position.set(0, 0.255, sz);
       mount.add(panel);
     }
-    // 转盘中心螺栓
-    const centerBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.025, 16), accent);
-    centerBolt.position.y = 0.13;
-    mount.add(centerBolt);
     group.add(mount);
 
-    const tubeY = 0.83;
+    // 镜筒中心正好落在摇架缺口圆心
+    const tubeY = 0.575;
     const tube = new THREE.Group();
     const barrel = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 32), tubeMaterial);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, tubeY, 0);
     tube.add(barrel);
 
-    // 两侧高度轴承（木盘 + 包边 + 金属轴心）
+    // 镜筒两侧的高度轴承：木质大圆盘，正好嵌进摇架的半圆缺口
     for (const sx of [-(radius + 0.075), radius + 0.075]) {
-      const bearing = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.05, 28), boardWood);
+      const bearing = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.045, 32), boardWood);
       bearing.rotation.z = Math.PI / 2;
       bearing.position.set(sx, tubeY, 0);
       tube.add(bearing);
-      const bearingRim = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.012, 8, 28), edgeWood);
-      bearingRim.rotation.y = Math.PI / 2;
-      bearingRim.position.set(sx + Math.sign(sx) * 0.027, tubeY, 0);
-      tube.add(bearingRim);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.065, 16), accent);
+      const bearingRing = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.01, 8, 32), edgeWood);
+      bearingRing.rotation.y = Math.PI / 2;
+      bearingRing.position.set(sx + Math.sign(sx) * 0.0225, tubeY, 0);
+      tube.add(bearingRing);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.02, 16), accent);
       hub.rotation.z = Math.PI / 2;
-      hub.position.set(sx + Math.sign(sx) * 0.01, tubeY, 0);
+      hub.position.set(sx + Math.sign(sx) * 0.0225, tubeY, 0);
       tube.add(hub);
     }
 
