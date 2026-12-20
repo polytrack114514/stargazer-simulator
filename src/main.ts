@@ -677,7 +677,7 @@ function gotoTarget(): void {
   if (!target) return;
   const info = targetDirection(target);
   if (!info) {
-    toast(`${target.name} 现在在地平线下，换个时间再来`);
+    toast(`${target.name} 现在在地平线下，等它升起来再来`);
     return;
   }
   const mount = activeRig?.mount;
@@ -2360,12 +2360,6 @@ function openSettings(): void {
       focalLengthMm: telescope.focalLengthMm,
     },
     {
-      onTimeChange(date): void {
-        state.time = date;
-        refreshSkyInfo();
-        applySkyLimit();
-        updateDeepSkyContrast();
-      },
       onEyepieceChange(focalLengthMm): void {
         state.eyepieceMm = focalLengthMm;
       },

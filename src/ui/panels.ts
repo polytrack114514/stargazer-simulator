@@ -66,11 +66,6 @@ function formatLocalTime(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-function toInputValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
 /* ------------------------------------------------------------------ 设置 */
 
 export interface SettingsState {
@@ -85,7 +80,6 @@ export interface SettingsState {
 }
 
 export interface SettingsHandlers {
-  onTimeChange(date: Date): void;
   onEyepieceChange(focalLengthMm: number): void;
   onResetLog(): void;
 }
@@ -119,25 +113,11 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     );
 
     const time = element('section', 'field-group');
-    time.append(element('h3', undefined, '观测时间'));
-    const timeInput = element('input');
-    timeInput.type = 'datetime-local';
-    timeInput.step = '1';
-    timeInput.value = toInputValue(state.time);
-    timeInput.addEventListener('change', () => {
-      const parsed = new Date(timeInput.value);
-      if (!Number.isNaN(parsed.getTime())) handlers.onTimeChange(parsed);
-    });
-    time.append(timeInput);
-
-    const nowButton = element('button', 'chip wide', '回到此刻');
-    nowButton.type = 'button';
-    nowButton.addEventListener('click', () => {
-      const now = new Date();
-      timeInput.value = toInputValue(now);
-      handlers.onTimeChange(now);
-    });
-    time.append(nowButton);
+    time.append(element('h3', undefined, '观测时间（实时，不可修改）'));
+    time.append(
+      element('p', 'readout-line', formatLocalTime(state.time)),
+      element('p', 'muted', '星空按真实时间实时推进，观测时刻不能手动修改。'),
+    );
 
     const optics = element('section', 'field-group');
     optics.append(element('h3', undefined, '望远镜'));
