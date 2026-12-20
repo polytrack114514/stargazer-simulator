@@ -14,6 +14,7 @@ import { Soundscape } from './audio/soundscape';
 import { Player, EYE_HEIGHT } from './game/player';
 import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig, type World } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
+import { loadSpacecraftModel } from './game/spacecraft';
 import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from './game/locations';
 import { sampleBlackMarble, type BlackMarbleSample } from './game/blackMarble';
 import {
@@ -158,6 +159,28 @@ for (const id of Object.keys(worlds) as LocationId[]) worlds[id].group.visible =
 const room = buildRoom();
 scene.add(room.group);
 room.group.visible = true;
+
+// NASA 深空网络 70 米天线：立在三个观测点的场地边缘，作为地景
+loadSpacecraftModel('./data/dsn70m.glb', 16, (model) => {
+  const bounds = new THREE.Box3().setFromObject(model);
+  const baseLift = -bounds.min.y;
+  const height = bounds.max.y - bounds.min.y;
+  for (const id of Object.keys(worlds) as LocationId[]) {
+    const dish = model.clone(true);
+    dish.position.set(14, baseLift, -9);
+    dish.rotation.y = -2.1;
+    worlds[id].group.add(dish);
+    worlds[id].obstacles.push({ x: 14, z: -9, radius: 4 });
+
+    // 顶部的红色航空障碍灯
+    const beacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xff3b30 }),
+    );
+    beacon.position.set(14, height + 0.2, -9);
+    worlds[id].group.add(beacon);
+  }
+});
 
 const player = new Player();
 player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
