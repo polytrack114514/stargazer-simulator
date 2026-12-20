@@ -395,10 +395,44 @@ export function drawSketchCard(canvas: HTMLCanvasElement, entry: LogEntry): void
   );
 }
 
-/** 把软木板上的手绘卡片导出成 PNG，方便直接发到社区。 */
-function exportSketch(canvas: HTMLCanvasElement, entry: LogEntry): void {
+/** 导出图片底部附带的宣传横幅，让别人知道这个网页 */
+let promoPromise: Promise<HTMLImageElement | null> | null = null;
+
+function loadPromoImage(): Promise<HTMLImageElement | null> {
+  if (!promoPromise) {
+    promoPromise = new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => resolve(null);
+      image.src = './promo.png';
+    });
+  }
+  return promoPromise;
+}
+
+/** 把软木板上的手绘卡片导出成 PNG：卡片在上，项目宣传横幅在下。 */
+async function exportSketch(canvas: HTMLCanvasElement, entry: LogEntry): Promise<void> {
+  const promo = await loadPromoImage();
+  const scale = 3;
+  const cardWidth = 132 * scale;
+  const cardHeight = 168 * scale;
+  const bannerHeight = promo
+    ? Math.round(cardWidth * (promo.naturalHeight / Math.max(promo.naturalWidth, 1)))
+    : 0;
+
+  const output = document.createElement('canvas');
+  output.width = cardWidth;
+  output.height = cardHeight + bannerHeight;
+  const ctx = output.getContext('2d');
+  if (!ctx) return;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(canvas, 0, 0, cardWidth, cardHeight);
+  if (promo && bannerHeight > 0) {
+    ctx.drawImage(promo, 0, cardHeight, cardWidth, bannerHeight);
+  }
+
   const pad = (n: number) => String(n).padStart(2, '0');
-  canvas.toBlob((blob) => {
+  output.toBlob((blob) => {
     if (!blob) return;
     const date = new Date(entry.isoTime);
     const url = URL.createObjectURL(blob);
@@ -445,7 +479,7 @@ export function openLogPanel(session: Session): void {
       const note = element('p', 'sketch-note', entry.note);
       const save = element('button', 'sketch-save', '存成图片');
       save.type = 'button';
-      save.addEventListener('click', () => exportSketch(canvas, entry));
+      save.addEventListener('click', () => void exportSketch(canvas, entry));
       card.append(pin, canvas, note, save);
       board.append(card);
     }
