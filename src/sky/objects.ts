@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DEG, equatorialToHorizontal, localSiderealTime } from '../core/astro';
 import { moonState, sunEquatorial } from '../core/moon';
-import { planetEquatorial, type PlanetId } from '../core/planets';
+import { galileanMoonStates, planetState, type PlanetId } from '../core/planets';
 import type { SkyTarget } from '../game/targets';
 import { directionFromAltAz } from '../game/telescope';
 
@@ -559,19 +559,24 @@ function makeMoonletTexture(): THREE.CanvasTexture {
   });
 }
 
-/** 行星渲染：木星旁画四颗伽利略卫星，一直排成一排。 */
+/** 行星贴图里圆面直径占整张贴图的比例，用来把贴图缩放到真实视直径 */
+const PLANET_DISC_FRACTION: Record<string, number> = {
+  mars: 0.64,
+  jupiter: 0.6,
+  saturn: 0.52,
+};
+
+/** 行星渲染：按实时距离缩放视直径，木星旁的四颗伽利略卫星按真实轨道位置排布。 */
 export class PlanetRenderer {
   readonly group = new THREE.Group();
   private readonly bodies: Array<{
     id: string;
     sprite: THREE.Sprite;
-    sizeArcmin: number;
     moons: THREE.Sprite[];
   }> = [];
 
   constructor(targets: readonly SkyTarget[]) {
     const moonlet = makeMoonletTexture();
-    const offsets = [-2.6, 2.2, -4.3, 5.1];
 
     for (const target of targets) {
       if (target.kind !== 'planet' || !PLANET_IDS.has(target.id)) continue;
@@ -587,7 +592,7 @@ export class PlanetRenderer {
 
       const moons: THREE.Sprite[] = [];
       if (target.id === 'jupiter') {
-        for (let i = 0; i < offsets.length; i += 1) {
+        for (let i = 0; i < 4; i += 1) {
           const moon = new THREE.Sprite(
             new THREE.SpriteMaterial({
               map: moonlet,
@@ -597,40 +602,41 @@ export class PlanetRenderer {
             }),
           );
           moon.visible = false;
+          moon.renderOrder = 3;
           this.group.add(moon);
           moons.push(moon);
         }
       }
 
-      this.bodies.push({ id: target.id, sprite, sizeArcmin: target.sizeArcmin, moons });
+      this.bodies.push({ id: target.id, sprite, moons });
     }
-    this.offsets = offsets;
   }
-
-  private readonly offsets: number[];
 
   update(
     jd: number,
     latitude: number,
     longitude: number,
-    camera: THREE.Camera,
     /** 肉眼 / 广角取景时给小星体一个可见的最小尺寸；目镜里传 0，用真实视直径 */
     minWorldSize: number,
     /** 白昼程度，白天行星被天光冲淡 */
     daylight: number,
   ): void {
     const lst = localSiderealTime(jd, longitude);
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
     const opacity = Math.max(0, Math.min(1, 1 - daylight * 1.2));
+    const moonStates = galileanMoonStates(jd);
 
     for (const body of this.bodies) {
-      const eq = planetEquatorial(body.id as PlanetId, jd);
-      const position = equatorialToHorizontal(eq.ra, eq.dec, lst, latitude);
+      const state = planetState(body.id as PlanetId, jd);
+      const position = equatorialToHorizontal(state.ra, state.dec, lst, latitude);
       const [x, y, z] = directionFromAltAz(position.altitude, position.azimuth);
       const visible = this.group.visible && position.altitude > -1;
 
-      const realSize = Math.max(0.01, SKY_RADIUS * Math.tan((body.sizeArcmin / 60) * DEG));
-      const worldSize = Math.max(realSize, minWorldSize);
+      const discFraction = PLANET_DISC_FRACTION[body.id] ?? 1;
+      const realSize = Math.max(
+        0.01,
+        SKY_RADIUS * Math.tan((state.angularDiameterArcsec / 3600) * DEG) / discFraction,
+      );
+      const worldSize = Math.max(realSize, minWorldSize / discFraction);
       body.sprite.position.set(x * SKY_RADIUS, y * SKY_RADIUS, z * SKY_RADIUS);
       body.sprite.scale.setScalar(worldSize);
       body.sprite.material.opacity = opacity;
@@ -638,13 +644,30 @@ export class PlanetRenderer {
 
       for (let i = 0; i < body.moons.length; i += 1) {
         const moon = body.moons[i];
-        moon.position
-          .copy(body.sprite.position)
-          .addScaledVector(right, this.offsets[i] * worldSize * 0.5);
-        moon.scale.setScalar(worldSize * 0.16);
+        const moonState = moonStates[i];
+        if (!moonState) {
+          moon.visible = false;
+          continue;
+        }
+        const moonPosition = equatorialToHorizontal(
+          moonState.ra,
+          moonState.dec,
+          lst,
+          latitude,
+        );
+        const [mx, my, mz] = directionFromAltAz(moonPosition.altitude, moonPosition.azimuth);
+        moon.position.set(mx * SKY_RADIUS, my * SKY_RADIUS, mz * SKY_RADIUS);
+        const realMoonSize =
+          SKY_RADIUS * Math.tan((moonState.angularDiameterArcsec / 3600) * DEG);
+        // 真实卫星只有 1 角秒左右，给一个下限让它能在目镜里作为一个亮点看见
+        const jupiterDiscSize = realSize * discFraction;
+        moon.scale.setScalar(Math.max(realMoonSize, jupiterDiscSize * 0.1));
         moon.material.opacity = opacity;
+        const occulted =
+          moonState.behind && moonState.separationArcsec < state.angularDiameterArcsec * 0.5;
         // 木星的卫星要进目镜才看得到，肉眼和相机广角里不画
-        moon.visible = visible && minWorldSize === 0;
+        moon.visible =
+          visible && minWorldSize === 0 && moonPosition.altitude > -1 && !occulted;
       }
     }
   }

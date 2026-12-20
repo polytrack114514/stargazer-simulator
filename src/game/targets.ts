@@ -780,7 +780,7 @@ export const TARGETS: readonly SkyTarget[] = [
     dec: 0,
     magnitude: 0.6,
     sizeArcmin: 0.22,
-    description: '橙红色的圆面，暗色斑块与白色极冠在好天气里能看出来，颜色是它最好认的特征。',
+    description: '橙红色的圆面，视直径随地球与火星的距离变化，冲日前后最大；暗色斑块与白色极冠在好天气里能看出来。',
   },
   {
     id: 'jupiter',
@@ -791,7 +791,7 @@ export const TARGETS: readonly SkyTarget[] = [
     dec: 0,
     magnitude: -2.2,
     sizeArcmin: 0.67,
-    description: '四颗伽利略卫星排成一排挂在木星两侧，云带与大红斑要等视宁度好的时候才看得清。',
+    description: '四颗伽利略卫星按真实轨道位置绕木星运行，云带与大红斑要等视宁度好的时候才看得清。',
   },
   {
     id: 'saturn',

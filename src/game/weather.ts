@@ -1,4 +1,4 @@
-import type { LocationId } from './locations';
+import { LOCATIONS, type LocationId } from './locations';
 
 export interface WeatherInfo {
   /** 云量 0–1 */
@@ -9,6 +9,32 @@ export interface WeatherInfo {
   transparency: number;
   cloudLabel: string;
   seeingLabel: string;
+  /** 是否来自实时天气预报 */
+  live?: boolean;
+  temperatureC?: number;
+  humidity?: number;
+  windKmh?: number;
+  visibilityKm?: number;
+  /** 数据拉取时间（毫秒时间戳） */
+  updatedAt?: number;
+  source?: string;
+}
+
+export interface WeatherSample {
+  /** 毫秒时间戳 */
+  time: number;
+  cloud: number;
+  visibilityKm: number;
+  temperatureC: number;
+  humidity: number;
+  windKmh: number;
+  dewPointC: number;
+}
+
+export interface WeatherForecast {
+  location: LocationId;
+  fetchedAt: number;
+  samples: WeatherSample[];
 }
 
 function hash(text: string): number {
@@ -30,8 +56,8 @@ function cloudText(cloud: number): string {
 
 const SEEING_LABELS = ['', '很差', '较差', '一般', '良好', '极佳'];
 
-/** 按地点和时刻生成天气：同一天同一个小时结果稳定，方便对照星图安排观测。 */
-export function weatherAt(location: LocationId, time: Date): WeatherInfo {
+/** 离线回退用的天气：按地点和时刻稳定生成，保证没有网络时也能正常观测。 */
+export function simulatedWeatherAt(location: LocationId, time: Date): WeatherInfo {
   const pad = (n: number) => String(n).padStart(2, '0');
   const dayKey = `${location}-${time.getFullYear()}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}`;
   const hour = time.getHours() + time.getMinutes() / 60;
@@ -56,5 +82,136 @@ export function weatherAt(location: LocationId, time: Date): WeatherInfo {
     transparency: Math.max(0.1, 1 - cloud * 0.75),
     cloudLabel: cloudText(cloud),
     seeingLabel: SEEING_LABELS[seeing],
+    live: false,
+    source: '离线模拟',
+  };
+}
+
+/**
+ * 从 Open-Meteo 拉取真实天气预报（免费、无需 API key）。
+ * 取过去 1 天到未来 3 天的逐小时数据，覆盖游戏内的实时时刻。
+ */
+export async function fetchLiveWeather(
+  location: LocationId,
+  signal?: AbortSignal,
+): Promise<WeatherForecast | null> {
+  const info = LOCATIONS[location];
+  const params = new URLSearchParams({
+    latitude: info.latitude.toFixed(4),
+    longitude: info.longitude.toFixed(4),
+    hourly:
+      'cloud_cover,visibility,temperature_2m,relative_humidity_2m,wind_speed_10m,dew_point_2m',
+    timezone: 'GMT',
+    timeformat: 'unixtime',
+    past_days: '1',
+    forecast_days: '3',
+  });
+
+  try {
+    const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params.toString()}`, {
+      signal,
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as {
+      hourly?: {
+        time?: number[];
+        cloud_cover?: number[];
+        visibility?: number[];
+        temperature_2m?: number[];
+        relative_humidity_2m?: number[];
+        wind_speed_10m?: number[];
+        dew_point_2m?: number[];
+      };
+    };
+    const hourly = data.hourly;
+    if (!hourly?.time || !hourly.cloud_cover) return null;
+    const samples: WeatherSample[] = [];
+    for (let i = 0; i < hourly.time.length; i += 1) {
+      const cloud = hourly.cloud_cover[i];
+      const temperature = hourly.temperature_2m?.[i];
+      const humidity = hourly.relative_humidity_2m?.[i];
+      const wind = hourly.wind_speed_10m?.[i];
+      const dew = hourly.dew_point_2m?.[i];
+      if (
+        typeof cloud !== 'number' ||
+        typeof temperature !== 'number' ||
+        typeof humidity !== 'number' ||
+        typeof wind !== 'number' ||
+        typeof dew !== 'number'
+      ) {
+        continue;
+      }
+      samples.push({
+        time: hourly.time[i] * 1000,
+        cloud: Math.max(0, Math.min(1, cloud / 100)),
+        visibilityKm: Math.max(0, (hourly.visibility?.[i] ?? 24_000) / 1000),
+        temperatureC: temperature,
+        humidity,
+        windKmh: wind,
+        dewPointC: dew,
+      });
+    }
+    if (samples.length === 0) return null;
+    return { location, fetchedAt: Date.now(), samples };
+  } catch {
+    return null;
+  }
+}
+
+/** 把实时预报里最接近目标时刻的一小时换算成游戏天气。超出预报范围返回 null。 */
+export function weatherFromForecast(
+  forecast: WeatherForecast | null,
+  time: Date,
+): WeatherInfo | null {
+  if (!forecast || forecast.samples.length === 0) return null;
+  const target = time.getTime();
+  let best = forecast.samples[0];
+  for (const sample of forecast.samples) {
+    if (Math.abs(sample.time - target) < Math.abs(best.time - target)) best = sample;
+  }
+  if (Math.abs(best.time - target) > 2 * 3_600_000) return null;
+
+  const cloud = best.cloud;
+  const visibilityFactor = Math.max(0, Math.min(1, best.visibilityKm / 24));
+  const transparency = Math.max(
+    0.1,
+    Math.min(1, (1 - cloud * 0.75) * (0.55 + 0.45 * visibilityFactor)),
+  );
+
+  // 视宁度没有免费的逐小时预报，这里用风速、湿度、露点差和云量做经验估算
+  let score = 4.1;
+  if (best.windKmh > 35) score -= 2;
+  else if (best.windKmh > 22) score -= 1.3;
+  else if (best.windKmh > 12) score -= 0.7;
+  else if (best.windKmh < 5) score += 0.3;
+
+  if (best.humidity > 90) score -= 1.2;
+  else if (best.humidity > 78) score -= 0.7;
+  else if (best.humidity < 45) score += 0.3;
+
+  const dewSpread = best.temperatureC - best.dewPointC;
+  if (dewSpread < 1.5) score -= 1;
+  else if (dewSpread < 4) score -= 0.4;
+  else if (dewSpread > 12) score += 0.3;
+
+  if (cloud > 0.85) score -= 1.2;
+  else if (cloud > 0.6) score -= 0.6;
+  else if (cloud < 0.15) score += 0.2;
+
+  const seeing = Math.max(1, Math.min(5, Math.round(score)));
+
+  return {
+    cloud,
+    seeing,
+    transparency,
+    cloudLabel: cloudText(cloud),
+    seeingLabel: SEEING_LABELS[seeing],
+    live: true,
+    temperatureC: best.temperatureC,
+    humidity: best.humidity,
+    windKmh: best.windKmh,
+    visibilityKm: best.visibilityKm,
+    updatedAt: forecast.fetchedAt,
+    source: 'Open-Meteo',
   };
 }

@@ -16,10 +16,16 @@ export interface LocationInfo {
   travelCost: number;
   /** 是否能看到极光 */
   aurora: boolean;
-  /** 暗夜条件加成：荒漠最暗，格陵兰次之 */
-  skyBoost: number;
+  /** 波特尔暗空等级 1–9，1 最暗（参考光污染图集） */
+  bortle: number;
+  /** 天顶天空亮度，mag/arcsec²，数值越大越暗（参考光污染图集） */
+  sqm: number;
   description: string;
 }
+
+/** 光污染参考数据来源，界面里用于标注 */
+export const LIGHT_POLLUTION_SOURCE =
+  'Bortle / SQM 参考 World Atlas of Artificial Night Sky Brightness 与 Light Pollution Atlas 2020';
 
 export const LOCATIONS: Record<LocationId, LocationInfo> = {
   lijiang: {
@@ -31,7 +37,8 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
     altitudeM: 3190,
     travelCost: 13_000,
     aurora: false,
-    skyBoost: 0,
+    bortle: 2,
+    sqm: 21.78,
     description:
       '海拔 3190 米的社团老站点，空气干透，银河核心从南天升起。你的主场，装备都在这儿。',
   },
@@ -44,7 +51,8 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
     altitudeM: 50,
     travelCost: 17_000,
     aurora: true,
-    skyBoost: 0.15,
+    bortle: 2,
+    sqm: 21.88,
     description:
       '北极圈内、冰盖边缘的苔原小镇。没有树，没有光污染，冬天整夜都是天文夜；运气好时北天会挂起绿色极光。',
   },
@@ -57,7 +65,8 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
     altitudeM: 1180,
     travelCost: 15_000,
     aurora: false,
-    skyBoost: 0.45,
+    bortle: 1,
+    sqm: 22.0,
     description:
       '塔克拉玛干沙漠南缘的戈壁营地。终年干燥少云，方圆百公里没有城市灯光，肉眼就能看到 7 等星；白天风沙大，夜里冷得很快。',
   },

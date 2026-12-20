@@ -3,7 +3,7 @@ import { DEG, clamp, equatorialToHorizontal, horizontalToEquatorial, localSidere
 import { loadCatalog, type Star } from './core/catalog';
 import { resolveOptics, type Eyepiece } from './core/optics';
 import { moonState, sunEquatorial } from './core/moon';
-import { planetEquatorial, type PlanetId } from './core/planets';
+import { planetState, type PlanetId } from './core/planets';
 import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer, PlanetRenderer, SunRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
@@ -13,7 +13,7 @@ import { Soundscape } from './audio/soundscape';
 import { Player, EYE_HEIGHT } from './game/player';
 import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig, type World } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
-import { LOCATIONS, type LocationId } from './game/locations';
+import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from './game/locations';
 import {
   EYEPIECES,
   FINDER_FOV_DEG,
@@ -35,15 +35,13 @@ import { bountyForEntry } from './game/bounties';
 import { CODEX_MILESTONES, commissionForEntry, commissionsForDate, localDateKey } from './game/commissions';
 import { eventBonusOf, getTonightEvents, meteorRateOf, type SkyEvent } from './game/events';
 import { DAILY_PICK_REWARD, evaluatePhoto } from './game/photography';
-import { weatherAt, type WeatherInfo } from './game/weather';
 import {
-  CONSTELLATION_TOURS,
-  FEATURES,
-  THEMES,
-  TOUR_FINALE,
-  featuresOfTheme,
-  type ObservationFeature,
-} from './game/themed';
+  fetchLiveWeather,
+  simulatedWeatherAt,
+  weatherFromForecast,
+  type WeatherForecast,
+  type WeatherInfo,
+} from './game/weather';
 import { DEEP_SKY_IDS, TARGETS, findTarget, kindLabel, type SkyTarget } from './game/targets';
 import { MISSIONS, Session, type LogEntry } from './game/session';
 import {
@@ -322,11 +320,15 @@ let filterMode: 'none' | 'uhc' | 'oiii' = 'none';
 let barlowOn = false;
 
 /** 当前地点的天气与今晚天象 */
-let weather: WeatherInfo = weatherAt(currentLocation, new Date());
+let weather: WeatherInfo = simulatedWeatherAt(currentLocation, new Date());
 let skyEvents: SkyEvent[] = getTonightEvents(new Date(), currentLocation);
 let eventBonus = 1;
 let meteorRate = 1;
 let skyInfoTimer = 0;
+/** 实时天气预报（Open-Meteo），拉取失败时回退到离线模拟 */
+let liveForecast: WeatherForecast | null = null;
+let liveWeatherRequestId = 0;
+let weatherRefreshTimer = 600;
 
 /** 正在叠加的照片（多帧堆栈） */
 let photoStack: { entryId: string; frames: number; lensIndex: number; grade: string } | null = null;
@@ -485,15 +487,25 @@ function computeGlare(): number {
   return Math.pow(lunar.phase, 2.2) * altitude * (1 - daylight);
 }
 
-/** 肉眼能看到的极限星等，满月、白天和云量都会把它压下去；荒漠暗夜条件更好。 */
+/** 光污染对肉眼极限星等的影响：由天顶天空亮度（mag/arcsec²）换算，数值越大越暗。 */
+function lightPollutionBoost(): number {
+  return clamp((LOCATIONS[currentLocation].sqm - 21.8) * 1.6, -1.2, 0.6);
+}
+
+/** 光污染对深空反差的影响，0 接近无影响，越大越亮。 */
+function lightPollutionGlow(): number {
+  return clamp((21.9 - LOCATIONS[currentLocation].sqm) * 0.5, 0, 0.6);
+}
+
+/** 肉眼能看到的极限星等，满月、白天、云量和光污染都会把它压下去。 */
 function nakedLimit(): number {
-  const base = NAKED_EYE_LIMIT + LOCATIONS[currentLocation].skyBoost;
+  const base = NAKED_EYE_LIMIT + lightPollutionBoost();
   return Math.max(-3, base - glare * 2.8 - weather.cloud * 2.6 - daylight * 16);
 }
 
 /** 7×50 双筒镜的极限星等，比肉眼多一截，但远不如望远镜。 */
 function binocularLimit(): number {
-  const base = Math.min(10.4, 2.7 + 5 * Math.log10(50)) + LOCATIONS[currentLocation].skyBoost * 0.6;
+  const base = Math.min(10.4, 2.7 + 5 * Math.log10(50)) + lightPollutionBoost() * 0.6;
   return Math.max(-3, base - glare * 2.2 - weather.cloud * 2.0 - daylight * 16);
 }
 
@@ -507,9 +519,9 @@ function scopeLimit(): number {
   );
 }
 
-/** 银河的显示强度：云量和月光都会冲淡它，荒漠里最通透。 */
+/** 银河的显示强度：云量、月光和光污染都会冲淡它。 */
 function milkyWayOpacity(): number {
-  const base = 0.8 + LOCATIONS[currentLocation].skyBoost * 0.25;
+  const base = 0.8 + lightPollutionBoost() * 0.25;
   return Math.max(0.05, base * (1 - weather.cloud * 0.7) * (1 - glare * 0.3));
 }
 
@@ -532,23 +544,69 @@ function applySkyLimit(): void {
 function updateDeepSkyContrast(): void {
   deepSky?.setContrast({
     apertureMm: binocularOn ? 50 : currentTelescope().apertureMm,
-    skyBrightness: glare + weather.cloud * 0.4,
+    skyBrightness: clamp(glare + weather.cloud * 0.4 + lightPollutionGlow(), 0, 1),
     daylight,
     filter: filterActive(),
     filterStrength: filterStrength(),
   });
 }
 
+/** 拉取当前地点的实时天气；失败时保留离线模拟，不影响游戏 */
+async function refreshLiveWeather(force = false): Promise<void> {
+  const location = currentLocation;
+  if (
+    !force &&
+    liveForecast &&
+    liveForecast.location === location &&
+    Date.now() - liveForecast.fetchedAt < 10 * 60_000
+  ) {
+    return;
+  }
+  const requestId = ++liveWeatherRequestId;
+  const forecast = await fetchLiveWeather(location);
+  if (requestId !== liveWeatherRequestId) return;
+  if (forecast) liveForecast = forecast;
+  if (location === currentLocation) {
+    refreshSkyInfo();
+    applySkyLimit();
+    updateDeepSkyContrast();
+    sky?.setMilkyWayOpacity(milkyWayOpacity());
+  }
+}
+
 /** 刷新天气、天象与对应的画面参数 */
 function refreshSkyInfo(): void {
-  weather = weatherAt(currentLocation, state.time);
+  const live =
+    liveForecast && liveForecast.location === currentLocation
+      ? weatherFromForecast(liveForecast, state.time)
+      : null;
+  weather = live ?? simulatedWeatherAt(currentLocation, state.time);
   skyEvents = getTonightEvents(state.time, currentLocation);
   eventBonus = eventBonusOf(skyEvents);
   meteorRate = meteorRateOf(skyEvents);
   meteors?.setActivity(meteorRate);
   aurora?.setStorm(skyEvents.some((event) => event.kind === 'aurora-storm') ? 1.7 : 1);
 
-  weatherChip.textContent = `云量 ${Math.round(weather.cloud * 100)}% · 视宁度 ${weather.seeingLabel}`;
+  const locationInfo = LOCATIONS[currentLocation];
+  const liveTag = weather.live ? '实时' : '模拟';
+  const tempText =
+    weather.temperatureC !== undefined ? ` · ${Math.round(weather.temperatureC)}°C` : '';
+  weatherChip.textContent =
+    `${liveTag} · Bortle ${locationInfo.bortle} · 云量 ${Math.round(weather.cloud * 100)}%` +
+    ` · 视宁度 ${weather.seeingLabel}${tempText}`;
+  weatherChip.title = [
+    weather.live
+      ? `实时天气：${weather.source ?? 'Open-Meteo'}`
+      : '实时天气暂不可用，当前为离线模拟',
+    `天空亮度 ${locationInfo.sqm.toFixed(2)} mag/arcsec²（Bortle ${locationInfo.bortle}）`,
+    weather.windKmh !== undefined ? `风速 ${Math.round(weather.windKmh)} km/h` : '',
+    weather.humidity !== undefined ? `湿度 ${Math.round(weather.humidity)}%` : '',
+    weather.visibilityKm !== undefined ? `能见度 ${weather.visibilityKm.toFixed(0)} km` : '',
+    LIGHT_POLLUTION_SOURCE,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   if (skyEvents.length > 0) {
     eventChip.hidden = false;
     eventChip.textContent = `今晚天象：${skyEvents.map((event) => event.title).join(' · ')}`;
@@ -572,67 +630,8 @@ function checkRewards(entry: LogEntry): string[] {
       messages.push(`图鉴里程碑「${milestone.title}」+¥${milestone.reward}`);
     }
   }
-  // 星座巡礼：一个星座的目标全部观测过就结算
-  for (const tour of CONSTELLATION_TOURS) {
-    const complete = tour.targetIds.every((id) => session.discovered.has(id));
-    if (complete && session.claimCodex(`tour-${tour.name}`)) {
-      session.addMoney(tour.reward);
-      messages.push(`星座巡礼完成：${tour.cn} +¥${tour.reward}`);
-    }
-  }
-  const allToursDone = CONSTELLATION_TOURS.every((tour) =>
-    tour.targetIds.every((id) => session.discovered.has(id)),
-  );
-  if (allToursDone && session.claimCodex(TOUR_FINALE.id)) {
-    session.addMoney(TOUR_FINALE.reward);
-    messages.push(`全部星座巡礼完成 +¥${TOUR_FINALE.reward}`);
-  }
   if (messages.length > 0) refreshWallet();
   return messages;
-}
-
-/** 月面特征相对月心的赤道坐标方向；其他行星直接返回行星方向 */
-function featureDirection(feature: ObservationFeature): [number, number, number] | null {
-  const jd = toJulianDate(state.time);
-  const lst = localSiderealTime(jd, state.longitude);
-  if (feature.parentId === 'moon') {
-    const lunar = moonState(jd);
-    const ra = lunar.ra + (feature.offsetRa ?? 0) / Math.max(0.2, Math.cos(lunar.dec * DEG));
-    const dec = clamp(lunar.dec + (feature.offsetDec ?? 0), -89.5, 89.5);
-    const horizontal = equatorialToHorizontal(ra, dec, lst, state.latitude);
-    if (horizontal.altitude < -0.5) return null;
-    return directionFromAltAz(horizontal.altitude, horizontal.azimuth);
-  }
-  const target = findTarget(feature.parentId);
-  if (!target) return null;
-  const info = targetDirection(target);
-  return info ? info.direction : null;
-}
-
-/** 当前指向和倍率能满足的月面/行星专题特征 */
-function featuresAtPointing(parentId: string): ObservationFeature[] {
-  if (binocularOn) return [];
-  const optics = currentOptics();
-  const fov = currentFov();
-  const pointing = aimingMount().pointing();
-  const jd = toJulianDate(state.time);
-  const lunar = moonState(jd);
-  const matched: ObservationFeature[] = [];
-
-  for (const feature of FEATURES) {
-    if (feature.parentId !== parentId) continue;
-    if (optics.magnification < feature.minMagnification) continue;
-    if (feature.phaseMin !== undefined && lunar.phase < feature.phaseMin) continue;
-    if (feature.phaseMax !== undefined && lunar.phase > feature.phaseMax) continue;
-    if (feature.parentId === 'moon') {
-      const direction = featureDirection(feature);
-      if (!direction) continue;
-      const tolerance = feature.tolerance ?? Math.max(0.06, fov * 0.45);
-      if (angleBetween(pointing, direction) > tolerance) continue;
-    }
-    matched.push(feature);
-  }
-  return matched;
 }
 
 function toggleFilter(): void {
@@ -790,12 +789,6 @@ const laptop = new Laptop(session, {
   getWeather(): WeatherInfo {
     return weather;
   },
-  getMagnification(): number {
-    return currentOptics().magnification;
-  },
-  getMoonPhase(): number {
-    return moonState(toJulianDate(state.time)).phase;
-  },
   onTravel(id): boolean {
     return travelTo(id);
   },
@@ -909,7 +902,7 @@ function targetDirection(target: SkyTarget): { direction: [number, number, numbe
     ra = current.ra;
     dec = current.dec;
   } else if (target.kind === 'planet') {
-    const current = planetEquatorial(target.id as PlanetId, jd);
+    const current = planetState(target.id as PlanetId, jd);
     ra = current.ra;
     dec = current.dec;
   }
@@ -1324,6 +1317,7 @@ function switchWorld(id: LocationId): void {
   applySkyLimit();
   updateDeepSkyContrast();
   updateStartSubtitle();
+  void refreshLiveWeather();
 }
 
 function updateStartSubtitle(): void {
@@ -1371,7 +1365,10 @@ function openStarChart(): void {
 
   const planetPositions: Record<string, { ra: number; dec: number }> = {};
   for (const target of TARGETS) {
-    if (target.kind === 'planet') planetPositions[target.id] = planetEquatorial(target.id as PlanetId, jd);
+    if (target.kind === 'planet') {
+      const planet = planetState(target.id as PlanetId, jd);
+      planetPositions[target.id] = { ra: planet.ra, dec: planet.dec };
+    }
   }
 
   openStarChartPanel({
@@ -1384,7 +1381,6 @@ function openStarChart(): void {
     planets: planetPositions,
     aim: { altitude: altAz.altitude, azimuth: altAz.azimuth },
     selectedId: selectedTargetId,
-    discovered: session.discovered,
     onSelect(id: string): void {
       selectedTargetId = id;
       const target = findTarget(id);
@@ -1856,7 +1852,6 @@ function recordObservation(): void {
   const gearText = binocularOn
     ? '7×50 双筒镜 · 7×'
     : `${telescope.apertureMm} mm ${typeLabel(telescope.type)} · ${state.eyepieceMm} mm 目镜 · ${optics.magnification.toFixed(0)}×`;
-  const matchedFeatures = featuresAtPointing(best.target.id);
   const record = session.addEntry({
     targetId: best.target.id,
     targetName: best.target.name,
@@ -1878,21 +1873,6 @@ function recordObservation(): void {
   if (best.target.kind === 'moon' && session.complete('moon')) messages.push('任务完成：记录一次月球');
   if (DEEP_SKY_IDS.has(best.target.id) && session.complete('deepsky')) {
     messages.push('任务完成：第一次深空天体');
-  }
-
-  // 月面/行星专题特征
-  for (const feature of matchedFeatures) {
-    if (session.discoverFeature(feature.id)) {
-      session.addMoney(feature.reward);
-      messages.push(`专题记录：${feature.name} +¥${feature.reward}`);
-    }
-  }
-  for (const theme of THEMES) {
-    const list = featuresOfTheme(theme.id);
-    if (list.every((feature) => session.hasFeature(feature.id)) && session.claimCodex(`theme-${theme.id}`)) {
-      session.addMoney(theme.reward);
-      messages.push(`${theme.name}全部完成 +¥${theme.reward}`);
-    }
   }
 
   messages.push(...checkRewards(record));
@@ -1939,44 +1919,14 @@ function updateScopeHud(dt: number): void {
   }
 
   scopeTitleEl.textContent = target.name;
+  if (target.kind === 'planet' && !finderMode) {
+    const planet = planetState(target.id as PlanetId, jd);
+    scopeTitleEl.textContent = `${target.name} · 视直径 ${planet.angularDiameterArcsec.toFixed(1)}″`;
+  }
   const info = targetDirection(target);
   if (!info) {
     scopeGuideEl.textContent = '目标在地平线下';
     return;
-  }
-
-  // 月球：靠近某个环形山/月海时提示当前倍率和月相是否合适
-  if (target.kind === 'moon' && !finderMode) {
-    const lunar = moonState(jd);
-    const fov = currentFov();
-    let nearest: { feature: ObservationFeature; distance: number } | null = null;
-    for (const feature of FEATURES) {
-      if (feature.parentId !== 'moon') continue;
-      const direction = featureDirection(feature);
-      if (!direction) continue;
-      const featureDistance = angleBetween(pointing, direction);
-      if (!nearest || featureDistance < nearest.distance) {
-        nearest = { feature, distance: featureDistance };
-      }
-    }
-    if (nearest) {
-      const tolerance = nearest.feature.tolerance ?? Math.max(0.06, fov * 0.45);
-      if (nearest.distance <= tolerance) {
-        const phaseOk =
-          (nearest.feature.phaseMin === undefined || lunar.phase >= nearest.feature.phaseMin) &&
-          (nearest.feature.phaseMax === undefined || lunar.phase <= nearest.feature.phaseMax);
-        if (optics.magnification < nearest.feature.minMagnification) {
-          scopeGuideEl.textContent = `月面特征：${nearest.feature.name} · 需要 ${nearest.feature.minMagnification}× 以上`;
-        } else if (!phaseOk) {
-          scopeGuideEl.textContent = `月面特征：${nearest.feature.name} · 当前月相看不清，换个非满月夜晚`;
-        } else {
-          scopeGuideEl.textContent = `月面特征：${nearest.feature.name}${
-            session.hasFeature(nearest.feature.id) ? '（已记录）' : ' · 按 R 记录'
-          }`;
-        }
-        return;
-      }
-    }
   }
 
   const distance = angleBetween(pointing, info.direction);
@@ -2456,6 +2406,12 @@ function animate(): void {
     refreshSkyInfo();
   }
 
+  weatherRefreshTimer -= dt;
+  if (weatherRefreshTimer <= 0) {
+    weatherRefreshTimer = liveForecast ? 600 : 120;
+    void refreshLiveWeather(true);
+  }
+
   // 时间按真实速度推进，观测点始终显示当前时刻
   state.time = new Date(state.time.getTime() + dt * 1000);
 
@@ -2487,7 +2443,7 @@ function animate(): void {
     }
     sky?.update(jd, state.latitude, state.longitude);
     moon?.update(jd, state.latitude, state.longitude);
-    planetView?.update(jd, state.latitude, state.longitude, camera, mode === 'scope' ? 0 : 0.6, daylight);
+    planetView?.update(jd, state.latitude, state.longitude, mode === 'scope' ? 0 : 0.6, daylight);
     deepSky?.update(jd, state.latitude, state.longitude);
     if (meteors) {
       meteors.group.visible = daylight < 0.45;
@@ -2655,6 +2611,7 @@ async function init(): Promise<void> {
   scene.add(satellites.group);
   refreshSkyInfo();
   sky.setLimitMagnitude(nakedLimit());
+  void refreshLiveWeather();
 
   // 开局在装备间里，星空先藏起来
   sky.group.visible = false;

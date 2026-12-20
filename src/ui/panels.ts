@@ -1,11 +1,11 @@
 import { DEG, equatorialToHorizontal, localSiderealTime } from '../core/astro';
 import { CONSTELLATIONS } from '../core/constellations';
 import { resolveOptics } from '../core/optics';
+import { planetState, type PlanetId } from '../core/planets';
 import type { Star } from '../core/catalog';
 import { MISSIONS, type LogEntry, type Session } from '../game/session';
 import { EYEPIECES } from '../game/telescope';
 import { findTarget, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
-import { CONSTELLATION_TOURS } from '../game/themed';
 
 function must<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -611,10 +611,6 @@ export interface StarChartContext {
   planets: Record<string, { ra: number; dec: number }>;
   aim: { altitude: number; azimuth: number };
   selectedId: string | null;
-  /** 已经观测过的目标 id，用于星座巡礼清单 */
-  discovered?: ReadonlySet<string>;
-  /** 高亮显示的星座英文名（与 CONSTELLATIONS 一致） */
-  highlightConstellation?: string | null;
   onSelect(id: string): void;
 }
 
@@ -680,15 +676,14 @@ export function drawStarChart(canvas: HTMLCanvasElement, context: StarChartConte
 
   // 星座连线
   const constellationLabels: Array<{ name: string; x: number; y: number }> = [];
+  ctx.strokeStyle = 'rgba(78, 66, 50, 0.6)';
+  ctx.lineWidth = 1;
   for (const constellation of CONSTELLATIONS) {
-    const highlighted = constellation.name === context.highlightConstellation;
     const points = constellation.stars.map(([ra, dec]) => {
       const horizontal = equatorialToHorizontal(ra, dec, lst, context.latitude);
       return horizontal.altitude > 0 ? project(horizontal.altitude, horizontal.azimuth) : null;
     });
 
-    ctx.strokeStyle = highlighted ? 'rgba(150, 58, 46, 0.85)' : 'rgba(78, 66, 50, 0.6)';
-    ctx.lineWidth = highlighted ? 2 : 1;
     for (const [a, b] of constellation.lines) {
       const from = points[a];
       const to = points[b];
@@ -852,14 +847,8 @@ export function openStarChartPanel(context: StarChartContext): void {
     const filters = element('div', 'chip-row');
     const items = element('div', 'target-items');
 
-    let tourName: string | null = null;
-
     const draw = (selected: string | null) => {
-      drawStarChart(canvas, {
-        ...context,
-        selectedId: selected,
-        highlightConstellation: tourName,
-      });
+      drawStarChart(canvas, { ...context, selectedId: selected });
     };
 
     const lst = localSiderealTime(context.jd, context.longitude);
@@ -904,12 +893,16 @@ export function openStarChartPanel(context: StarChartContext): void {
         );
         item.type = 'button';
         const name = element('span', 'target-name', target.name);
+        const planetSize =
+          target.kind === 'planet'
+            ? ` · 视直径 ${planetState(target.id as PlanetId, context.jd).angularDiameterArcsec.toFixed(1)}″`
+            : '';
         const meta = element(
           'span',
           'target-meta',
           visible
-            ? `${kindLabel(target.kind)} · ${horizontal.altitude.toFixed(0)}° 高度 · ${target.magnitude.toFixed(1)} 等`
-            : `${kindLabel(target.kind)} · 在地平线下`,
+            ? `${kindLabel(target.kind)}${planetSize} · ${horizontal.altitude.toFixed(0)}° 高度 · ${target.magnitude.toFixed(1)} 等`
+            : `${kindLabel(target.kind)}${planetSize} · 在地平线下`,
         );
         item.append(name, meta);
         item.addEventListener('click', () => {
@@ -950,86 +943,10 @@ export function openStarChartPanel(context: StarChartContext): void {
     }
 
     renderItems();
-
-    const selectTarget = (id: string) => {
-      selected = id;
-      filter = 'all';
-      filters.querySelectorAll('.chip').forEach((node) => {
-        node.classList.toggle('active', node.textContent === '全部');
-      });
-      context.onSelect(id);
-      renderItems();
-      draw(selected);
-    };
-
-    const tourSection = element('div', 'chart-tours');
-    const tourChips = element('div', 'chip-row tour-chips');
-    const tourDetail = element('div', 'tour-detail');
-    tourSection.append(element('h3', undefined, '星座巡礼'), tourChips, tourDetail);
-
-    const renderTourDetail = () => {
-      tourDetail.replaceChildren();
-      if (!tourName) {
-        tourDetail.append(
-          element('p', 'muted', '选一个星座，星图会高亮它的连线，并列出该星座的巡礼目标和故事。'),
-        );
-        return;
-      }
-      const tour = CONSTELLATION_TOURS.find((item) => item.name === tourName);
-      if (!tour) return;
-      const doneCount = tour.targetIds.filter((id) => context.discovered?.has(id)).length;
-      const complete = doneCount === tour.targetIds.length;
-      const card = element('article', `tour-card${complete ? ' done' : ''}`);
-      const head = element('div', 'tour-head');
-      head.append(
-        element('strong', undefined, `${tour.cn} · ${tour.name}`),
-        element(
-          'span',
-          'tour-progress',
-          `${doneCount}/${tour.targetIds.length} · 赏金 ¥${tour.reward}`,
-        ),
-      );
-      const story = element('p', 'tour-story', tour.story);
-      const targets = element('div', 'tour-targets');
-      for (const id of tour.targetIds) {
-        const target = findTarget(id);
-        const seen = Boolean(context.discovered?.has(id));
-        const button = element(
-          'button',
-          `tour-target${seen ? ' seen' : ''}`,
-          `${seen ? '✓ ' : ''}${target?.name ?? id}`,
-        );
-        button.type = 'button';
-        button.title = '选为目标';
-        button.addEventListener('click', () => {
-          selectTarget(id);
-          renderTourDetail();
-        });
-        targets.append(button);
-      }
-      card.append(head, story, targets);
-      if (complete) card.append(element('p', 'tour-story', '巡礼已完成，赏金已结算。'));
-      tourDetail.append(card);
-    };
-
-    for (const tour of CONSTELLATION_TOURS) {
-      const chip = element('button', 'chip', tour.cn);
-      chip.type = 'button';
-      chip.addEventListener('click', () => {
-        tourName = tourName === tour.name ? null : tour.name;
-        tourChips.querySelectorAll('.chip').forEach((node) => node.classList.remove('active'));
-        if (tourName) chip.classList.add('active');
-        draw(selected);
-        renderTourDetail();
-      });
-      tourChips.append(chip);
-    }
-    renderTourDetail();
-
     draw(selected);
     list.append(heading, filters, items);
     layout.append(canvas, list);
-    body.append(layout, tourSection);
+    body.append(layout);
     body.append(
       element(
         'p',
