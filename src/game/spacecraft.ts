@@ -1,5 +1,20 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+
+/** NASA 的 GLB 模型用 Draco 压缩网格，解码器随站点一起发布在 data/draco */
+let dracoLoader: DRACOLoader | null = null;
+
+function getGltfLoader(): GLTFLoader {
+  if (!dracoLoader) {
+    dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('./data/draco/');
+    dracoLoader.setDecoderConfig({ type: 'wasm' });
+  }
+  const loader = new GLTFLoader();
+  loader.setDRACOLoader(dracoLoader);
+  return loader;
+}
 
 /**
  * 加载 NASA 3D Resources 的 GLB 航天器模型，
@@ -11,7 +26,7 @@ export function loadSpacecraftModel(
   onReady: (model: THREE.Group) => void,
   options: { brighten?: boolean } = {},
 ): void {
-  const loader = new GLTFLoader();
+  const loader = getGltfLoader();
   loader.load(
     url,
     (gltf) => {
