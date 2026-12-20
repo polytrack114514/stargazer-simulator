@@ -13,6 +13,13 @@ export interface PublishResult {
   bounty?: { title: string; reward: number };
 }
 
+export interface PublishBatchResult {
+  count: number;
+  likes: number;
+  tips: number;
+  bounties: Array<{ title: string; reward: number }>;
+}
+
 export interface LaptopHandlers {
   /** 返回是否购买成功 */
   onBuy(spec: TelescopeSpec): boolean;
@@ -23,6 +30,8 @@ export interface LaptopHandlers {
   /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
   onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
+  /** 一键上传多张还没发布的草图 */
+  onPublishMany(entries: LogEntry[]): PublishBatchResult | null;
   onClose(): void;
 }
 
@@ -414,7 +423,7 @@ export class Laptop {
       el(
         'p',
         'laptop-note',
-        '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次；拍到悬赏目标还能额外领一笔赏金。',
+        '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次；拍到悬赏目标还能额外领一笔赏金。想省事可以直接一键上传全部草图。',
       ),
     );
 
@@ -427,6 +436,35 @@ export class Laptop {
     }
 
     this.renderBounties();
+
+    const pending = this.session.entries.filter((entry) => !this.session.isPublished(entry.id));
+    const toolbar = el('div', 'community-toolbar');
+    const uploadAll = el('button', 'post-action upload-all');
+    uploadAll.type = 'button';
+    if (pending.length === 0) {
+      uploadAll.textContent = '草图都已上传';
+      uploadAll.disabled = true;
+      uploadAll.classList.add('done');
+    } else {
+      // 预估总收益时按上传顺序模拟领悬赏，避免重复计算同一悬赏
+      const claimed = new Set(this.session.claimedBounties);
+      let estimated = 0;
+      for (const entry of pending) {
+        estimated += tipFor(entry);
+        const bounty = bountyForEntry(entry, claimed);
+        if (bounty) {
+          estimated += bounty.reward;
+          claimed.add(bounty.id);
+        }
+      }
+      uploadAll.textContent = `一键上传全部草图（${pending.length} 张 · 预计 ${money(estimated)}）`;
+      uploadAll.classList.add('buy');
+      uploadAll.addEventListener('click', () => {
+        if (this.handlers.onPublishMany(pending)) this.render();
+      });
+    }
+    toolbar.append(uploadAll);
+    this.content.append(toolbar);
 
     const list = el('div', 'post-list');
     for (const entry of this.session.entries) {

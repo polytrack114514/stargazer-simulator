@@ -522,6 +522,38 @@ const laptop = new Laptop(session, {
     );
     return { likes, tips, bounty: claimed };
   },
+  onPublishMany(entries) {
+    let count = 0;
+    let likes = 0;
+    let tips = 0;
+    const bounties: Array<{ title: string; reward: number }> = [];
+
+    for (const entry of entries) {
+      if (!session.publish(entry.id)) continue;
+      const entryTips = tipFor(entry);
+      const entryLikes = likesFor(entry);
+      session.addMoney(entryTips);
+      tips += entryTips;
+      likes += entryLikes;
+      count += 1;
+
+      const bounty = bountyForEntry(entry, session.claimedBounties);
+      if (bounty && session.claimBounty(bounty.id)) {
+        session.addMoney(bounty.reward);
+        bounties.push({ title: bounty.title, reward: bounty.reward });
+      }
+    }
+
+    if (count === 0) return null;
+    refreshWallet();
+    const bountyTotal = bounties.reduce((sum, item) => sum + item.reward, 0);
+    toast(
+      `一键上传 ${count} 张草图：收到 ${likes} 个赞，打赏 ${tips} 元` +
+        (bounties.length > 0 ? `，完成悬赏 ${bounties.length} 项再得 ${bountyTotal} 元` : ''),
+      true,
+    );
+    return { count, likes, tips, bounties };
+  },
   onClose(): void {
     updateStartOverlay();
   },
