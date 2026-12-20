@@ -4,10 +4,12 @@ import { BOUNTIES, bountyForEntry } from '../game/bounties';
 import { CODEX_MILESTONES, commissionsForDate } from '../game/commissions';
 import type { SkyEvent } from '../game/events';
 import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from '../game/locations';
-import { TARGETS, findTarget, kindLabel, type TargetKind } from '../game/targets';
+import { blackMarbleTileUrl, type BlackMarbleSample } from '../game/blackMarble';
+import { TARGETS, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
+import { fetchNasaImage, nasaQueryFor, nasaSearchUrl } from '../game/nasaImages';
 import type { WeatherInfo } from '../game/weather';
 import type { LogEntry, Session } from '../game/session';
-import { drawSketchCard } from './panels';
+import { drawSketchCard, openDialog } from './panels';
 
 export type LaptopApp = 'shop' | 'community' | 'locations' | 'commissions' | 'codex';
 
@@ -37,6 +39,8 @@ export interface LaptopHandlers {
   getSkyEvents(): SkyEvent[];
   /** 当前地点的天气 */
   getWeather(): WeatherInfo;
+  /** 当前地点的 NASA GIBS VIIRS 夜光采样 */
+  getBlackMarble(): BlackMarbleSample | null;
   /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
   onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
@@ -461,14 +465,19 @@ export class Laptop {
       weatherCard.title = `实时天气来源：${weather.source ?? 'Open-Meteo'}`;
     }
     const locationInfo = LOCATIONS[this.handlers.getLocation()];
+    const blackMarble = this.handlers.getBlackMarble();
     const lightCard = el('div', 'status-card');
     lightCard.append(
       el('strong', undefined, `光污染 · Bortle ${locationInfo.bortle}`),
       el(
         'span',
         'status-meta',
-        `天空亮度 ${locationInfo.sqm.toFixed(2)} mag/arcsec² · ${LIGHT_POLLUTION_SOURCE}`,
+        `天空亮度 ${locationInfo.sqm.toFixed(2)} mag/arcsec²` +
+          (blackMarble
+            ? ` · NASA VIIRS 夜光：${blackMarble.label}（${blackMarble.index}/100）`
+            : ' · NASA VIIRS 夜光采样中…'),
       ),
+      el('span', 'status-meta', LIGHT_POLLUTION_SOURCE),
     );
     status.append(weatherCard, lightCard);
 
@@ -519,7 +528,7 @@ export class Laptop {
       el(
         'p',
         'laptop-note',
-        `每记录一个新目标就会点亮图鉴。已收集 ${count} / ${total}，收集到一定数量会自动发放奖励。`,
+        `每记录一个新目标就会点亮图鉴。已收集 ${count} / ${total}，收集到一定数量会自动发放奖励。已点亮的目标可以点开查看 NASA 图库实拍照片。`,
       ),
     );
 
@@ -559,14 +568,70 @@ export class Laptop {
           el('span', 'codex-name', target.name),
           el('span', 'codex-meta', seen ? target.catalog : '未观测'),
         );
-        cell.title = seen
-          ? `${target.name} · ${target.catalog} · ${findTarget(target.id)?.description ?? ''}`
-          : `${target.name}：还没有观测记录`;
+        if (seen) {
+          cell.classList.add('clickable');
+          cell.title = `${target.name} · ${target.catalog} · 点击查看 NASA 实拍与介绍`;
+          cell.addEventListener('click', () => this.openTargetDetail(target));
+        } else {
+          cell.title = `${target.name}：还没有观测记录`;
+        }
         grid.append(cell);
       }
       section.append(grid);
       this.content.append(section);
     }
+  }
+
+  /** 图鉴详情：目标介绍 + NASA Image Library 实拍照片 */
+  private openTargetDetail(target: SkyTarget): void {
+    openDialog(`${target.name} · ${target.catalog}`, (body) => {
+      body.append(
+        el('p', 'laptop-note', target.description),
+        el(
+          'p',
+          'muted',
+          `视星等 ${target.magnitude.toFixed(1)} · 视大小 ${
+            target.sizeArcmin > 0 ? `${target.sizeArcmin}′` : '点源'
+          }`,
+        ),
+      );
+      const card = el('div', 'nasa-card');
+      card.append(el('p', 'muted', '正在从 NASA Image Library 检索实拍照片…'));
+      body.append(card);
+
+      const query = nasaQueryFor(target);
+      void fetchNasaImage(target).then((result) => {
+        if (!card.isConnected) return;
+        if (!result) {
+          card.replaceChildren(
+            el('p', 'muted', `NASA 图库暂时没有找到「${query}」的实拍照片。`),
+          );
+          const search = el('a', 'nasa-link', '在 NASA 图库中搜索 ↗');
+          search.href = nasaSearchUrl(query);
+          search.target = '_blank';
+          search.rel = 'noopener noreferrer';
+          card.append(search);
+          return;
+        }
+        const image = el('img', 'nasa-image');
+        image.src = result.thumbnailUrl;
+        image.alt = result.title;
+        image.loading = 'lazy';
+        image.referrerPolicy = 'no-referrer';
+        const metaParts = [result.credit, result.dateCreated.slice(0, 10)].filter(Boolean);
+        const link = el('a', 'nasa-link', '在 NASA 图库查看大图 ↗');
+        link.href = result.pageUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        card.replaceChildren(
+          image,
+          el('strong', 'nasa-title', result.title),
+          el('span', 'nasa-meta', metaParts.join(' · ')),
+          el('p', 'nasa-desc', result.description.slice(0, 420)),
+          link,
+        );
+      });
+    });
   }
 
   /** 地点：买机票换观测点，装备全部打包带走 */
@@ -603,6 +668,28 @@ export class Laptop {
       );
       lightPollution.title = LIGHT_POLLUTION_SOURCE;
 
+      const tileUrl = blackMarbleTileUrl(info.id);
+      const mapLink = el('a', 'lp-map-link');
+      mapLink.href = tileUrl;
+      mapLink.target = '_blank';
+      mapLink.rel = 'noopener noreferrer';
+      mapLink.title = 'NASA GIBS · VIIRS Black Marble 夜光图（点击查看原图）';
+      const mapImage = el('img', 'lp-map');
+      mapImage.src = tileUrl;
+      mapImage.alt = `${info.name} 附近 VIIRS 夜光图`;
+      mapImage.loading = 'lazy';
+      mapImage.referrerPolicy = 'no-referrer';
+      mapLink.append(mapImage);
+      const currentSample =
+        info.id === current ? this.handlers.getBlackMarble() : null;
+      const mapCaption = el(
+        'span',
+        'lp-map-caption',
+        currentSample
+          ? `NASA GIBS VIIRS 夜光：${currentSample.label}（${currentSample.index}/100）`
+          : 'NASA GIBS · VIIRS Black Marble 夜光图',
+      );
+
       const desc = el('p', 'scope-desc', info.description);
       const auroraNote = el(
         'p',
@@ -631,7 +718,16 @@ export class Laptop {
         });
       }
 
-      card.append(head, coordinates, lightPollution, desc, auroraNote, action);
+      card.append(
+        head,
+        coordinates,
+        lightPollution,
+        mapLink,
+        mapCaption,
+        desc,
+        auroraNote,
+        action,
+      );
       grid.append(card);
     }
     this.content.append(grid);

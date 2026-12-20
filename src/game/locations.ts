@@ -25,7 +25,7 @@ export interface LocationInfo {
 
 /** 光污染参考数据来源，界面里用于标注 */
 export const LIGHT_POLLUTION_SOURCE =
-  'Bortle / SQM 参考 World Atlas of Artificial Night Sky Brightness 与 Light Pollution Atlas 2020';
+  'Bortle / SQM 参考 World Atlas of Artificial Night Sky Brightness 与 Light Pollution Atlas 2020；夜光采样来自 NASA GIBS VIIRS Black Marble';
 
 export const LOCATIONS: Record<LocationId, LocationInfo> = {
   lijiang: {

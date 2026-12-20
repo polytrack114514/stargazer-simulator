@@ -568,6 +568,49 @@ function buildFaintStars(count = 380_000): THREE.Points {
   return points;
 }
 
+/**
+ * 赤道坐标系下的天球网格：直接按 RA/Dec 摆放顶点，
+ * UV 对齐 NASA SVS Deep Star Maps 的等距圆柱投影（0h 赤经在中央，赤经向左增大）。
+ */
+function makeEquatorialSkySphere(radius: number, lonSegments = 96, latSegments = 64): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  for (let iy = 0; iy <= latSegments; iy += 1) {
+    const v = iy / latSegments;
+    const dec = (0.5 - v) * Math.PI;
+    const cosDec = Math.cos(dec);
+    const sinDec = Math.sin(dec);
+    for (let ix = 0; ix <= lonSegments; ix += 1) {
+      const u = ix / lonSegments;
+      const ra = (0.5 - u) * Math.PI * 2;
+      positions.push(
+        cosDec * Math.cos(ra) * radius,
+        cosDec * Math.sin(ra) * radius,
+        sinDec * radius,
+      );
+      uvs.push(u, 1 - v);
+    }
+  }
+  const stride = lonSegments + 1;
+  for (let iy = 0; iy < latSegments; iy += 1) {
+    for (let ix = 0; ix < lonSegments; ix += 1) {
+      const a = iy * stride + ix + 1;
+      const b = iy * stride + ix;
+      const c = (iy + 1) * stride + ix;
+      const d = (iy + 1) * stride + ix + 1;
+      // 外法线朝向球外，从球内看是背面，配合 BackSide 正常显示
+      if (iy !== 0) indices.push(a, d, b);
+      if (iy !== latSegments - 1) indices.push(b, d, c);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
 /** 星空渲染：星点云 + 银河 + 天穹渐变 + 地平辉光。 */
 export class SkyRenderer {
   readonly group = new THREE.Group();
@@ -582,6 +625,9 @@ export class SkyRenderer {
   private readonly milkyWayPoints: THREE.Points;
   private readonly milkyWayClouds: THREE.Points;
   private readonly milkyWayGlow: THREE.Mesh;
+  private readonly milkyWayPhoto: THREE.Mesh;
+  private readonly milkyWayPhotoMaterial: THREE.MeshBasicMaterial;
+  private milkyWayPhotoReady = false;
 
   private readonly faintStars = new THREE.Group();
   private readonly faintPoints: THREE.Points;
@@ -722,10 +768,45 @@ export class SkyRenderer {
     this.faintStars.add(this.faintPoints);
     this.group.add(this.faintStars);
 
+    // NASA SVS Deep Star Maps 2020 真实银河（Gaia DR2 + Hipparcos + Tycho）
+    this.milkyWayPhotoMaterial = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+    });
+    this.milkyWayPhoto = new THREE.Mesh(
+      makeEquatorialSkySphere(SKY_RADIUS - 2.2),
+      this.milkyWayPhotoMaterial,
+    );
+    this.milkyWayPhoto.visible = false;
+    this.milkyWayPhoto.renderOrder = -85;
+    this.milkyWayPhoto.frustumCulled = false;
+
     const points = new THREE.Points(this.geometry, this.material);
     points.frustumCulled = false;
-    this.starField.add(points);
+    this.starField.add(points, this.milkyWayPhoto);
     this.group.add(this.starField);
+
+    const textureLoader = new THREE.TextureLoader();
+    textureLoader.load(
+      './data/milkyway_2020_4k.webp',
+      (texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = 4;
+        texture.wrapS = THREE.RepeatWrapping;
+        this.milkyWayPhotoMaterial.map = texture;
+        this.milkyWayPhotoMaterial.needsUpdate = true;
+        this.milkyWayPhotoReady = true;
+        this.milkyWayPhoto.visible = true;
+        this.setMilkyWayOpacity(this.milkyWayOpacity);
+      },
+      undefined,
+      () => {
+        this.milkyWayPhoto.visible = false;
+      },
+    );
 
     this.group.add(createHorizon());
   }
@@ -770,9 +851,14 @@ export class SkyRenderer {
   setMilkyWayOpacity(value: number): void {
     this.milkyWayOpacity = value;
     const dim = (1 - this.moonlight * 0.78) * (1 - this.daylight * 0.96);
-    (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75 * dim;
-    (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
-    (this.milkyWayClouds.material as THREE.PointsMaterial).opacity = value * 0.62 * dim;
+    const photo = this.milkyWayPhotoReady;
+    this.milkyWayPhotoMaterial.opacity = photo ? value * 0.78 * dim : 0;
+    (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity =
+      value * 0.75 * dim * (photo ? 0.22 : 1);
+    (this.milkyWayPoints.material as THREE.PointsMaterial).opacity =
+      value * 0.97 * dim * (photo ? 0.5 : 1);
+    (this.milkyWayClouds.material as THREE.PointsMaterial).opacity =
+      value * 0.62 * dim * (photo ? 0.42 : 1);
   }
 
   /** 整片星空跟着天球一起转：只更新一次旋转矩阵，不再逐颗重算。 */

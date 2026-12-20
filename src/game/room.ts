@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Obstacle } from './player';
+import { loadSpacecraftModel } from './spacecraft';
 
 export interface RoomBounds {
   minX: number;
@@ -227,6 +228,30 @@ export function buildRoom(): Room {
   desk.add(bookPages);
   group.add(desk);
 
+  // NASA 3D Resources 哈勃空间望远镜模型：摆在观测角的展示台上缓慢旋转
+  const pedestal = new THREE.Group();
+  pedestal.position.set(2.95, 0, 1.45);
+  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.9, 20), STEEL);
+  column.position.y = 0.45;
+  pedestal.add(column);
+  const topPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.05, 20), WOOD);
+  topPlate.position.y = 0.925;
+  pedestal.add(topPlate);
+  const modelLight = new THREE.PointLight(0xbcd4ff, 2.4, 3.2, 2);
+  modelLight.position.set(-0.15, 1.35, -0.25);
+  pedestal.add(modelLight);
+  group.add(pedestal);
+
+  const hubbleDisplay = new THREE.Group();
+  hubbleDisplay.position.set(2.95, 1.3, 1.45);
+  hubbleDisplay.rotation.z = 0.18;
+  group.add(hubbleDisplay);
+  let hubbleLoaded = false;
+  loadSpacecraftModel('./data/hubble.glb', 0.56, (model) => {
+    hubbleDisplay.add(model);
+    hubbleLoaded = true;
+  });
+
   const ambient = new THREE.AmbientLight(0xffdcb0, 0.55);
   group.add(ambient);
   const lamp = new THREE.PointLight(0xffc27a, 14, 14, 2);
@@ -244,6 +269,7 @@ export function buildRoom(): Room {
     obstacles: [
       { x: 0, z: 0.1, radius: 0.82 },
       { x: 1.8, z: 2.95, radius: 0.42 },
+      { x: 2.95, z: 1.45, radius: 0.3 },
     ],
     bounds: { minX: -3.1, maxX: 3.1, minZ: -3.1, maxZ: 3.1 },
     isCaseOpen: () => lidAngle < -1,
@@ -254,6 +280,7 @@ export function buildRoom(): Room {
       lamp.intensity = 13 + Math.sin(elapsed * 3.1) * 0.35;
       lidAngle += (lidTarget - lidAngle) * Math.min(1, dt * 5);
       lidPivot.rotation.x = lidAngle;
+      if (hubbleLoaded) hubbleDisplay.rotation.y += dt * 0.28;
     },
   };
 }

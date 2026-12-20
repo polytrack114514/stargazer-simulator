@@ -15,6 +15,7 @@ import { Player, EYE_HEIGHT } from './game/player';
 import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig, type World } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
 import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from './game/locations';
+import { sampleBlackMarble, type BlackMarbleSample } from './game/blackMarble';
 import {
   EYEPIECES,
   FINDER_FOV_DEG,
@@ -330,6 +331,9 @@ let skyInfoTimer = 0;
 let liveForecast: WeatherForecast | null = null;
 let liveWeatherRequestId = 0;
 let weatherRefreshTimer = 600;
+/** NASA GIBS VIIRS Black Marble 夜光采样 */
+let blackMarble: BlackMarbleSample | null = null;
+let blackMarbleRequestId = 0;
 
 /** 正在叠加的照片（多帧堆栈） */
 let photoStack: { entryId: string; frames: number; lensIndex: number; grade: string } | null = null;
@@ -488,14 +492,20 @@ function computeGlare(): number {
   return Math.pow(lunar.phase, 2.2) * altitude * (1 - daylight);
 }
 
-/** 光污染对肉眼极限星等的影响：由天顶天空亮度（mag/arcsec²）换算，数值越大越暗。 */
+/** VIIRS 夜光采样带来的额外光污染修正，0 为没有数据或无人工灯光 */
+function viirsPenalty(): number {
+  if (!blackMarble || blackMarble.location !== currentLocation) return 0;
+  return clamp(Math.log10(1 + blackMarble.warmMean * 10) * 0.16, 0, 0.35);
+}
+
+/** 光污染对肉眼极限星等的影响：由天顶天空亮度（mag/arcsec²）与 VIIRS 夜光共同换算。 */
 function lightPollutionBoost(): number {
-  return clamp((LOCATIONS[currentLocation].sqm - 21.8) * 1.6, -1.2, 0.6);
+  return clamp((LOCATIONS[currentLocation].sqm - 21.8) * 1.6, -1.2, 0.6) - viirsPenalty();
 }
 
 /** 光污染对深空反差的影响，0 接近无影响，越大越亮。 */
 function lightPollutionGlow(): number {
-  return clamp((21.9 - LOCATIONS[currentLocation].sqm) * 0.5, 0, 0.6);
+  return clamp((21.9 - LOCATIONS[currentLocation].sqm) * 0.5 + viirsPenalty() * 1.2, 0, 0.7);
 }
 
 /** 肉眼能看到的极限星等，满月、白天、云量和光污染都会把它压下去。 */
@@ -575,6 +585,20 @@ async function refreshLiveWeather(force = false): Promise<void> {
   }
 }
 
+/** 拉取当前地点的 NASA GIBS VIIRS 夜光；失败时保留参考光污染数据 */
+async function refreshBlackMarble(): Promise<void> {
+  const location = currentLocation;
+  const requestId = ++blackMarbleRequestId;
+  const sample = await sampleBlackMarble(location);
+  if (requestId !== blackMarbleRequestId) return;
+  if (!sample || location !== currentLocation) return;
+  blackMarble = sample;
+  refreshSkyInfo();
+  applySkyLimit();
+  updateDeepSkyContrast();
+  sky?.setMilkyWayOpacity(milkyWayOpacity());
+}
+
 /** 刷新天气、天象与对应的画面参数 */
 function refreshSkyInfo(): void {
   const live =
@@ -603,6 +627,9 @@ function refreshSkyInfo(): void {
     weather.windKmh !== undefined ? `风速 ${Math.round(weather.windKmh)} km/h` : '',
     weather.humidity !== undefined ? `湿度 ${Math.round(weather.humidity)}%` : '',
     weather.visibilityKm !== undefined ? `能见度 ${weather.visibilityKm.toFixed(0)} km` : '',
+    blackMarble && blackMarble.location === currentLocation
+      ? `NASA GIBS VIIRS 夜光：${blackMarble.label}（${blackMarble.index}/100）`
+      : '',
     LIGHT_POLLUTION_SOURCE,
   ]
     .filter(Boolean)
@@ -789,6 +816,9 @@ const laptop = new Laptop(session, {
   },
   getWeather(): WeatherInfo {
     return weather;
+  },
+  getBlackMarble(): BlackMarbleSample | null {
+    return blackMarble && blackMarble.location === currentLocation ? blackMarble : null;
   },
   onTravel(id): boolean {
     return travelTo(id);
@@ -1319,6 +1349,7 @@ function switchWorld(id: LocationId): void {
   updateDeepSkyContrast();
   updateStartSubtitle();
   void refreshLiveWeather();
+  void refreshBlackMarble();
 }
 
 function updateStartSubtitle(): void {
@@ -2619,6 +2650,7 @@ async function init(): Promise<void> {
   refreshSkyInfo();
   sky.setLimitMagnitude(nakedLimit());
   void refreshLiveWeather();
+  void refreshBlackMarble();
 
   // 开局在装备间里，星空先藏起来
   sky.group.visible = false;

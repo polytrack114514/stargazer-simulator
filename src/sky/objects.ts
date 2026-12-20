@@ -114,6 +114,22 @@ export class MoonRenderer {
       },
     );
 
+    // NASA SVS CGI Moon Kit 的 LOLA 高程图（1440×720），转成凹凸贴图给月面真实起伏
+    loader.load(
+      './data/moon_height.png',
+      (texture) => {
+        texture.anisotropy = 8;
+        texture.wrapS = THREE.RepeatWrapping;
+        material.bumpMap = texture;
+        material.bumpScale = 0.035;
+        material.needsUpdate = true;
+      },
+      undefined,
+      () => {
+        // 没有高程图时保持平滑球面
+      },
+    );
+
     this.glow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: makeGlowTexture(),

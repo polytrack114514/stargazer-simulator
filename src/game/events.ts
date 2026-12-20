@@ -1,9 +1,15 @@
 import { toJulianDate } from '../core/astro';
 import { angularSeparation, moonState } from '../core/moon';
 import { planetEquatorial, type PlanetId } from '../core/planets';
+import { LUNAR_ECLIPSES, SOLAR_ECLIPSES } from './eclipses';
 import type { LocationId } from './locations';
 
-export type SkyEventKind = 'meteor-shower' | 'planet-moon' | 'lunar-eclipse' | 'aurora-storm';
+export type SkyEventKind =
+  | 'meteor-shower'
+  | 'planet-moon'
+  | 'lunar-eclipse'
+  | 'solar-eclipse'
+  | 'aurora-storm';
 
 export interface SkyEvent {
   id: string;
@@ -92,18 +98,6 @@ const METEOR_SHOWERS: readonly ShowerInfo[] = [
   },
 ];
 
-/** 已知月食日期（按当地日期判断） */
-const LUNAR_ECLIPSES: Record<string, { title: string; detail: string; bonus: number }> = {
-  '2026-03-03': { title: '月全食', detail: '月球整个钻进地球本影，会变成暗红色的"血月"。', bonus: 1.8 },
-  '2026-08-28': { title: '月偏食', detail: '月球一部分进入本影，边缘会被地球的影子咬掉一块。', bonus: 1.6 },
-  '2027-02-20': { title: '半影月食', detail: '月球从地球半影里穿过，亮度会缓慢变暗。', bonus: 1.4 },
-  '2027-07-18': { title: '半影月食', detail: '月球从地球半影里穿过，亮度会缓慢变暗。', bonus: 1.4 },
-  '2027-08-17': { title: '半影月食', detail: '月球从地球半影里穿过，亮度会缓慢变暗。', bonus: 1.4 },
-  '2028-01-12': { title: '月偏食', detail: '月球一部分进入本影，边缘会被地球的影子咬掉一块。', bonus: 1.6 },
-  '2028-07-06': { title: '月偏食', detail: '月球一部分进入本影，边缘会被地球的影子咬掉一块。', bonus: 1.6 },
-  '2028-12-31': { title: '月全食', detail: '跨年夜的月全食，月球会变成暗红色的"血月"。', bonus: 1.8 },
-};
-
 const PLANET_NAMES: Record<PlanetId, string> = {
   mars: '火星',
   jupiter: '木星',
@@ -181,15 +175,51 @@ export function getTonightEvents(time: Date, locationId: LocationId): SkyEvent[]
     });
   }
 
-  // 月食
-  const eclipse = LUNAR_ECLIPSES[dateKey];
-  if (eclipse) {
+  // NASA GSFC 日月食历表（2021–2040）
+  const lunarEclipse = LUNAR_ECLIPSES.find((item) => item.date === dateKey);
+  if (lunarEclipse) {
+    const typeName =
+      lunarEclipse.type === 'Total'
+        ? '月全食'
+        : lunarEclipse.type === 'Partial'
+          ? '月偏食'
+          : '半影月食';
+    const parts: string[] = [typeName];
+    if (lunarEclipse.magnitude !== null) {
+      parts.push(`本影食分 ${lunarEclipse.magnitude.toFixed(3)}`);
+    }
+    if (lunarEclipse.duration) parts.push(`持续 ${lunarEclipse.duration}`);
     events.push({
-      id: `eclipse-${dateKey}`,
+      id: `eclipse-lunar-${dateKey}`,
       kind: 'lunar-eclipse',
-      title: eclipse.title,
-      detail: eclipse.detail,
-      bonus: eclipse.bonus,
+      title: typeName,
+      detail: `${parts.join(' · ')}。可见地区：${lunarEclipse.visibility}。数据来源：NASA GSFC Eclipse。`,
+      bonus: lunarEclipse.type === 'Total' ? 1.8 : lunarEclipse.type === 'Partial' ? 1.6 : 1.35,
+      meteorRate: 1,
+    });
+  }
+
+  const solarEclipse = SOLAR_ECLIPSES.find((item) => item.date === dateKey);
+  if (solarEclipse) {
+    const typeName =
+      solarEclipse.type === 'Total'
+        ? '日全食'
+        : solarEclipse.type === 'Annular'
+          ? '日环食'
+          : solarEclipse.type === 'Hybrid'
+            ? '全环食'
+            : '日偏食';
+    const parts: string[] = [typeName];
+    if (solarEclipse.magnitude !== null) {
+      parts.push(`食分 ${solarEclipse.magnitude.toFixed(3)}`);
+    }
+    if (solarEclipse.duration) parts.push(`中心食 ${solarEclipse.duration}`);
+    events.push({
+      id: `eclipse-solar-${dateKey}`,
+      kind: 'solar-eclipse',
+      title: typeName,
+      detail: `${parts.join(' · ')}。可见地区：${solarEclipse.visibility}。数据来源：NASA GSFC Eclipse。`,
+      bonus: solarEclipse.type === 'Total' ? 1.5 : 1.25,
       meteorRate: 1,
     });
   }
