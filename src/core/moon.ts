@@ -20,6 +20,29 @@ export interface MoonState extends EquatorialPosition {
   angularRadiusDeg: number;
   /** 地心距离，公里 */
   distanceKm: number;
+  /** 地心黄经 / 黄纬，度 */
+  eclipticLongitude: number;
+  eclipticLatitude: number;
+  /** 光学天平动：地球在月面坐标系里的经度 / 纬度，度（东经、北纬为正） */
+  librationLon: number;
+  librationLat: number;
+}
+
+/** 把弧度归一到 (-180, 180] 度。 */
+function signedDegrees(radians: number): number {
+  const degrees = radians * RAD;
+  return ((((degrees + 180) % 360) + 360) % 360) - 180;
+}
+
+/** 月球自转轴指向（J2000 赤道坐标，IAU 近似式，保留主周期项）。 */
+export function moonNorthPole(jd: number): EquatorialPosition {
+  const d = jd - 2_451_545.0;
+  const t = d / 36_525;
+  const e1 = (125.045 - 0.0529921 * d) * DEG;
+  return {
+    ra: normalizeDegrees(269.9949 + 0.0031 * t - 3.8787 * sin(e1)),
+    dec: 66.5392 + 0.013 * t + 1.5419 * cos(e1),
+  };
 }
 
 /** 太阳的地心赤道坐标（低精度，误差 < 0.02°）。 */
@@ -89,7 +112,31 @@ export function moonState(jd: number): MoonState {
   const sun = sunEquatorial(jd);
   const phase = (1 - angularSeparation(ra, dec, sun.ra, sun.dec) / 180) / 2;
 
-  return { ra, dec, phase, angularRadiusDeg, distanceKm };
+  // 光学天平动（Meeus 第 53 章近似）：地球在月面坐标系中的位置
+  const ascendingNode = normalizeDegrees(125.04452 - 1934.136261 * t) * DEG;
+  const equatorTilt = 1.54242 * DEG;
+  const w = longitude - ascendingNode;
+  const a = Math.atan2(
+    sin(w) * cosLat * cos(equatorTilt) - sin(latitude) * sin(equatorTilt),
+    cos(w) * cosLat,
+  );
+  const librationLon = signedDegrees(a - argumentOfLatitude);
+  const librationLat =
+    Math.asin(
+      -sin(w) * cosLat * sin(equatorTilt) - sin(latitude) * cos(equatorTilt),
+    ) * RAD;
+
+  return {
+    ra,
+    dec,
+    phase,
+    angularRadiusDeg,
+    distanceKm,
+    eclipticLongitude: normalizeDegrees(longitude * RAD),
+    eclipticLatitude: latitude * RAD,
+    librationLon,
+    librationLat,
+  };
 }
 
 /** 两个赤道坐标之间的角距离（度）。 */

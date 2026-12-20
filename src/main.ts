@@ -3,6 +3,7 @@ import { DEG, clamp, equatorialToHorizontal, horizontalToEquatorial, localSidere
 import { loadCatalog, type Star } from './core/catalog';
 import { resolveOptics, type Eyepiece } from './core/optics';
 import { moonState, sunEquatorial } from './core/moon';
+import { formatLunarCoordinates, lunarFeatureAt } from './core/lunar';
 import { planetState, type PlanetId } from './core/planets';
 import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer, PlanetRenderer, SunRenderer } from './sky/objects';
@@ -1927,6 +1928,18 @@ function updateScopeHud(dt: number): void {
   if (!info) {
     scopeGuideEl.textContent = '目标在地平线下';
     return;
+  }
+
+  // 月球：把视场中心投影到月面，显示真实月面坐标与附近地名
+  if (target.kind === 'moon' && !finderMode) {
+    const selenographic = moon?.selenographicCoordinates(pointing);
+    if (selenographic) {
+      const feature = lunarFeatureAt(selenographic.lon, selenographic.lat);
+      scopeGuideEl.textContent =
+        `月面坐标 ${formatLunarCoordinates(selenographic.lon, selenographic.lat)}` +
+        (feature ? ` · ${feature.name}` : '');
+      return;
+    }
   }
 
   const distance = angleBetween(pointing, info.direction);

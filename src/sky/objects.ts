@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { DEG, equatorialToHorizontal, localSiderealTime } from '../core/astro';
-import { moonState, sunEquatorial } from '../core/moon';
+import { DEG, RAD, equatorialToHorizontal, localSiderealTime } from '../core/astro';
+import { moonNorthPole, moonState, sunEquatorial } from '../core/moon';
 import { galileanMoonStates, planetState, type PlanetId } from '../core/planets';
 import type { SkyTarget } from '../game/targets';
 import { directionFromAltAz } from '../game/telescope';
@@ -78,22 +78,41 @@ function makeGlowTexture(): THREE.CanvasTexture {
   });
 }
 
-/** 月球：真实位置、真实视直径，光照方向由太阳位置决定，所以月相是算出来的。 */
+/** 月球：真实位置、真实视直径、真实月面贴图与天平动，光照方向由太阳位置决定。 */
 export class MoonRenderer {
   readonly group = new THREE.Group();
   private readonly mesh: THREE.Mesh;
   private readonly glow: THREE.Sprite;
-  private readonly sunlight = new THREE.DirectionalLight(0xfff6e5, 2.1);
+  private readonly sunlight = new THREE.DirectionalLight(0xfff6e5, 1.8);
   private daylight = 0;
 
   constructor() {
-    this.mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 48, 32),
-      new THREE.MeshLambertMaterial({ map: makeMoonTexture(), transparent: true }),
-    );
+    const material = new THREE.MeshLambertMaterial({
+      map: makeMoonTexture(),
+      transparent: true,
+    });
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), material);
     // 月球单独放在 layer 1，让它的"阳光"只照亮月面，不污染地面场景
     this.mesh.layers.set(1);
     this.group.add(this.mesh);
+
+    // NASA SVS CGI Moon Kit 真实月面贴图（LROC WAC 拼接，2048×1024 等距圆柱投影）
+    // 加载完成前先用程序化月面占位，加载失败也不影响游戏
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      './data/moon_color_2k.webp',
+      (texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = 8;
+        texture.wrapS = THREE.RepeatWrapping;
+        material.map = texture;
+        material.needsUpdate = true;
+      },
+      undefined,
+      () => {
+        // 保留程序化月面
+      },
+    );
 
     this.glow = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -131,11 +150,71 @@ export class MoonRenderer {
 
     this.group.visible = position.altitude > -2;
 
+    // 真实月面朝向：近地面中心由天平动决定，北极方向用 IAU 月球自转轴近似
+    const earthDir = new THREE.Vector3(-mx, -my, -mz).normalize();
+    const poleEq = moonNorthPole(jd);
+    const poleHorizontal = equatorialToHorizontal(poleEq.ra, poleEq.dec, lst, latitude);
+    const [px, py, pz] = directionFromAltAz(poleHorizontal.altitude, poleHorizontal.azimuth);
+    const poleWorld = new THREE.Vector3(px, py, pz);
+    const poleProjected = poleWorld
+      .clone()
+      .sub(earthDir.clone().multiplyScalar(poleWorld.dot(earthDir)));
+    if (poleProjected.lengthSq() < 1e-8) poleProjected.set(0, 1, 0);
+    poleProjected.normalize();
+
+    const libLon = moon.librationLon * DEG;
+    const libLat = moon.librationLat * DEG;
+    const sinB = Math.sin(libLat);
+    const cosB = Math.cos(libLat);
+    const worldX = earthDir
+      .clone()
+      .multiplyScalar(cosB)
+      .sub(poleProjected.clone().multiplyScalar(sinB));
+    const worldY = earthDir
+      .clone()
+      .multiplyScalar(sinB)
+      .add(poleProjected.clone().multiplyScalar(cosB));
+    const worldZ = new THREE.Vector3().crossVectors(worldX, worldY);
+    const localX = new THREE.Vector3(Math.cos(libLon), 0, -Math.sin(libLon));
+    const localY = new THREE.Vector3(0, 1, 0);
+    const localZ = new THREE.Vector3().crossVectors(localX, localY);
+    const localBasis = new THREE.Matrix4().makeBasis(localX, localY, localZ);
+    const worldBasis = new THREE.Matrix4().makeBasis(worldX, worldY, worldZ);
+    const rotation = new THREE.Matrix4().multiplyMatrices(
+      worldBasis,
+      localBasis.clone().transpose(),
+    );
+    this.mesh.quaternion.setFromRotationMatrix(rotation);
+
     const sun = sunEquatorial(jd);
     const sunHorizontal = equatorialToHorizontal(sun.ra, sun.dec, lst, latitude);
     const [sx, sy, sz] = directionFromAltAz(sunHorizontal.altitude, sunHorizontal.azimuth);
     this.sunlight.position.set(sx * SKY_RADIUS * 1.6, sy * SKY_RADIUS * 1.6, sz * SKY_RADIUS * 1.6);
     this.sunlight.target.position.set(0, 0, 0);
+  }
+
+  /** 把世界方向（望远镜指向）投影到月面，返回月面经纬度；没指向月面时返回 null。 */
+  selenographicCoordinates(
+    direction: [number, number, number],
+  ): { lon: number; lat: number } | null {
+    const ray = new THREE.Vector3(direction[0], direction[1], direction[2]).normalize();
+    const center = this.mesh.position;
+    const radius = this.mesh.scale.x;
+    const b = center.dot(ray);
+    const c = center.lengthSq() - radius * radius;
+    const discriminant = b * b - c;
+    if (discriminant < 0) return null;
+    const t = b - Math.sqrt(discriminant);
+    if (t <= 0) return null;
+
+    const hit = ray.multiplyScalar(t);
+    const local = hit
+      .sub(center)
+      .applyQuaternion(this.mesh.quaternion.clone().invert())
+      .normalize();
+    const lat = Math.asin(Math.max(-1, Math.min(1, local.y))) * RAD;
+    const lon = Math.atan2(-local.z, local.x) * RAD;
+    return { lon, lat };
   }
 }
 
