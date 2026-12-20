@@ -52,6 +52,8 @@ export class AuroraRenderer {
   readonly group = new THREE.Group();
   private readonly material: THREE.ShaderMaterial;
   private enabled = false;
+  /** 极光爆发倍率，1 为常态 */
+  private storm = 1;
 
   constructor() {
     this.material = new THREE.ShaderMaterial({
@@ -80,6 +82,11 @@ export class AuroraRenderer {
     if (!enabled) this.group.visible = false;
   }
 
+  /** 极光爆发时调亮 */
+  setStorm(multiplier: number): void {
+    this.storm = Math.max(0.5, Math.min(2.2, multiplier));
+  }
+
   update(elapsed: number, daylight: number): void {
     if (!this.enabled) {
       this.group.visible = false;
@@ -89,7 +96,7 @@ export class AuroraRenderer {
     // 天越黑越明显，并有一点缓慢的强弱起伏
     const night = Math.max(0, 1 - daylight * 1.15);
     const pulse = 0.72 + 0.28 * Math.sin(elapsed * 0.09);
-    const intensity = night * pulse;
+    const intensity = Math.min(1, night * pulse * this.storm);
     this.material.uniforms.uIntensity.value = intensity;
     this.material.uniforms.uTime.value = elapsed;
     this.group.visible = intensity > 0.02;

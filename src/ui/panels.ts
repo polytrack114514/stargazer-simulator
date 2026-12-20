@@ -581,7 +581,15 @@ export function openLogPanel(session: Session): void {
       const save = element('button', 'sketch-save', '存成图片');
       save.type = 'button';
       save.addEventListener('click', () => void exportSketch(canvas, entry));
-      card.append(pin, canvas, note, save);
+      card.append(pin, canvas);
+      if (entry.grade) {
+        const gradeText =
+          `评级 ${entry.grade}` +
+          (entry.frames && entry.frames > 1 ? ` · ${entry.frames} 帧堆栈` : '') +
+          (entry.event ? ` · ${entry.event}` : '');
+        card.append(element('span', `sketch-grade grade-${entry.grade.toLowerCase()}`, gradeText));
+      }
+      card.append(note, save);
       board.append(card);
     }
     body.append(board);

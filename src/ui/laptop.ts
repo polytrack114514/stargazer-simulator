@@ -1,11 +1,15 @@
 import { TELESCOPES, typeLabel, type TelescopeSpec } from '../game/telescopes';
 import { CAMERAS, type CameraSpec } from '../game/cameras';
 import { BOUNTIES, bountyForEntry } from '../game/bounties';
+import { CODEX_MILESTONES, commissionsForDate } from '../game/commissions';
+import type { SkyEvent } from '../game/events';
 import { LOCATIONS, type LocationId } from '../game/locations';
+import { TARGETS, findTarget, kindLabel, type TargetKind } from '../game/targets';
+import type { WeatherInfo } from '../game/weather';
 import type { LogEntry, Session } from '../game/session';
 import { drawSketchCard } from './panels';
 
-export type LaptopApp = 'shop' | 'community' | 'locations';
+export type LaptopApp = 'shop' | 'community' | 'locations' | 'commissions' | 'codex';
 
 export interface PublishResult {
   likes: number;
@@ -24,9 +28,15 @@ export interface LaptopHandlers {
   /** 返回是否购买成功 */
   onBuy(spec: TelescopeSpec): boolean;
   onBuyCamera(spec: CameraSpec): boolean;
-  onBuyFilter(): boolean;
+  onBuyAccessory(id: string, price: number): boolean;
   /** 当前所在地 */
   getLocation(): LocationId;
+  /** 当前游戏内时间 */
+  getTime(): Date;
+  /** 今晚生效的天象 */
+  getSkyEvents(): SkyEvent[];
+  /** 当前地点的天气 */
+  getWeather(): WeatherInfo;
   /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
   onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
@@ -43,6 +53,35 @@ export const NEBULA_FILTER = {
   description:
     '压掉城市光与天光，只让氧 III 和氢 β 的谱线通过。星云和行星状星云的对比度明显提升，小镜子也能看出和不开滤镜的差别。',
 } as const;
+
+/** 更窄带的 OIII 滤镜 */
+export const OIII_FILTER = {
+  id: 'oiii',
+  name: 'OIII 窄带滤镜',
+  price: 1800,
+  description:
+    '只让双电离氧的 500.7 nm 谱线通过，星云对比度比 UHC 更高，但恒星会明显变暗，适合专门盯行星状星云和电离氢区。',
+} as const;
+
+/** 2× 巴洛镜 */
+export const BARLOW = {
+  id: 'barlow',
+  name: '2× 巴洛增倍镜',
+  price: 1400,
+  description:
+    '接在目镜前把有效焦距翻倍：放大倍率 ×2、视场减半，看月面和行星细节更从容。目镜里按 B 开关。',
+} as const;
+
+/** GoTo 自动寻星模块 */
+export const GOTO_MODULE = {
+  id: 'goto',
+  name: 'GoTo 自动寻星模块',
+  price: 5200,
+  description:
+    '装在赤道仪上的电动寻星组件：先在星图里选好目标，进目镜后按 T 自动转到目标位置，不用再手动一点点对。',
+} as const;
+
+export const ACCESSORIES = [NEBULA_FILTER, OIII_FILTER, BARLOW, GOTO_MODULE] as const;
 
 const TIP_BASE: Record<string, number> = {
   星系: 340,
@@ -136,6 +175,8 @@ export class Laptop {
       ['shop', '商店'],
       ['community', '天文社区'],
       ['locations', '地点'],
+      ['commissions', '委托'],
+      ['codex', '图鉴'],
     ];
     for (const [id, label] of apps) {
       const button = el('button', 'dock-button', label);
@@ -182,7 +223,9 @@ export class Laptop {
     this.content.replaceChildren();
     if (this.app === 'shop') this.renderShop();
     else if (this.app === 'community') this.renderCommunity();
-    else this.renderLocations();
+    else if (this.app === 'locations') this.renderLocations();
+    else if (this.app === 'commissions') this.renderCommissions();
+    else this.renderCodex();
   }
 
   private renderShop(): void {
@@ -246,7 +289,7 @@ export class Laptop {
 
     this.content.append(grid);
     this.renderCameras();
-    this.renderFilters();
+    this.renderAccessories();
   }
 
   private renderCameras(): void {
@@ -307,53 +350,207 @@ export class Laptop {
     this.content.append(grid);
   }
 
-  /** 目镜滤镜商品 */
-  private renderFilters(): void {
+  /** 目镜配件与进阶器材 */
+  private renderAccessories(): void {
     this.content.append(
       el('h3', 'laptop-title', '配件'),
-      el('p', 'laptop-note', '滤镜拧在目镜前端，目镜里按 G 开关，只影响目视观察。'),
+      el(
+        'p',
+        'laptop-note',
+        '滤镜拧在目镜前端，目镜里按 G 循环切换；巴洛镜按 B 开关；GoTo 在星图里选好目标后进目镜按 T 自动转过去。',
+      ),
     );
 
     const grid = el('div', 'shop-grid');
-    const owned = this.session.isOwned(NEBULA_FILTER.id);
-    const card = el('article', `scope-card${owned ? ' equipped' : ''}`);
 
-    const head = el('div', 'scope-head');
-    head.append(el('strong', 'scope-name', NEBULA_FILTER.name), el('span', 'scope-type', '目镜滤镜'));
+    for (const item of ACCESSORIES) {
+      const owned = this.session.isOwned(item.id);
+      const card = el('article', `scope-card${owned ? ' equipped' : ''}`);
 
-    const specs = el('div', 'scope-specs');
-    for (const [key, value] of [
-      ['安装', '25 / 10 mm 目镜通用'],
-      ['效果', '星云对比度 +0.9 等'],
-    ]) {
-      const row = el('div', 'scope-row');
-      row.append(el('span', undefined, key), el('span', undefined, value));
-      specs.append(row);
+      const head = el('div', 'scope-head');
+      head.append(el('strong', 'scope-name', item.name), el('span', 'scope-type', '器材升级'));
+
+      const specs = el('div', 'scope-specs');
+      const rows: Array<[string, string]> =
+        item.id === 'uhc'
+          ? [
+              ['安装', '25 / 10 mm 目镜通用'],
+              ['效果', '星云对比度 +0.9 等'],
+            ]
+          : item.id === 'oiii'
+            ? [
+                ['安装', '25 / 10 mm 目镜通用'],
+                ['效果', '星云对比度 +1.4 等'],
+              ]
+            : item.id === 'barlow'
+              ? [
+                  ['倍率', '有效焦距 ×2'],
+                  ['代价', '视场减半'],
+                ]
+              : [
+                  ['操作', '目镜里按 T'],
+                  ['前提', '先在星图选中目标'],
+                ];
+      for (const [key, value] of rows) {
+        const row = el('div', 'scope-row');
+        row.append(el('span', undefined, key), el('span', undefined, value));
+        specs.append(row);
+      }
+
+      const desc = el('p', 'scope-desc', item.description);
+      const action = el('button', 'scope-action');
+      action.type = 'button';
+
+      if (owned) {
+        action.textContent =
+          item.id === 'uhc' || item.id === 'oiii'
+            ? '已拥有 · 目镜里按 G 使用'
+            : item.id === 'barlow'
+              ? '已拥有 · 目镜里按 B 开关'
+              : '已拥有 · 目镜里按 T 自动寻星';
+        action.disabled = true;
+        action.classList.add('done');
+      } else {
+        const affordable = this.session.money >= item.price;
+        action.textContent = affordable
+          ? `购买 ${money(item.price)}`
+          : `${money(item.price)} · 余额不足`;
+        action.disabled = !affordable;
+        action.classList.toggle('buy', affordable);
+        action.addEventListener('click', () => {
+          if (this.handlers.onBuyAccessory(item.id, item.price)) this.render();
+        });
+      }
+
+      card.append(head, specs, desc, action);
+      grid.append(card);
     }
 
-    const desc = el('p', 'scope-desc', NEBULA_FILTER.description);
-    const action = el('button', 'scope-action');
-    action.type = 'button';
-
-    if (owned) {
-      action.textContent = '已拥有 · 目镜里按 G 使用';
-      action.disabled = true;
-      action.classList.add('done');
-    } else {
-      const affordable = this.session.money >= NEBULA_FILTER.price;
-      action.textContent = affordable
-        ? `购买 ${money(NEBULA_FILTER.price)}`
-        : `${money(NEBULA_FILTER.price)} · 余额不足`;
-      action.disabled = !affordable;
-      action.classList.toggle('buy', affordable);
-      action.addEventListener('click', () => {
-        if (this.handlers.onBuyFilter()) this.render();
-      });
-    }
-
-    card.append(head, specs, desc, action);
-    grid.append(card);
     this.content.append(grid);
+  }
+
+  /** 每日委托、今晚天象与天气 */
+  private renderCommissions(): void {
+    const now = this.handlers.getTime();
+    const events = this.handlers.getSkyEvents();
+    const weather = this.handlers.getWeather();
+
+    this.content.append(
+      el('h3', 'laptop-title', '今日委托'),
+      el(
+        'p',
+        'laptop-note',
+        '每天 0 点刷新三条观测委托，完成后自动结算赏金；今晚天象与天气也会影响观测收益。',
+      ),
+    );
+
+    const status = el('div', 'commission-status');
+    const weatherCard = el('div', 'status-card');
+    weatherCard.append(
+      el('strong', undefined, `天气 · ${weather.cloudLabel}`),
+      el(
+        'span',
+        'status-meta',
+        `云量 ${Math.round(weather.cloud * 100)}% · 视宁度 ${weather.seeingLabel}`,
+      ),
+    );
+    status.append(weatherCard);
+
+    if (events.length > 0) {
+      for (const event of events) {
+        const card = el('div', 'status-card event');
+        card.append(
+          el('strong', undefined, `今晚天象 · ${event.title}`),
+          el('span', 'status-meta', `${event.detail}（收益 ×${event.bonus.toFixed(2)}）`),
+        );
+        status.append(card);
+      }
+    } else {
+      const card = el('div', 'status-card');
+      card.append(el('strong', undefined, '今晚天象 · 无特殊天象'), el('span', 'status-meta', '适合按自己的节奏慢慢看'));
+      status.append(card);
+    }
+    this.content.append(status);
+
+    const list = el('div', 'commission-list');
+    const commissions = commissionsForDate(now);
+    for (const commission of commissions) {
+      const done = this.session.isCommissionClaimed(commission.id);
+      const card = el('div', `commission${done ? ' done' : ''}`);
+      const head = el('div', 'commission-head');
+      head.append(
+        el('strong', undefined, commission.title),
+        el('span', 'commission-reward', money(commission.reward)),
+      );
+      card.append(
+        head,
+        el('p', 'commission-detail', commission.detail),
+        el('span', 'commission-state', done ? '已完成 · 赏金已到账' : '待完成'),
+      );
+      list.append(card);
+    }
+    this.content.append(list);
+  }
+
+  /** 天体图鉴：收集进度与里程碑 */
+  private renderCodex(): void {
+    const discovered = this.session.discovered;
+    const total = TARGETS.length;
+    const count = TARGETS.filter((target) => discovered.has(target.id)).length;
+
+    this.content.append(
+      el('h3', 'laptop-title', '天体图鉴'),
+      el(
+        'p',
+        'laptop-note',
+        `每记录一个新目标就会点亮图鉴。已收集 ${count} / ${total}，收集到一定数量会自动发放奖励。`,
+      ),
+    );
+
+    const progress = el('div', 'codex-progress');
+    const bar = el('div', 'codex-bar');
+    const fill = el('div', 'codex-fill');
+    fill.style.width = `${total > 0 ? (count / total) * 100 : 0}%`;
+    bar.append(fill);
+    progress.append(bar, el('span', 'codex-count', `${Math.round((count / Math.max(total, 1)) * 100)}%`));
+    this.content.append(progress);
+
+    const milestones = el('div', 'codex-milestones');
+    for (const milestone of CODEX_MILESTONES) {
+      const claimed = this.session.isCodexClaimed(milestone.id);
+      const reached = count >= milestone.count;
+      const item = el('div', `codex-milestone${claimed ? ' done' : reached ? ' ready' : ''}`);
+      item.append(
+        el('strong', undefined, milestone.title),
+        el('span', undefined, `${milestone.count} 种 · ${money(milestone.reward)}`),
+      );
+      milestones.append(item);
+    }
+    this.content.append(milestones);
+
+    const kinds: TargetKind[] = ['star', 'nebula', 'cluster', 'galaxy', 'planetary', 'planet', 'moon'];
+    for (const kind of kinds) {
+      const targets = TARGETS.filter((target) => target.kind === kind);
+      if (targets.length === 0) continue;
+      const found = targets.filter((target) => discovered.has(target.id)).length;
+      const section = el('div', 'codex-section');
+      section.append(el('h4', 'codex-heading', `${kindLabel(kind)} · ${found}/${targets.length}`));
+      const grid = el('div', 'codex-grid');
+      for (const target of targets) {
+        const seen = discovered.has(target.id);
+        const cell = el('div', `codex-item${seen ? ' seen' : ''}`);
+        cell.append(
+          el('span', 'codex-name', target.name),
+          el('span', 'codex-meta', seen ? target.catalog : '未观测'),
+        );
+        cell.title = seen
+          ? `${target.name} · ${target.catalog} · ${findTarget(target.id)?.description ?? ''}`
+          : `${target.name}：还没有观测记录`;
+        grid.append(cell);
+      }
+      section.append(grid);
+      this.content.append(section);
+    }
   }
 
   /** 地点：买机票换观测点，装备全部打包带走 */
@@ -423,7 +620,7 @@ export class Laptop {
       el(
         'p',
         'laptop-note',
-        '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次；拍到悬赏目标还能额外领一笔赏金。想省事可以直接一键上传全部草图。',
+        '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次；拍到悬赏目标还能额外领一笔赏金。想省事可以直接一键上传全部草图。A / S 级星空照片当天第一张上传会入选「每日一图」，额外奖励 ¥300。',
       ),
     );
 
@@ -478,9 +675,13 @@ export class Laptop {
       thumb.style.height = '82px';
 
       const info = el('div', 'post-info');
+      const metaParts = [`${entry.kind} · ${formatDate(entry.isoTime)}`];
+      if (entry.grade) metaParts.push(`评级 ${entry.grade}`);
+      if (entry.frames && entry.frames > 1) metaParts.push(`${entry.frames} 帧堆栈`);
+      if (entry.event) metaParts.push(entry.event);
       info.append(
         el('strong', undefined, entry.targetName),
-        el('span', 'post-meta', `${entry.kind} · ${formatDate(entry.isoTime)}`),
+        el('span', 'post-meta', metaParts.join(' · ')),
       );
 
       const action = el('button', 'post-action');

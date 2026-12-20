@@ -28,11 +28,15 @@ import {
   typeLabel,
   type TelescopeSpec,
 } from './game/telescopes';
-import { Laptop, NEBULA_FILTER, likesFor, tipFor } from './ui/laptop';
+import { Laptop, ACCESSORIES, NEBULA_FILTER, likesFor, tipFor } from './ui/laptop';
 import { CAMERAS, findCamera, type CameraSpec } from './game/cameras';
 import { bountyForEntry } from './game/bounties';
+import { CODEX_MILESTONES, commissionForEntry, commissionsForDate, localDateKey } from './game/commissions';
+import { eventBonusOf, getTonightEvents, meteorRateOf, type SkyEvent } from './game/events';
+import { DAILY_PICK_REWARD, evaluatePhoto } from './game/photography';
+import { weatherAt, type WeatherInfo } from './game/weather';
 import { DEEP_SKY_IDS, TARGETS, findTarget, kindLabel, type SkyTarget } from './game/targets';
-import { MISSIONS, Session } from './game/session';
+import { MISSIONS, Session, type LogEntry } from './game/session';
 import {
   closeDialog,
   isDialogOpen,
@@ -77,6 +81,8 @@ const cameraStatusEl = must<HTMLDivElement>('camera-status');
 const cameraStatusText = must<HTMLSpanElement>('camera-status-text');
 const fadeEl = must<HTMLDivElement>('fade');
 const loaderEl = must<HTMLDivElement>('loader');
+const weatherChip = must<HTMLSpanElement>('weather-chip');
+const eventChip = must<HTMLSpanElement>('event-chip');
 
 /** 触屏设备：用虚拟摇杆和屏幕按钮代替键鼠 */
 const isTouchDevice =
@@ -279,8 +285,20 @@ let daylight = 0;
 let sunAltitude = -90;
 let sunAzimuth = 0;
 
-/** 是否装了星云滤镜（买了之后才允许打开） */
-let nebulaFilter = false;
+/** 星云滤镜模式：没有 / UHC / OIII，按 G 在已拥有的滤镜间循环 */
+let filterMode: 'none' | 'uhc' | 'oiii' = 'none';
+/** 2× 巴洛镜是否接在目镜前 */
+let barlowOn = false;
+
+/** 当前地点的天气与今晚天象 */
+let weather: WeatherInfo = weatherAt(currentLocation, new Date());
+let skyEvents: SkyEvent[] = getTonightEvents(new Date(), currentLocation);
+let eventBonus = 1;
+let meteorRate = 1;
+let skyInfoTimer = 0;
+
+/** 正在叠加的照片（多帧堆栈） */
+let photoStack: { entryId: string; frames: number; lensIndex: number; grade: string } | null = null;
 
 const sound = new Soundscape();
 
@@ -395,7 +413,14 @@ function exposureSeconds(): number {
 }
 
 function currentOptics(): ReturnType<typeof resolveOptics> {
-  return resolveOptics(currentTelescope(), currentEyepiece());
+  const telescope = currentTelescope();
+  return resolveOptics(
+    {
+      apertureMm: telescope.apertureMm,
+      focalLengthMm: telescope.focalLengthMm * (barlowOn ? 2 : 1),
+    },
+    currentEyepiece(),
+  );
 }
 
 function currentFov(): number {
@@ -403,9 +428,17 @@ function currentFov(): number {
   return currentOptics().trueFovDeg;
 }
 
-/** 买了滤镜并且打开了才算生效 */
+/** 滤镜是否生效 */
 function filterActive(): boolean {
-  return nebulaFilter && session.isOwned(NEBULA_FILTER.id);
+  if (filterMode === 'uhc') return session.isOwned(NEBULA_FILTER.id);
+  if (filterMode === 'oiii') return session.isOwned('oiii');
+  return false;
+}
+
+/** 滤镜对星云对比度的加成 */
+function filterStrength(): number {
+  if (!filterActive()) return 0;
+  return filterMode === 'oiii' ? 1.4 : 0.9;
 }
 
 /** 月光有多亮：满月当空最亮，落山后归零。 */
@@ -418,15 +451,24 @@ function computeGlare(): number {
   return Math.pow(lunar.phase, 2.2) * altitude * (1 - daylight);
 }
 
-/** 肉眼能看到的极限星等，满月和白天都会把它压下去。 */
+/** 肉眼能看到的极限星等，满月、白天和云量都会把它压下去。 */
 function nakedLimit(): number {
-  return Math.max(-3, NAKED_EYE_LIMIT - glare * 2.8 - daylight * 16);
+  return Math.max(-3, NAKED_EYE_LIMIT - glare * 2.8 - weather.cloud * 2.6 - daylight * 16);
 }
 
-/** 目镜里的极限星等由口径决定，再被月光、日光和滤镜修正。 */
+/** 目镜里的极限星等由口径决定，再被月光、日光、云量和滤镜修正。 */
 function scopeLimit(): number {
   const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT);
-  return Math.max(-3, base - glare * 2.2 - (filterActive() ? 0.4 : 0) - daylight * 16);
+  const filterBonus = filterMode === 'oiii' ? 0.7 : filterMode === 'uhc' ? 0.4 : 0;
+  return Math.max(
+    -3,
+    base - glare * 2.2 - weather.cloud * 2.0 - (filterActive() ? filterBonus : 0) - daylight * 16,
+  );
+}
+
+/** 银河的显示强度：云量和月光都会冲淡它。 */
+function milkyWayOpacity(): number {
+  return Math.max(0.05, 0.8 * (1 - weather.cloud * 0.7) * (1 - glare * 0.3));
 }
 
 /** 把当下该看到的星等交给画面。 */
@@ -442,30 +484,116 @@ function applySkyLimit(): void {
   }
 }
 
-/** 深空天体的可见度跟着口径、月光和滤镜走。 */
+/** 深空天体的可见度跟着口径、月光、云量和滤镜走。 */
 function updateDeepSkyContrast(): void {
   deepSky?.setContrast({
     apertureMm: currentTelescope().apertureMm,
-    skyBrightness: glare,
+    skyBrightness: glare + weather.cloud * 0.4,
     daylight,
     filter: filterActive(),
+    filterStrength: filterStrength(),
   });
 }
 
+/** 刷新天气、天象与对应的画面参数 */
+function refreshSkyInfo(): void {
+  weather = weatherAt(currentLocation, state.time);
+  skyEvents = getTonightEvents(state.time, currentLocation);
+  eventBonus = eventBonusOf(skyEvents);
+  meteorRate = meteorRateOf(skyEvents);
+  meteors?.setActivity(meteorRate);
+  aurora?.setStorm(skyEvents.some((event) => event.kind === 'aurora-storm') ? 1.7 : 1);
+
+  weatherChip.textContent = `云量 ${Math.round(weather.cloud * 100)}% · 视宁度 ${weather.seeingLabel}`;
+  if (skyEvents.length > 0) {
+    eventChip.hidden = false;
+    eventChip.textContent = `今晚天象：${skyEvents.map((event) => event.title).join(' · ')}`;
+  } else {
+    eventChip.hidden = true;
+  }
+}
+
+/** 记录或照片触发的委托与图鉴奖励，返回要提示的文字 */
+function checkRewards(entry: LogEntry): string[] {
+  const messages: string[] = [];
+  const commissions = commissionsForDate(state.time);
+  const commission = commissionForEntry(entry, commissions, session.claimedCommissions);
+  if (commission && session.claimCommission(commission.id)) {
+    session.addMoney(commission.reward);
+    messages.push(`委托完成：${commission.title} +¥${commission.reward}`);
+  }
+  for (const milestone of CODEX_MILESTONES) {
+    if (session.discoveredCount >= milestone.count && session.claimCodex(milestone.id)) {
+      session.addMoney(milestone.reward);
+      messages.push(`图鉴里程碑「${milestone.title}」+¥${milestone.reward}`);
+    }
+  }
+  if (messages.length > 0) refreshWallet();
+  return messages;
+}
+
 function toggleFilter(): void {
-  if (!session.isOwned(NEBULA_FILTER.id)) {
+  const owned: Array<'uhc' | 'oiii'> = [];
+  if (session.isOwned(NEBULA_FILTER.id)) owned.push('uhc');
+  if (session.isOwned('oiii')) owned.push('oiii');
+  if (owned.length === 0) {
     toast('还没有星云滤镜：按 1 打开电脑，在商店的「配件」里买一支');
     return;
   }
-  nebulaFilter = !nebulaFilter;
+  const cycle: Array<'none' | 'uhc' | 'oiii'> = ['none', ...owned];
+  const index = cycle.indexOf(filterMode);
+  filterMode = cycle[(index + 1) % cycle.length];
   applySkyLimit();
   updateDeepSkyContrast();
   syncTouchUi();
-  toast(nebulaFilter ? '装上 UHC 星云滤镜：星云对比度更高，恒星稍暗' : '取下星云滤镜');
+  if (filterMode === 'uhc') toast('装上 UHC 星云滤镜：星云对比度更高，恒星稍暗');
+  else if (filterMode === 'oiii') toast('装上 OIII 窄带滤镜：星云对比度最高，恒星明显变暗');
+  else toast('取下星云滤镜');
+}
+
+function toggleBarlow(): void {
+  if (!session.isOwned('barlow')) {
+    toast('还没有巴洛镜：按 1 打开电脑，在商店的「配件」里购买');
+    return;
+  }
+  barlowOn = !barlowOn;
+  syncTouchUi();
+  toast(barlowOn ? '接上 2× 巴洛镜：放大倍率翻倍，视场减半' : '取下巴洛镜');
+}
+
+function gotoTarget(): void {
+  if (!session.isOwned('goto')) {
+    toast('还没有 GoTo 自动寻星模块：在商店的「配件」里购买');
+    return;
+  }
+  if (!selectedTargetId) {
+    toast('先在星图里选一个目标，再按 T 自动寻星');
+    return;
+  }
+  const target = findTarget(selectedTargetId);
+  if (!target) return;
+  const info = targetDirection(target);
+  if (!info) {
+    toast(`${target.name} 现在在地平线下，换个时间再来`);
+    return;
+  }
+  activeRig?.mount.aimingAt(info.altitude, info.azimuth);
+  if (activeRig) applyRigAim(activeRig);
+  toast(`GoTo 自动寻星：镜筒转向 ${target.name}`, true);
 }
 
 function toggleMute(): void {
   toast(sound.toggleMute() ? '环境音已静音' : '恢复环境音');
+}
+
+/** A / S 级星空照片当天第一张上传，入选社区「每日一图」 */
+function claimDailyPick(entry: LogEntry): boolean {
+  if (entry.kind !== '星空照片') return false;
+  if (entry.grade !== 'A' && entry.grade !== 'S') return false;
+  const dailyId = `daily-${localDateKey(state.time)}`;
+  if (!session.claimBounty(dailyId)) return false;
+  session.addMoney(DAILY_PICK_REWARD);
+  return true;
 }
 
 const laptop = new Laptop(session, {
@@ -487,16 +615,32 @@ const laptop = new Laptop(session, {
     toast(`买下 ${spec.name}，已经单独架在观测场的三脚架上，走过去按 E 使用`, true);
     return true;
   },
-  onBuyFilter(): boolean {
-    if (session.isOwned(NEBULA_FILTER.id)) return false;
-    if (!session.spend(NEBULA_FILTER.price)) return false;
-    session.own(NEBULA_FILTER.id);
+  onBuyAccessory(id, price): boolean {
+    if (session.isOwned(id)) return false;
+    if (!session.spend(price)) return false;
+    session.own(id);
     refreshWallet();
-    toast('买下 UHC 星云滤镜，进目镜后按 G 开关', true);
+    const name = ACCESSORIES.find((item) => item.id === id)?.name ?? '配件';
+    const hint =
+      id === 'uhc' || id === 'oiii'
+        ? '，进目镜后按 G 切换'
+        : id === 'barlow'
+          ? '，进目镜后按 B 开关'
+          : '，在星图选好目标后进目镜按 T 自动寻星';
+    toast(`买下 ${name}${hint}`, true);
     return true;
   },
   getLocation(): LocationId {
     return currentLocation;
+  },
+  getTime(): Date {
+    return state.time;
+  },
+  getSkyEvents(): SkyEvent[] {
+    return skyEvents;
+  },
+  getWeather(): WeatherInfo {
+    return weather;
   },
   onTravel(id): boolean {
     return travelTo(id);
@@ -513,11 +657,13 @@ const laptop = new Laptop(session, {
       session.addMoney(bounty.reward);
       claimed = { title: bounty.title, reward: bounty.reward };
     }
+    const daily = claimDailyPick(entry);
     refreshWallet();
     toast(
-      claimed
-        ? `《${entry.targetName}》打赏 ${tips} 元，完成悬赏《${claimed.title}》再得 ${claimed.reward} 元`
-        : `《${entry.targetName}》收到 ${likes} 个赞，打赏 ${tips} 元`,
+      `《${entry.targetName}》${daily ? '入选今日每日一图！' : ''}` +
+        `打赏 ${tips} 元` +
+        (claimed ? `，完成悬赏《${claimed.title}》再得 ${claimed.reward} 元` : '') +
+        (daily ? `，每日一图奖励 ${DAILY_PICK_REWARD} 元` : ''),
       true,
     );
     return { likes, tips, bounty: claimed };
@@ -526,6 +672,7 @@ const laptop = new Laptop(session, {
     let count = 0;
     let likes = 0;
     let tips = 0;
+    let dailyPicks = 0;
     const bounties: Array<{ title: string; reward: number }> = [];
 
     for (const entry of entries) {
@@ -542,6 +689,7 @@ const laptop = new Laptop(session, {
         session.addMoney(bounty.reward);
         bounties.push({ title: bounty.title, reward: bounty.reward });
       }
+      if (claimDailyPick(entry)) dailyPicks += 1;
     }
 
     if (count === 0) return null;
@@ -549,7 +697,8 @@ const laptop = new Laptop(session, {
     const bountyTotal = bounties.reduce((sum, item) => sum + item.reward, 0);
     toast(
       `一键上传 ${count} 张草图：收到 ${likes} 个赞，打赏 ${tips} 元` +
-        (bounties.length > 0 ? `，完成悬赏 ${bounties.length} 项再得 ${bountyTotal} 元` : ''),
+        (bounties.length > 0 ? `，完成悬赏 ${bounties.length} 项再得 ${bountyTotal} 元` : '') +
+        (dailyPicks > 0 ? `，入选每日一图 ${dailyPicks} 张再得 ${dailyPicks * DAILY_PICK_REWARD} 元` : ''),
       true,
     );
     return { count, likes, tips, bounties };
@@ -660,7 +809,11 @@ function caseLabel(): string {
 
 function cameraLabel(unit: CameraUnit): string {
   if (photo.unit === unit) {
-    if (photo.state === 'ready') return `取照片 · ${unit.spec.name}`;
+    if (photo.state === 'ready') {
+      const frames = photoStack?.frames ?? 1;
+      const grade = photoStack ? ` · ${photoStack.grade} 级` : '';
+      return `取照片 · ${unit.spec.name}（${frames} 帧${grade}）`;
+    }
     if (photo.state === 'exposing') return `${unit.spec.name} 曝光中 ${photo.elapsed.toFixed(0)} s`;
   }
   return `用 ${unit.spec.name} 拍星野`;
@@ -939,7 +1092,8 @@ function leaveRoom(): void {
     player.setCircleBounds(17);
     fadeEl.classList.remove('on');
     sound.setIndoor(false);
-    toast('按 3 把铝箱放在脚边，按 E 取出三脚架；装好后按 E 进目镜');
+    const eventHint = skyEvents.length > 0 ? `；今晚天象：${skyEvents[0].title}` : '';
+    toast(`按 3 把铝箱放在脚边，按 E 取出三脚架；装好后按 E 进目镜${eventHint}`);
   }, 420);
 }
 
@@ -990,6 +1144,7 @@ function packEquipmentForTravel(): void {
   photo.state = 'idle';
   photo.elapsed = 0;
   photo.unit = null;
+  photoStack = null;
 }
 
 /** 切换站点：坐标、场地、极光开关一起换，并把买下的相机重新架好 */
@@ -1005,6 +1160,9 @@ function switchWorld(id: LocationId): void {
   for (const spec of CAMERAS) {
     if (spec.price === 0 || session.isOwned(spec.id)) addCameraUnit(spec);
   }
+  refreshSkyInfo();
+  applySkyLimit();
+  updateDeepSkyContrast();
   updateStartSubtitle();
 }
 
@@ -1039,7 +1197,8 @@ function travelTo(id: LocationId): boolean {
     switchWorld(id);
     enterRoomNow();
     fadeEl.classList.remove('on');
-    toast(`飞抵${info.region} · ${info.name}：望远镜已全部装箱，相机也收好了`, true);
+    const eventHint = skyEvents.length > 0 ? `；今晚天象：${skyEvents[0].title}` : '';
+    toast(`飞抵${info.region} · ${info.name}：望远镜已全部装箱，相机也收好了${eventHint}`, true);
   }, 420);
   return true;
 }
@@ -1157,18 +1316,27 @@ function enterCamera(unit: CameraUnit): void {
 function exitCamera(): void {
   if (mode !== 'camera') return;
   // 曝光不会被中断：离开相机后它继续跑，拍完会在相机上方亮红点
+  if (photo.state === 'ready') collectPhoto();
   mode = 'walk';
   if (activeCameraUnit) activeCameraUnit.view.group.visible = true;
   activeCameraUnit = null;
   photoEl.hidden = true;
   crosshair.hidden = false;
   applySkyLimit();
-  sky?.setMilkyWayOpacity(0.8);
+  sky?.setMilkyWayOpacity(milkyWayOpacity());
   applyFlashlight();
 }
 
 function startExposure(): void {
-  if (photo.state !== 'idle' || !activeCameraUnit) return;
+  if (!activeCameraUnit || photo.state === 'exposing') return;
+  if (photo.state === 'ready') {
+    if (!photoStack || photoStack.lensIndex !== photo.lens) {
+      collectPhoto();
+    } else if (photoStack.frames >= 4) {
+      toast('这张已经叠到 4 帧了，按 E 收起相机');
+      return;
+    }
+  }
   photo.unit = activeCameraUnit;
   photo.state = 'exposing';
   photo.elapsed = 0;
@@ -1176,7 +1344,8 @@ function startExposure(): void {
   meteors?.startRecording();
   world.setCameraAlert(photo.unit.id, 'busy');
   sound.shutter();
-  toast(`开始曝光 ${exposureSeconds()} 秒，可以先去干别的`);
+  const stackHint = photoStack ? `（第 ${photoStack.frames + 1} 帧）` : '';
+  toast(`开始曝光 ${exposureSeconds()} 秒${stackHint}，可以先去干别的`);
 }
 
 function collectPhoto(): void {
@@ -1185,6 +1354,7 @@ function collectPhoto(): void {
   photo.elapsed = 0;
   if (photo.unit) world.setCameraAlert(photo.unit.id, 'off');
   photo.unit = null;
+  photoStack = null;
   meteors?.clearTrails();
 }
 
@@ -1203,34 +1373,75 @@ function completeExposure(): void {
   // 只有在相机取景里才需要把画面亮度调回来
   if (mode === 'camera') {
     applySkyLimit();
-    sky?.setMilkyWayOpacity(0.8);
+    sky?.setMilkyWayOpacity(milkyWayOpacity());
   }
 
-  session.addEntry({
-    targetId: `photo-${lens.mm}`,
-    targetName: `${lens.mm} mm 星空`,
-    catalog: `ISO 1600 · ${seconds} s`,
-    kind: '星空照片',
-    isoTime: state.time.toISOString(),
-    site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
-    gear: `三脚架相机 · ${lens.label} · ${camera.name}`,
-    magnitude: 0,
-    note:
-      `长曝光 ${seconds} 秒，记录到 ${trails} 条流星轨迹` +
-      (fireballs > 0 ? `，其中 ${fireballs} 颗火流星。` : '。'),
-    meteors: trails,
-    fireballs,
-    valueBonus: camera.tipBonus,
+  const existing =
+    photoStack && photoStack.lensIndex === photo.lens ? session.getEntry(photoStack.entryId) : undefined;
+  const frames = existing ? (existing.frames ?? 1) + 1 : 1;
+  const meteorsTotal = (existing?.meteors ?? 0) + trails;
+  const fireballsTotal = (existing?.fireballs ?? 0) + fireballs;
+  const quality = evaluatePhoto({
+    frames,
+    lensMm: lens.mm,
+    cameraBonus: camera.tipBonus,
+    meteors: meteorsTotal,
+    fireballs: fireballsTotal,
+    eventBonus,
+    seeing: weather.seeing,
   });
+  const totalSeconds = seconds * frames;
+  const eventTitle = skyEvents[0]?.title;
+  const note =
+    `长曝光 ${totalSeconds} 秒（${frames} 帧堆栈），记录到 ${meteorsTotal} 条流星轨迹` +
+    (fireballsTotal > 0 ? `，其中 ${fireballsTotal} 颗火流星。` : '。');
 
+  let record: LogEntry;
+  if (existing) {
+    record =
+      session.updateEntry(existing.id, {
+        catalog: `ISO 1600 · ${totalSeconds} s · ${frames} 帧`,
+        note,
+        meteors: meteorsTotal,
+        fireballs: fireballsTotal,
+        frames,
+        grade: quality.grade,
+        valueBonus: quality.valueBonus,
+        event: eventTitle ?? existing.event,
+      }) ?? existing;
+    photoStack = { entryId: record.id, frames, lensIndex: photo.lens, grade: quality.grade };
+  } else {
+    record = session.addEntry({
+      targetId: `photo-${lens.mm}`,
+      targetName: `${lens.mm} mm 星空`,
+      catalog: `ISO 1600 · ${totalSeconds} s`,
+      kind: '星空照片',
+      isoTime: state.time.toISOString(),
+      site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
+      gear: `三脚架相机 · ${lens.label} · ${camera.name}`,
+      magnitude: 0,
+      note,
+      meteors: meteorsTotal,
+      fireballs: fireballsTotal,
+      frames,
+      grade: quality.grade,
+      valueBonus: quality.valueBonus,
+      event: eventTitle,
+    });
+    photoStack = { entryId: record.id, frames, lensIndex: photo.lens, grade: quality.grade };
+  }
+
+  const messages: string[] = [];
   if (session.complete('photo')) {
     refreshMissionBanner();
-    toast('相机曝光完成，第一张星空照片已存进日志', true);
-  } else if (fireballs > 0) {
-    toast(`拍到 ${fireballs} 颗火流星！照片已存进日志，社区打赏会高不少`, true);
+    messages.push('任务完成：第一张星空照片已存进日志');
+  } else if (fireballsTotal > 0) {
+    messages.push(`拍到 ${fireballsTotal} 颗火流星，照片评级 ${quality.grade}`);
   } else {
-    toast(`相机曝光完成，照片已存进观测日志（${trails} 条流星）`, true);
+    messages.push(`曝光完成：${frames} 帧堆栈 · 评级 ${quality.grade}`);
   }
+  messages.push(...checkRewards(record));
+  toast(messages.join('；'), true);
 }
 
 let photoHudTimer = 0;
@@ -1247,15 +1458,20 @@ function updatePhotoHud(dt: number): void {
   if (photo.state === 'exposing') {
     const total = exposureSeconds();
     const progress = Math.min(1, photo.elapsed / total);
-    photoStatusEl.textContent = `曝光中 ${photo.elapsed.toFixed(0)} / ${total} s`;
+    const frameHint = photoStack ? ` · 第 ${photoStack.frames + 1} 帧` : '';
+    photoStatusEl.textContent = `曝光中 ${photo.elapsed.toFixed(0)} / ${total} s${frameHint}`;
     photoFillEl.style.width = `${(progress * 100).toFixed(1)}%`;
     const fireballs = meteors?.fireballCount ?? 0;
     photoTrailsEl.textContent =
       `流星 ${meteors?.trailCount ?? 0} 条` + (fireballs > 0 ? ` · 火流星 ${fireballs}` : '');
   } else if (photo.state === 'ready') {
-    photoStatusEl.textContent = '拍摄完成 · 按 E 收起相机';
+    const frames = photoStack?.frames ?? 1;
+    const grade = photoStack?.grade ?? 'C';
+    photoStatusEl.textContent = isTouchDevice
+      ? `拍摄完成 · ${frames} 帧 · 评级 ${grade} · 可继续叠加或退出相机`
+      : `拍摄完成 · ${frames} 帧 · 评级 ${grade} · 空格叠加一帧 / E 收起`;
     photoFillEl.style.width = '100%';
-    photoTrailsEl.textContent = '照片已存入日志';
+    photoTrailsEl.textContent = `已存入日志 · 当前评级 ${grade}`;
   } else {
     photoStatusEl.textContent = isTouchDevice
       ? `点右下快门开始曝光（约 ${exposureSeconds()} s）`
@@ -1278,7 +1494,8 @@ function updateCameraStatus(dt: number): void {
     cameraStatusEl.classList.remove('ready');
   } else if (photo.state === 'ready') {
     cameraStatusEl.hidden = false;
-    cameraStatusText.textContent = '相机拍摄完成，回相机处按 E 取照片';
+    const frames = photoStack?.frames ?? 1;
+    cameraStatusText.textContent = `相机拍摄完成 · ${frames} 帧 · 回相机处按 E 取照片`;
     cameraStatusEl.classList.add('ready');
   } else {
     cameraStatusEl.hidden = true;
@@ -1320,7 +1537,12 @@ function recordObservation(): void {
 
   const optics = currentOptics();
   const telescope = currentTelescope();
-  session.addEntry({
+  // 天象期间观测收益更高；满月/行星在视宁度好的夜晚记录也有加成
+  let valueBonus = eventBonus;
+  if ((best.target.kind === 'moon' || best.target.kind === 'planet') && weather.seeing >= 4) {
+    valueBonus *= 1.15;
+  }
+  const record = session.addEntry({
     targetId: best.target.id,
     targetName: best.target.name,
     catalog: best.target.catalog,
@@ -1330,6 +1552,8 @@ function recordObservation(): void {
     gear: `${telescope.apertureMm} mm ${typeLabel(telescope.type)} · ${state.eyepieceMm} mm 目镜 · ${optics.magnification.toFixed(0)}×`,
     magnitude: best.target.magnitude,
     note: `天体位于视场中心，与视野中心角距 ${best.distance.toFixed(2)}°。${best.target.description}`,
+    valueBonus: Math.round(valueBonus * 100) / 100,
+    event: skyEvents[0]?.title,
   });
 
   const messages: string[] = [];
@@ -1338,6 +1562,7 @@ function recordObservation(): void {
   if (DEEP_SKY_IDS.has(best.target.id) && session.complete('deepsky')) {
     messages.push('任务完成：第一次深空天体');
   }
+  messages.push(...checkRewards(record));
 
   toast(messages.length > 0 ? messages.join('；') : `已记录 ${best.target.name}`, true);
   refreshMissionBanner();
@@ -1351,9 +1576,10 @@ function updateScopeHud(dt: number): void {
   scopeHudTimer = 0.1;
 
   const optics = currentOptics();
+  const filterLabel = filterMode === 'oiii' ? ' · OIII' : filterMode === 'uhc' ? ' · UHC' : '';
   scopeModeEl.textContent = finderMode
     ? '寻星镜'
-    : `主镜 ${state.eyepieceMm} mm${filterActive() ? ' · UHC' : ''}`;
+    : `主镜 ${state.eyepieceMm} mm${barlowOn ? ' · 2× 巴洛' : ''}${filterActive() ? filterLabel : ''}`;
   scopeMetaEl.textContent = finderMode
     ? '视场 6.00° · 粗对准用'
     : `${optics.magnification.toFixed(0)}× · 视场 ${optics.trueFovDeg.toFixed(2)}°`;
@@ -1563,14 +1789,17 @@ window.addEventListener('keydown', (event) => {
     toggleFinder();
   } else if (event.code === 'KeyG' && mode === 'scope') {
     toggleFilter();
+  } else if (event.code === 'KeyB' && mode === 'scope') {
+    toggleBarlow();
+  } else if (event.code === 'KeyT' && mode === 'scope') {
+    gotoTarget();
   } else if (event.code === 'KeyR' && mode === 'scope') {
     recordObservation();
   } else if (event.code === 'KeyM') {
     toggleMute();
   } else if (event.code === 'Space' && mode === 'camera') {
-    if (photo.state === 'idle') startExposure();
-    else if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
-    else toast('这张已经拍完了，按 E 收起相机');
+    if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
+    else startExposure();
     event.preventDefault();
   } else if (mode === 'camera' && /^Digit[1-4]$/.test(event.code)) {
     applyLens(Number(event.code.slice(5)) - 1);
@@ -1675,16 +1904,18 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
       case 'filter':
         toggleFilter();
         break;
+      case 'barlow':
+        toggleBarlow();
+        break;
+      case 'goto':
+        gotoTarget();
+        break;
       case 'lens':
         applyLens(Number(button.dataset.lens ?? 0));
         break;
       case 'shutter':
-        if (photo.state === 'idle') startExposure();
-        else if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
-        else {
-          collectPhoto();
-          toast('照片已经存进观测日志', true);
-        }
+        if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
+        else startExposure();
         break;
     }
   });
@@ -1704,7 +1935,7 @@ function syncTouchUi(): void {
   }
 
   const shutterLabel =
-    photo.state === 'ready' ? '取照片' : photo.state === 'exposing' ? '曝光中…' : '开始曝光';
+    photo.state === 'ready' ? '叠加一帧' : photo.state === 'exposing' ? '曝光中…' : '开始曝光';
   if (touchShutterButton.textContent !== shutterLabel) {
     touchShutterButton.textContent = shutterLabel;
   }
@@ -1715,6 +1946,9 @@ function syncTouchUi(): void {
 
   document.querySelectorAll<HTMLButtonElement>('[data-touch="filter"]').forEach((button) => {
     button.classList.toggle('active', filterActive());
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="barlow"]').forEach((button) => {
+    button.classList.toggle('active', barlowOn);
   });
 }
 
@@ -1764,6 +1998,9 @@ function openSettings(): void {
     {
       onTimeChange(date): void {
         state.time = date;
+        refreshSkyInfo();
+        applySkyLimit();
+        updateDeepSkyContrast();
       },
       onEyepieceChange(focalLengthMm): void {
         state.eyepieceMm = focalLengthMm;
@@ -1806,11 +2043,17 @@ function animate(): void {
     if (mode === 'camera') {
       const progress = Math.min(1, photo.elapsed / exposureSeconds());
       sky?.setLimitMagnitude(nakedLimit() + progress * 0.7);
-      sky?.setMilkyWayOpacity(Math.min(1, 0.8 + progress * 0.2));
+      sky?.setMilkyWayOpacity(Math.min(1, milkyWayOpacity() + progress * 0.25));
     }
     if (photo.elapsed >= exposureSeconds()) completeExposure();
   }
   updateCameraStatus(dt);
+
+  skyInfoTimer -= dt;
+  if (skyInfoTimer <= 0) {
+    skyInfoTimer = 5;
+    refreshSkyInfo();
+  }
 
   // 时间按真实速度推进，观测点始终显示当前时刻
   state.time = new Date(state.time.getTime() + dt * 1000);
@@ -1839,6 +2082,7 @@ function animate(): void {
       moon?.setDaylight(daylight);
       world.setDaylight(daylight, sunAltitude, sunAzimuth);
       applySkyLimit();
+      sky?.setMilkyWayOpacity(milkyWayOpacity());
     }
     sky?.update(jd, state.latitude, state.longitude);
     moon?.update(jd, state.latitude, state.longitude);
@@ -1933,7 +2177,7 @@ function animate(): void {
 
   renderer.render(scene, camera);
 
-  const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterActive()}`;
+  const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterMode}|${barlowOn}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();
@@ -1975,6 +2219,8 @@ async function init(): Promise<void> {
 
   meteors = new MeteorField();
   scene.add(meteors.group);
+  refreshSkyInfo();
+  sky.setLimitMagnitude(nakedLimit());
 
   // 开局在装备间里，星空先藏起来
   sky.group.visible = false;

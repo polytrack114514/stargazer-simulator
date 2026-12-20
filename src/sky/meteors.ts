@@ -63,6 +63,8 @@ export class MeteorField {
   });
   private readonly glowTexture = makeGlowTexture();
   private recording = false;
+  /** 流星活动倍率：1 为常态，流星雨极大期可以到 8 倍以上 */
+  private activity = 1;
 
   constructor(count = 2) {
     for (let i = 0; i < count; i += 1) {
@@ -112,7 +114,7 @@ export class MeteorField {
   update(dt: number): void {
     for (const streak of this.streaks) {
       if (streak.material.opacity <= 0) {
-        streak.cooldown -= dt;
+        streak.cooldown -= dt * this.activity;
         if (streak.cooldown <= 0) this.launch(streak);
         continue;
       }
@@ -171,6 +173,11 @@ export class MeteorField {
   /** 本次曝光里拍到的火流星数量 */
   get fireballCount(): number {
     return this.frozen.filter((item) => item.fireball).length;
+  }
+
+  /** 设置流星活动倍率，流星雨期间调高 */
+  setActivity(multiplier: number): void {
+    this.activity = Math.max(0.2, Math.min(12, multiplier));
   }
 
   /** 开始记录：之后结束的流星会留在天上，模拟长曝光叠片。 */

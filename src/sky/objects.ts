@@ -336,6 +336,8 @@ export interface ContrastSettings {
   /** 白昼程度 0–1 */
   daylight: number;
   filter: boolean;
+  /** 滤镜对星云的对比度加成（UHC 约 0.9，OIII 约 1.4） */
+  filterStrength?: number;
 }
 
 /**
@@ -403,7 +405,9 @@ export class DeepSkyRenderer {
     const detail = Math.max(0, Math.min(1, (settings.apertureMm - 55) / 170));
     for (const item of this.sprites) {
       const isNebula = item.target.kind === 'nebula' || item.target.kind === 'planetary';
-      const filterBonus = settings.filter && isNebula ? 0.9 : 0;
+      const filterBonus = isNebula
+        ? settings.filterStrength ?? (settings.filter ? 0.9 : 0)
+        : 0;
       const threshold =
         23.4 +
         2.5 * Math.log10(Math.max(settings.apertureMm, 40) / 80) +

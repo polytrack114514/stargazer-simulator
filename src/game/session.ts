@@ -23,6 +23,12 @@ export interface LogEntry {
   fireballs?: number;
   /** 拍照所用相机带来的打赏加成 */
   valueBonus?: number;
+  /** 星空照片叠加的曝光帧数 */
+  frames?: number;
+  /** 星空照片评级 C / B / A / S */
+  grade?: string;
+  /** 记录时遇到的天象名称，例如"双子座流星雨极大" */
+  event?: string;
 }
 
 export interface Mission {
@@ -85,6 +91,12 @@ interface SavedState {
   bounties?: string[];
   /** 当前所在地点 id */
   location?: string;
+  /** 图鉴里已经观测过的天体 id */
+  discovered?: string[];
+  /** 已经领过赏金的每日委托 id */
+  commissions?: string[];
+  /** 已经领过奖励的图鉴里程碑 id */
+  codexRewards?: string[];
 }
 
 /** 社团给的启动资金 */
@@ -109,6 +121,12 @@ export class Session {
   readonly deployments = new Map<string, Deployment>();
   /** 已经领过赏金的社区悬赏 id */
   readonly claimedBounties = new Set<string>();
+  /** 图鉴里已经观测过的天体 id */
+  readonly discovered = new Set<string>();
+  /** 已经完成的每日委托 id */
+  readonly claimedCommissions = new Set<string>();
+  /** 已经领取的图鉴里程碑 id */
+  readonly claimedCodex = new Set<string>();
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
 
@@ -131,6 +149,16 @@ export class Session {
       for (const id of parsed.published ?? []) this.published.add(id);
       for (const id of parsed.assembled ?? []) this.assembled.add(id);
       for (const id of parsed.bounties ?? []) this.claimedBounties.add(id);
+      for (const id of parsed.commissions ?? []) this.claimedCommissions.add(id);
+      for (const id of parsed.codexRewards ?? []) this.claimedCodex.add(id);
+      if (Array.isArray(parsed.discovered)) {
+        for (const id of parsed.discovered) this.discovered.add(id);
+      } else {
+        // 旧存档没有图鉴字段，从已有观测记录里补出来
+        for (const entry of this.entries) {
+          if (!entry.targetId.startsWith('photo-')) this.discovered.add(entry.targetId);
+        }
+      }
       if (
         typeof parsed.location === 'string' &&
         Object.prototype.hasOwnProperty.call(LOCATIONS, parsed.location)
@@ -167,6 +195,9 @@ export class Session {
       deployments: Object.fromEntries(this.deployments),
       bounties: [...this.claimedBounties],
       location: this.location,
+      discovered: [...this.discovered],
+      commissions: [...this.claimedCommissions],
+      codexRewards: [...this.claimedCodex],
     };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -266,8 +297,48 @@ export class Session {
     const record: LogEntry = { ...entry, id: createId() };
     this.entries.unshift(record);
     if (this.entries.length > 60) this.entries.length = 60;
+    if (!record.targetId.startsWith('photo-')) this.discovered.add(record.targetId);
     this.save();
     return record;
+  }
+
+  /** 修改一条已有记录（堆栈叠加照片时用） */
+  updateEntry(id: string, patch: Partial<LogEntry>): LogEntry | null {
+    const entry = this.entries.find((item) => item.id === id);
+    if (!entry) return null;
+    Object.assign(entry, patch);
+    this.save();
+    return entry;
+  }
+
+  getEntry(id: string): LogEntry | undefined {
+    return this.entries.find((item) => item.id === id);
+  }
+
+  isCommissionClaimed(id: string): boolean {
+    return this.claimedCommissions.has(id);
+  }
+
+  claimCommission(id: string): boolean {
+    if (this.claimedCommissions.has(id)) return false;
+    this.claimedCommissions.add(id);
+    this.save();
+    return true;
+  }
+
+  isCodexClaimed(id: string): boolean {
+    return this.claimedCodex.has(id);
+  }
+
+  claimCodex(id: string): boolean {
+    if (this.claimedCodex.has(id)) return false;
+    this.claimedCodex.add(id);
+    this.save();
+    return true;
+  }
+
+  get discoveredCount(): number {
+    return this.discovered.size;
   }
 
   clearEntries(): void {
