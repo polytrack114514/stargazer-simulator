@@ -4,7 +4,7 @@ import { resolveOptics } from '../core/optics';
 import type { Star } from '../core/catalog';
 import { MISSIONS, type LogEntry, type Session } from '../game/session';
 import { EYEPIECES } from '../game/telescope';
-import { kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
+import { findTarget, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
 
 function must<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -410,28 +410,129 @@ function loadPromoImage(): Promise<HTMLImageElement | null> {
   return promoPromise;
 }
 
-/** 把软木板上的手绘卡片导出成 PNG：卡片在上，项目宣传横幅在下。 */
+/** 记录对应的星体介绍；星野照片没有具体天体，用一段说明代替。 */
+function entryIntro(entry: LogEntry): string {
+  const target = findTarget(entry.targetId);
+  if (target) return target.description;
+  if (entry.kind === '星空照片') {
+    return '三脚架长曝光拍下的星空，曝光期间的流星轨迹会叠进同一张照片里。';
+  }
+  return entry.note;
+}
+
+/** 按像素宽度把中文逐字换行，最多保留 maxLines 行。 */
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const char of text) {
+    if (char === '\n') {
+      lines.push(line);
+      line = '';
+      continue;
+    }
+    const candidate = line + char;
+    if (line && ctx.measureText(candidate).width > maxWidth) {
+      lines.push(line);
+      line = char;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) {
+    const clipped = lines.slice(0, maxLines);
+    clipped[maxLines - 1] = `${clipped[maxLines - 1].slice(0, -1)}…`;
+    return clipped;
+  }
+  return lines;
+}
+
+/** 把软木板上的手绘卡片导出成 PNG：左边是卡片，右边是宣传横幅和星体介绍。 */
 async function exportSketch(canvas: HTMLCanvasElement, entry: LogEntry): Promise<void> {
   const promo = await loadPromoImage();
   const scale = 3;
+  const pad = 10 * scale;
+  const gap = 12 * scale;
   const cardWidth = 132 * scale;
   const cardHeight = 168 * scale;
+  const rightWidth = 168 * scale;
   const bannerHeight = promo
-    ? Math.round(cardWidth * (promo.naturalHeight / Math.max(promo.naturalWidth, 1)))
+    ? Math.round(rightWidth * (promo.naturalHeight / Math.max(promo.naturalWidth, 1)))
     : 0;
 
   const output = document.createElement('canvas');
-  output.width = cardWidth;
-  output.height = cardHeight + bannerHeight;
+  output.width = pad + cardWidth + gap + rightWidth + pad;
+  output.height = pad + cardHeight + pad;
   const ctx = output.getContext('2d');
   if (!ctx) return;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(canvas, 0, 0, cardWidth, cardHeight);
+
+  // 深色底，和宣传横幅的夜空连成一体
+  const background = ctx.createLinearGradient(0, 0, 0, output.height);
+  background.addColorStop(0, '#0c1524');
+  background.addColorStop(1, '#050a13');
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, output.width, output.height);
+
+  // 左侧：手绘观测卡片，带一点投影
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = 12 * scale;
+  ctx.shadowOffsetY = 3 * scale;
+  ctx.drawImage(canvas, pad, pad, cardWidth, cardHeight);
+  ctx.restore();
+
+  // 右侧：宣传横幅
+  const rightX = pad + cardWidth + gap;
+  let cursorY = pad;
   if (promo && bannerHeight > 0) {
-    ctx.drawImage(promo, 0, cardHeight, cardWidth, bannerHeight);
+    ctx.drawImage(promo, rightX, cursorY, rightWidth, bannerHeight);
+    cursorY += bannerHeight + 8 * scale;
   }
 
-  const pad = (n: number) => String(n).padStart(2, '0');
+  // 星体名称与介绍
+  const target = findTarget(entry.targetId);
+  const catalog = target?.catalog ?? entry.catalog;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+
+  ctx.fillStyle = '#eef4ff';
+  ctx.font = `700 ${10 * scale}px system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif`;
+  ctx.fillText(entry.targetName, rightX, cursorY);
+  const nameWidth = ctx.measureText(entry.targetName).width;
+
+  if (catalog) {
+    const catalogX = rightX + nameWidth + 6 * scale;
+    const remaining = rightWidth - nameWidth - 6 * scale;
+    if (remaining > 12 * scale) {
+      ctx.fillStyle = 'rgba(170, 188, 214, 0.9)';
+      ctx.font = `${8 * scale}px system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif`;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(catalogX, cursorY, remaining, 14 * scale);
+      ctx.clip();
+      ctx.fillText(catalog, catalogX, cursorY + 1.5 * scale);
+      ctx.restore();
+    }
+  }
+  cursorY += 15 * scale;
+
+  const intro = entryIntro(entry);
+  ctx.fillStyle = 'rgba(186, 202, 226, 0.92)';
+  ctx.font = `${8 * scale}px system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif`;
+  const lineHeight = 10.5 * scale;
+  const maxLines = Math.max(1, Math.floor((pad + cardHeight - cursorY) / lineHeight));
+  const lines = wrapLines(ctx, intro, rightWidth, maxLines);
+  lines.forEach((text, index) => {
+    ctx.fillText(text, rightX, cursorY + index * lineHeight);
+  });
+
+  const padNumber = (n: number) => String(n).padStart(2, '0');
   output.toBlob((blob) => {
     if (!blob) return;
     const date = new Date(entry.isoTime);
@@ -439,8 +540,8 @@ async function exportSketch(canvas: HTMLCanvasElement, entry: LogEntry): Promise
     const link = document.createElement('a');
     link.href = url;
     link.download =
-      `${entry.targetName}-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}` +
-      `-${pad(date.getHours())}${pad(date.getMinutes())}.png`;
+      `${entry.targetName}-${date.getFullYear()}${padNumber(date.getMonth() + 1)}${padNumber(date.getDate())}` +
+      `-${padNumber(date.getHours())}${padNumber(date.getMinutes())}.png`;
     document.body.append(link);
     link.click();
     link.remove();
