@@ -97,6 +97,8 @@ interface SavedState {
   commissions?: string[];
   /** 已经领过奖励的图鉴里程碑 id */
   codexRewards?: string[];
+  /** 已经观测到的月面/行星专题特征 id */
+  featured?: string[];
 }
 
 /** 社团给的启动资金 */
@@ -127,6 +129,8 @@ export class Session {
   readonly claimedCommissions = new Set<string>();
   /** 已经领取的图鉴里程碑 id */
   readonly claimedCodex = new Set<string>();
+  /** 已经观测到的月面/行星专题特征 id */
+  readonly featured = new Set<string>();
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
 
@@ -151,6 +155,7 @@ export class Session {
       for (const id of parsed.bounties ?? []) this.claimedBounties.add(id);
       for (const id of parsed.commissions ?? []) this.claimedCommissions.add(id);
       for (const id of parsed.codexRewards ?? []) this.claimedCodex.add(id);
+      for (const id of parsed.featured ?? []) this.featured.add(id);
       if (Array.isArray(parsed.discovered)) {
         for (const id of parsed.discovered) this.discovered.add(id);
       } else {
@@ -198,6 +203,7 @@ export class Session {
       discovered: [...this.discovered],
       commissions: [...this.claimedCommissions],
       codexRewards: [...this.claimedCodex],
+      featured: [...this.featured],
     };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -333,6 +339,17 @@ export class Session {
   claimCodex(id: string): boolean {
     if (this.claimedCodex.has(id)) return false;
     this.claimedCodex.add(id);
+    this.save();
+    return true;
+  }
+
+  hasFeature(id: string): boolean {
+    return this.featured.has(id);
+  }
+
+  discoverFeature(id: string): boolean {
+    if (this.featured.has(id)) return false;
+    this.featured.add(id);
     this.save();
     return true;
   }

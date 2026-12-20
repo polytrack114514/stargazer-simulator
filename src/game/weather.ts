@@ -41,13 +41,14 @@ export function weatherAt(location: LocationId, time: Date): WeatherInfo {
   const raw = (seed % 1000) / 1000;
   const hourSeed = (hash(`${dayKey}-${Math.floor(hour)}`) % 1000) / 1000;
   const wave = 0.5 + 0.5 * Math.sin(hour * 0.55 + (seed % 17));
-  const cloud = Math.max(
-    0,
-    Math.min(1, 0.04 + 0.42 * raw * raw + 0.22 * (hourSeed - 0.5) + 0.08 * wave),
-  );
+  const rawCloud = 0.04 + 0.42 * raw * raw + 0.22 * (hourSeed - 0.5) + 0.08 * wave;
+  // 荒漠终年干燥，云量明显更少
+  const cloud = Math.max(0, Math.min(1, location === 'desert' ? rawCloud * 0.45 : rawCloud));
 
   const seeingSeed = hash(`${dayKey}-seeing`);
-  const seeing = 1 + ((seeingSeed + Math.floor(hour / 6) * 2) % 5);
+  const baseSeeing = 1 + ((seeingSeed + Math.floor(hour / 6) * 2) % 5);
+  // 荒漠大气干燥稳定，视宁度至少是「一般」
+  const seeing = location === 'desert' ? Math.min(5, Math.max(3, baseSeeing)) : baseSeeing;
 
   return {
     cloud,

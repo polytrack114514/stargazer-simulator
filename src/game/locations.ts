@@ -1,6 +1,6 @@
 /** 可去的观测地点。机票价格与坐标都放在这里，界面和场景共用。 */
 
-export type LocationId = 'lijiang' | 'greenland';
+export type LocationId = 'lijiang' | 'greenland' | 'desert';
 
 export interface LocationInfo {
   id: LocationId;
@@ -16,6 +16,8 @@ export interface LocationInfo {
   travelCost: number;
   /** 是否能看到极光 */
   aurora: boolean;
+  /** 暗夜条件加成：荒漠最暗，格陵兰次之 */
+  skyBoost: number;
   description: string;
 }
 
@@ -29,6 +31,7 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
     altitudeM: 3190,
     travelCost: 13_000,
     aurora: false,
+    skyBoost: 0,
     description:
       '海拔 3190 米的社团老站点，空气干透，银河核心从南天升起。你的主场，装备都在这儿。',
   },
@@ -41,8 +44,22 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
     altitudeM: 50,
     travelCost: 17_000,
     aurora: true,
+    skyBoost: 0.15,
     description:
       '北极圈内、冰盖边缘的苔原小镇。没有树，没有光污染，冬天整夜都是天文夜；运气好时北天会挂起绿色极光。',
+  },
+  desert: {
+    id: 'desert',
+    name: '塔克拉玛干南缘',
+    region: '新疆',
+    latitude: 38.95,
+    longitude: 83.2,
+    altitudeM: 1180,
+    travelCost: 15_000,
+    aurora: false,
+    skyBoost: 0.45,
+    description:
+      '塔克拉玛干沙漠南缘的戈壁营地。终年干燥少云，方圆百公里没有城市灯光，肉眼就能看到 7 等星；白天风沙大，夜里冷得很快。',
   },
 };
 

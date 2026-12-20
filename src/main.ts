@@ -8,6 +8,7 @@ import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer, PlanetRenderer, SunRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
 import { AuroraRenderer } from './sky/aurora';
+import { SatelliteField } from './sky/satellites';
 import { Soundscape } from './audio/soundscape';
 import { Player, EYE_HEIGHT } from './game/player';
 import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig, type World } from './game/world';
@@ -35,6 +36,14 @@ import { CODEX_MILESTONES, commissionForEntry, commissionsForDate, localDateKey 
 import { eventBonusOf, getTonightEvents, meteorRateOf, type SkyEvent } from './game/events';
 import { DAILY_PICK_REWARD, evaluatePhoto } from './game/photography';
 import { weatherAt, type WeatherInfo } from './game/weather';
+import {
+  CONSTELLATION_TOURS,
+  FEATURES,
+  THEMES,
+  TOUR_FINALE,
+  featuresOfTheme,
+  type ObservationFeature,
+} from './game/themed';
 import { DEEP_SKY_IDS, TARGETS, findTarget, kindLabel, type SkyTarget } from './game/targets';
 import { MISSIONS, Session, type LogEntry } from './game/session';
 import {
@@ -83,6 +92,10 @@ const fadeEl = must<HTMLDivElement>('fade');
 const loaderEl = must<HTMLDivElement>('loader');
 const weatherChip = must<HTMLSpanElement>('weather-chip');
 const eventChip = must<HTMLSpanElement>('event-chip');
+const binocularEl = must<HTMLDivElement>('binocular');
+const binocularTitleEl = must<HTMLSpanElement>('binocular-title');
+const binocularCoordEl = must<HTMLSpanElement>('binocular-coord');
+const binocularGuideEl = must<HTMLSpanElement>('binocular-guide');
 
 /** 触屏设备：用虚拟摇杆和屏幕按钮代替键鼠 */
 const isTouchDevice =
@@ -130,15 +143,16 @@ scene.add(camera);
 
 const session = new Session();
 
-// 两个观测点各建一套场地，旅行时直接切换；所在地从存档恢复
+// 三个观测点各建一套场地，旅行时直接切换；所在地从存档恢复
 const worlds: Record<LocationId, World> = {
   lijiang: buildWorld('lijiang'),
   greenland: buildWorld('greenland'),
+  desert: buildWorld('desert'),
 };
 let currentLocation: LocationId = session.location;
 let world: World = worlds[currentLocation];
 
-scene.add(worlds.lijiang.group, worlds.greenland.group);
+scene.add(worlds.lijiang.group, worlds.greenland.group, worlds.desert.group);
 for (const id of Object.keys(worlds) as LocationId[]) worlds[id].group.visible = false;
 
 const room = buildRoom();
@@ -265,6 +279,11 @@ const state = {
 let mode: 'walk' | 'scope' | 'camera' = 'walk';
 let sceneMode: 'room' | 'field' = 'room';
 let finderMode = false;
+/** 双筒镜模式：步行状态下举起 7×50 双筒镜巡天 */
+let binocularOn = false;
+/** 偶发事件计时与临时极光增强 */
+let ambientTimer = 50 + Math.random() * 50;
+let auroraBoostUntil = 0;
 
 /** GoTo 自动寻星：先切到寻星镜，再平滑转向目标 */
 let gotoTween: {
@@ -284,6 +303,7 @@ let planetView: PlanetRenderer | null = null;
 let deepSky: DeepSkyRenderer | null = null;
 let meteors: MeteorField | null = null;
 let aurora: AuroraRenderer | null = null;
+let satellites: SatelliteField | null = null;
 let stars: Star[] = [];
 let hasEntered = false;
 
@@ -327,6 +347,9 @@ const LENSES = [
   { mm: 50, fov: 27, label: '50 mm', seconds: 60 },
   { mm: 85, fov: 16, label: '85 mm', seconds: 90 },
 ];
+
+/** 7×50 双筒镜的视场 */
+const BINOCULAR_FOV = 7.5;
 
 /** 场地上的一台相机（各自有独立三脚架与取景方向） */
 interface CameraUnit {
@@ -392,9 +415,9 @@ function refreshWallet(): void {
 
 let flashlightOn = false;
 
-/** 只有在步行状态才拿着手电筒 */
+/** 只有在步行状态、且没举着双筒镜时才拿着手电筒 */
 function applyFlashlight(): void {
-  const active = flashlightOn && mode === 'walk';
+  const active = flashlightOn && mode === 'walk' && !binocularOn;
   flashlight.group.visible = active;
   flashlight.spot.visible = active;
   flashlight.spot.intensity = active ? 160 : 0;
@@ -462,9 +485,16 @@ function computeGlare(): number {
   return Math.pow(lunar.phase, 2.2) * altitude * (1 - daylight);
 }
 
-/** 肉眼能看到的极限星等，满月、白天和云量都会把它压下去。 */
+/** 肉眼能看到的极限星等，满月、白天和云量都会把它压下去；荒漠暗夜条件更好。 */
 function nakedLimit(): number {
-  return Math.max(-3, NAKED_EYE_LIMIT - glare * 2.8 - weather.cloud * 2.6 - daylight * 16);
+  const base = NAKED_EYE_LIMIT + LOCATIONS[currentLocation].skyBoost;
+  return Math.max(-3, base - glare * 2.8 - weather.cloud * 2.6 - daylight * 16);
+}
+
+/** 7×50 双筒镜的极限星等，比肉眼多一截，但远不如望远镜。 */
+function binocularLimit(): number {
+  const base = Math.min(10.4, 2.7 + 5 * Math.log10(50)) + LOCATIONS[currentLocation].skyBoost * 0.6;
+  return Math.max(-3, base - glare * 2.2 - weather.cloud * 2.0 - daylight * 16);
 }
 
 /** 目镜里的极限星等由口径决定，再被月光、日光、云量和滤镜修正。 */
@@ -477,15 +507,18 @@ function scopeLimit(): number {
   );
 }
 
-/** 银河的显示强度：云量和月光都会冲淡它。 */
+/** 银河的显示强度：云量和月光都会冲淡它，荒漠里最通透。 */
 function milkyWayOpacity(): number {
-  return Math.max(0.05, 0.8 * (1 - weather.cloud * 0.7) * (1 - glare * 0.3));
+  const base = 0.8 + LOCATIONS[currentLocation].skyBoost * 0.25;
+  return Math.max(0.05, base * (1 - weather.cloud * 0.7) * (1 - glare * 0.3));
 }
 
 /** 把当下该看到的星等交给画面。 */
 function applySkyLimit(): void {
   if (!sky) return;
-  if (mode === 'scope') {
+  if (binocularOn) {
+    sky.setLimitMagnitude(binocularLimit());
+  } else if (mode === 'scope') {
     sky.setLimitMagnitude(scopeLimit());
   } else if (mode === 'camera' && photo.state === 'exposing') {
     const progress = Math.min(1, photo.elapsed / exposureSeconds());
@@ -495,10 +528,10 @@ function applySkyLimit(): void {
   }
 }
 
-/** 深空天体的可见度跟着口径、月光、云量和滤镜走。 */
+/** 深空天体的可见度跟着口径、月光、云量和滤镜走；双筒镜按 50 mm 口径算。 */
 function updateDeepSkyContrast(): void {
   deepSky?.setContrast({
-    apertureMm: currentTelescope().apertureMm,
+    apertureMm: binocularOn ? 50 : currentTelescope().apertureMm,
     skyBrightness: glare + weather.cloud * 0.4,
     daylight,
     filter: filterActive(),
@@ -539,8 +572,67 @@ function checkRewards(entry: LogEntry): string[] {
       messages.push(`图鉴里程碑「${milestone.title}」+¥${milestone.reward}`);
     }
   }
+  // 星座巡礼：一个星座的目标全部观测过就结算
+  for (const tour of CONSTELLATION_TOURS) {
+    const complete = tour.targetIds.every((id) => session.discovered.has(id));
+    if (complete && session.claimCodex(`tour-${tour.name}`)) {
+      session.addMoney(tour.reward);
+      messages.push(`星座巡礼完成：${tour.cn} +¥${tour.reward}`);
+    }
+  }
+  const allToursDone = CONSTELLATION_TOURS.every((tour) =>
+    tour.targetIds.every((id) => session.discovered.has(id)),
+  );
+  if (allToursDone && session.claimCodex(TOUR_FINALE.id)) {
+    session.addMoney(TOUR_FINALE.reward);
+    messages.push(`全部星座巡礼完成 +¥${TOUR_FINALE.reward}`);
+  }
   if (messages.length > 0) refreshWallet();
   return messages;
+}
+
+/** 月面特征相对月心的赤道坐标方向；其他行星直接返回行星方向 */
+function featureDirection(feature: ObservationFeature): [number, number, number] | null {
+  const jd = toJulianDate(state.time);
+  const lst = localSiderealTime(jd, state.longitude);
+  if (feature.parentId === 'moon') {
+    const lunar = moonState(jd);
+    const ra = lunar.ra + (feature.offsetRa ?? 0) / Math.max(0.2, Math.cos(lunar.dec * DEG));
+    const dec = clamp(lunar.dec + (feature.offsetDec ?? 0), -89.5, 89.5);
+    const horizontal = equatorialToHorizontal(ra, dec, lst, state.latitude);
+    if (horizontal.altitude < -0.5) return null;
+    return directionFromAltAz(horizontal.altitude, horizontal.azimuth);
+  }
+  const target = findTarget(feature.parentId);
+  if (!target) return null;
+  const info = targetDirection(target);
+  return info ? info.direction : null;
+}
+
+/** 当前指向和倍率能满足的月面/行星专题特征 */
+function featuresAtPointing(parentId: string): ObservationFeature[] {
+  if (binocularOn) return [];
+  const optics = currentOptics();
+  const fov = currentFov();
+  const pointing = aimingMount().pointing();
+  const jd = toJulianDate(state.time);
+  const lunar = moonState(jd);
+  const matched: ObservationFeature[] = [];
+
+  for (const feature of FEATURES) {
+    if (feature.parentId !== parentId) continue;
+    if (optics.magnification < feature.minMagnification) continue;
+    if (feature.phaseMin !== undefined && lunar.phase < feature.phaseMin) continue;
+    if (feature.phaseMax !== undefined && lunar.phase > feature.phaseMax) continue;
+    if (feature.parentId === 'moon') {
+      const direction = featureDirection(feature);
+      if (!direction) continue;
+      const tolerance = feature.tolerance ?? Math.max(0.06, fov * 0.45);
+      if (angleBetween(pointing, direction) > tolerance) continue;
+    }
+    matched.push(feature);
+  }
+  return matched;
 }
 
 function toggleFilter(): void {
@@ -697,6 +789,12 @@ const laptop = new Laptop(session, {
   },
   getWeather(): WeatherInfo {
     return weather;
+  },
+  getMagnification(): number {
+    return currentOptics().magnification;
+  },
+  getMoonPhase(): number {
+    return moonState(toJulianDate(state.time)).phase;
   },
   onTravel(id): boolean {
     return travelTo(id);
@@ -1141,6 +1239,7 @@ function leaveRoom(): void {
     if (sunView) sunView.group.visible = true;
     if (planetView) planetView.group.visible = true;
     if (meteors) meteors.group.visible = true;
+    if (satellites) satellites.group.visible = true;
     if (aurora) aurora.group.visible = LOCATIONS[currentLocation].aurora;
     player.position.set(-5.3, 0, 8.2);
     player.yaw = -Math.PI / 2;
@@ -1164,6 +1263,7 @@ function enterRoom(): void {
 
 /** 立即切到室内状态（不含淡入淡出），旅行到达时复用 */
 function enterRoomNow(): void {
+  exitBinocular(true);
   sceneMode = 'room';
   room.group.visible = true;
   world.group.visible = false;
@@ -1172,6 +1272,7 @@ function enterRoomNow(): void {
   if (sunView) sunView.group.visible = false;
   if (planetView) planetView.group.visible = false;
   if (meteors) meteors.group.visible = false;
+  if (satellites) satellites.group.visible = false;
   if (aurora) aurora.group.visible = false;
   room.openCase();
   player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
@@ -1183,6 +1284,7 @@ function enterRoomNow(): void {
 
 /** 旅行前把场地上的望远镜和相机全部收走 */
 function packEquipmentForTravel(): void {
+  exitBinocular(true);
   for (const rig of [...rigs]) {
     world.removeTelescope(rig.id);
     session.packDeployment(rig.id);
@@ -1212,6 +1314,8 @@ function switchWorld(id: LocationId): void {
   state.longitude = info.longitude;
   world = worlds[id];
   world.group.visible = sceneMode === 'field';
+  auroraBoostUntil = 0;
+  ambientTimer = 40 + Math.random() * 50;
   aurora?.setEnabled(info.aurora);
   for (const spec of CAMERAS) {
     if (spec.price === 0 || session.isOwned(spec.id)) addCameraUnit(spec);
@@ -1280,6 +1384,7 @@ function openStarChart(): void {
     planets: planetPositions,
     aim: { altitude: altAz.altitude, azimuth: altAz.azimuth },
     selectedId: selectedTargetId,
+    discovered: session.discovered,
     onSelect(id: string): void {
       selectedTargetId = id;
       const target = findTarget(id);
@@ -1567,18 +1672,164 @@ function toggleFinder(): void {
   toast(finderMode ? '切换到寻星镜：视场 6°，用来粗对准' : `切换到主镜：视场 ${currentFov().toFixed(2)}°`);
 }
 
+/* ---------------------------------------------------------------- 双筒镜 */
+
+function enterBinocular(): void {
+  if (binocularOn || mode !== 'walk') return;
+  if (sceneMode !== 'field') {
+    toast('到户外再举起双筒镜');
+    return;
+  }
+  binocularOn = true;
+  binocularEl.hidden = false;
+  crosshair.hidden = true;
+  promptEl.hidden = true;
+  nearby = null;
+  deepSky?.setVisible(true);
+  applySkyLimit();
+  updateDeepSkyContrast();
+  applyFlashlight();
+  syncTouchUi();
+  toast('举起 7×50 双筒镜：视场 7.5°，适合巡天、看银河和流星雨；按 R 记录目标');
+}
+
+function exitBinocular(silent = false): void {
+  if (!binocularOn) return;
+  binocularOn = false;
+  binocularEl.hidden = true;
+  crosshair.hidden = false;
+  deepSky?.setVisible(false);
+  applySkyLimit();
+  sky?.setMilkyWayOpacity(milkyWayOpacity());
+  applyFlashlight();
+  syncTouchUi();
+  if (!silent) toast('放下双筒镜');
+}
+
+/** 随机偶发事件：卫星过境、路人打赏、极光增强、结露与夜风 */
+function triggerAmbientEvent(elapsed: number): void {
+  const roll = Math.random();
+  const night = daylight < 0.4;
+
+  if (roll < 0.32 && satellites && !satellites.isActive) {
+    const names = ['国际空间站', '天宫空间站', '一颗星链卫星', '一颗气象卫星'];
+    const label = satellites.startPass(names[Math.floor(Math.random() * names.length)]);
+    toast(`${label}正从夜空划过，像一颗不闪的亮星慢慢移动`, true);
+    return;
+  }
+  if (roll < 0.48 && LOCATIONS[currentLocation].aurora && night) {
+    auroraBoostUntil = elapsed + 55;
+    toast('极光突然增强，绿色光帘铺满了北方的天空', true);
+    return;
+  }
+  if (roll < 0.72) {
+    const tips = [
+      { amount: 80 + Math.floor(Math.random() * 6) * 20, text: '路过的同学凑过来看了一眼目镜，临走前打赏了' },
+      { amount: 120 + Math.floor(Math.random() * 5) * 30, text: '一位夜跑的摄影爱好者被你的望远镜吸引，赞助了' },
+      { amount: 60 + Math.floor(Math.random() * 5) * 15, text: '隔壁帐篷的观星同好送来一杯热茶和' },
+    ];
+    const pick = tips[Math.floor(Math.random() * tips.length)];
+    session.addMoney(pick.amount);
+    refreshWallet();
+    toast(`${pick.text} ¥${pick.amount}`, true);
+    return;
+  }
+  if (roll < 0.88) {
+    toast(
+      currentLocation === 'desert'
+        ? '干燥的夜风卷起细沙，远处的沙丘轮廓被月光勾了出来'
+        : night
+          ? '夜风裹着湿气吹过，镜片上开始结露——记得用吹气球吹一吹'
+          : '一阵风卷起地上的落叶，远处的山脊更清楚了',
+    );
+    return;
+  }
+  toast('云层裂开一道缝，头顶的星星忽然清晰了不少');
+}
+
+function toggleBinocular(): void {
+  if (binocularOn) exitBinocular();
+  else enterBinocular();
+}
+
+let binocularHudTimer = 0;
+
+function updateBinocularHud(dt: number): void {
+  binocularHudTimer -= dt;
+  if (binocularHudTimer > 0) return;
+  binocularHudTimer = 0.1;
+
+  updateDeepSkyContrast();
+  const cosPitch = Math.cos(player.pitch);
+  const viewX = -Math.sin(player.yaw) * cosPitch;
+  const viewY = Math.sin(player.pitch);
+  const viewZ = -Math.cos(player.yaw) * cosPitch;
+  const altAz = altAzFromDirection(viewX, viewY, viewZ);
+  const jd = toJulianDate(state.time);
+  const lst = localSiderealTime(jd, state.longitude);
+  const equatorial = horizontalToEquatorial(altAz.altitude, altAz.azimuth, lst, state.latitude);
+  binocularCoordEl.textContent = `${formatRa(equatorial.ra)} · ${formatDec(equatorial.dec)}`;
+
+  const target = selectedTargetId ? findTarget(selectedTargetId) : null;
+  if (!target) {
+    binocularTitleEl.textContent = '自由巡天';
+    binocularGuideEl.textContent = '在星图里选一个目标，或者慢慢扫过银河';
+    return;
+  }
+  binocularTitleEl.textContent = target.name;
+  const info = targetDirection(target);
+  if (!info) {
+    binocularGuideEl.textContent = '目标在地平线下';
+    return;
+  }
+  const direction: [number, number, number] = [viewX, viewY, viewZ];
+  const distance = angleBetween(direction, info.direction);
+  if (distance < BINOCULAR_FOV * 0.25) {
+    binocularGuideEl.textContent = '目标已在双筒镜中心 · 按 R 记录';
+    return;
+  }
+  const azimuthDelta = ((info.azimuth - altAz.azimuth + 540) % 360) - 180;
+  const altitudeDelta = info.altitude - altAz.altitude;
+  const parts: string[] = [];
+  if (Math.abs(azimuthDelta) > 0.05) {
+    parts.push(`${azimuthDelta > 0 ? '右' : '左'} ${Math.abs(azimuthDelta).toFixed(1)}°`);
+  }
+  if (Math.abs(altitudeDelta) > 0.05) {
+    parts.push(`${altitudeDelta > 0 ? '上' : '下'} ${Math.abs(altitudeDelta).toFixed(1)}°`);
+  }
+  binocularGuideEl.textContent = `角距 ${distance.toFixed(1)}° · ${parts.join(' ')}`;
+}
+
 function recordObservation(): void {
   if (finderMode) {
     toast('寻星镜视场太宽，切回主镜（F）再记录观测');
     return;
   }
 
-  const fov = currentFov();
+  const fov = binocularOn ? BINOCULAR_FOV : currentFov();
   const tolerance = Math.max(0.12, fov * 0.32);
-  const pointing = aimingMount().pointing();
+  let pointing: [number, number, number];
+  if (binocularOn) {
+    const cosPitch = Math.cos(player.pitch);
+    pointing = [
+      -Math.sin(player.yaw) * cosPitch,
+      Math.sin(player.pitch),
+      -Math.cos(player.yaw) * cosPitch,
+    ];
+  } else {
+    pointing = aimingMount().pointing();
+  }
 
   let best: { target: SkyTarget; distance: number } | null = null;
   for (const target of TARGETS) {
+    // 双筒镜分辨不了太小的深空天体，只能看到星星
+    if (
+      binocularOn &&
+      (target.kind === 'galaxy' || target.kind === 'nebula' || target.kind === 'planetary') &&
+      target.sizeArcmin < 15
+    ) {
+      continue;
+    }
     const info = targetDirection(target);
     if (!info) continue;
     const distance = angleBetween(pointing, info.direction);
@@ -1602,6 +1853,10 @@ function recordObservation(): void {
   if ((best.target.kind === 'moon' || best.target.kind === 'planet') && weather.seeing >= 4) {
     valueBonus *= 1.15;
   }
+  const gearText = binocularOn
+    ? '7×50 双筒镜 · 7×'
+    : `${telescope.apertureMm} mm ${typeLabel(telescope.type)} · ${state.eyepieceMm} mm 目镜 · ${optics.magnification.toFixed(0)}×`;
+  const matchedFeatures = featuresAtPointing(best.target.id);
   const record = session.addEntry({
     targetId: best.target.id,
     targetName: best.target.name,
@@ -1609,9 +1864,11 @@ function recordObservation(): void {
     kind: kindLabel(best.target.kind),
     isoTime: state.time.toISOString(),
     site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
-    gear: `${telescope.apertureMm} mm ${typeLabel(telescope.type)} · ${state.eyepieceMm} mm 目镜 · ${optics.magnification.toFixed(0)}×`,
+    gear: gearText,
     magnitude: best.target.magnitude,
-    note: `天体位于视场中心，与视野中心角距 ${best.distance.toFixed(2)}°。${best.target.description}`,
+    note: binocularOn
+      ? `双筒镜里看到 ${best.target.name}，与视野中心角距 ${best.distance.toFixed(2)}°。${best.target.description}`
+      : `天体位于视场中心，与视野中心角距 ${best.distance.toFixed(2)}°。${best.target.description}`,
     valueBonus: Math.round(valueBonus * 100) / 100,
     event: skyEvents[0]?.title,
   });
@@ -1622,7 +1879,24 @@ function recordObservation(): void {
   if (DEEP_SKY_IDS.has(best.target.id) && session.complete('deepsky')) {
     messages.push('任务完成：第一次深空天体');
   }
+
+  // 月面/行星专题特征
+  for (const feature of matchedFeatures) {
+    if (session.discoverFeature(feature.id)) {
+      session.addMoney(feature.reward);
+      messages.push(`专题记录：${feature.name} +¥${feature.reward}`);
+    }
+  }
+  for (const theme of THEMES) {
+    const list = featuresOfTheme(theme.id);
+    if (list.every((feature) => session.hasFeature(feature.id)) && session.claimCodex(`theme-${theme.id}`)) {
+      session.addMoney(theme.reward);
+      messages.push(`${theme.name}全部完成 +¥${theme.reward}`);
+    }
+  }
+
   messages.push(...checkRewards(record));
+  if (messages.length > 0) refreshWallet();
 
   toast(messages.length > 0 ? messages.join('；') : `已记录 ${best.target.name}`, true);
   refreshMissionBanner();
@@ -1669,6 +1943,40 @@ function updateScopeHud(dt: number): void {
   if (!info) {
     scopeGuideEl.textContent = '目标在地平线下';
     return;
+  }
+
+  // 月球：靠近某个环形山/月海时提示当前倍率和月相是否合适
+  if (target.kind === 'moon' && !finderMode) {
+    const lunar = moonState(jd);
+    const fov = currentFov();
+    let nearest: { feature: ObservationFeature; distance: number } | null = null;
+    for (const feature of FEATURES) {
+      if (feature.parentId !== 'moon') continue;
+      const direction = featureDirection(feature);
+      if (!direction) continue;
+      const featureDistance = angleBetween(pointing, direction);
+      if (!nearest || featureDistance < nearest.distance) {
+        nearest = { feature, distance: featureDistance };
+      }
+    }
+    if (nearest) {
+      const tolerance = nearest.feature.tolerance ?? Math.max(0.06, fov * 0.45);
+      if (nearest.distance <= tolerance) {
+        const phaseOk =
+          (nearest.feature.phaseMin === undefined || lunar.phase >= nearest.feature.phaseMin) &&
+          (nearest.feature.phaseMax === undefined || lunar.phase <= nearest.feature.phaseMax);
+        if (optics.magnification < nearest.feature.minMagnification) {
+          scopeGuideEl.textContent = `月面特征：${nearest.feature.name} · 需要 ${nearest.feature.minMagnification}× 以上`;
+        } else if (!phaseOk) {
+          scopeGuideEl.textContent = `月面特征：${nearest.feature.name} · 当前月相看不清，换个非满月夜晚`;
+        } else {
+          scopeGuideEl.textContent = `月面特征：${nearest.feature.name}${
+            session.hasFeature(nearest.feature.id) ? '（已记录）' : ' · 按 R 记录'
+          }`;
+        }
+        return;
+      }
+    }
   }
 
   const distance = angleBetween(pointing, info.direction);
@@ -1721,7 +2029,7 @@ function updateStartOverlay(): void {
 }
 
 function openLaptop(): void {
-  if (mode !== 'walk') return;
+  if (mode !== 'walk' || binocularOn) return;
   laptop.openWith('shop');
   if (isLocked()) document.exitPointerLock();
   promptEl.hidden = true;
@@ -1746,6 +2054,14 @@ document.addEventListener('pointerlockchange', () => {
 
 /** 把一次"转视角/转镜筒"的位移应用到当前模式 */
 function applyLook(dx: number, dy: number, touch = false): void {
+  if (mode === 'walk' && binocularOn) {
+    // 双筒镜视场窄，按每像素对应的视场角换算，拖动手感接近目镜
+    const perPixel = (BINOCULAR_FOV / Math.max(window.innerHeight, 1)) * 2;
+    const gain = touch ? 6 : 1;
+    player.yaw -= dx * perPixel * DEG * gain;
+    player.pitch = clamp(player.pitch - dy * perPixel * DEG * gain, -1.15, 1.15);
+    return;
+  }
   if (mode === 'walk') {
     player.look(dx * (touch ? 1.6 : 1), dy * (touch ? 1.6 : 1));
   } else if (mode === 'scope') {
@@ -1825,13 +2141,18 @@ canvas.addEventListener('contextmenu', (event) => {
 
 /** E / 互动按钮：目镜和相机里是退出，步行时是交互 */
 function primaryAction(): void {
-  if (mode === 'scope') exitScope();
+  if (binocularOn) exitBinocular();
+  else if (mode === 'scope') exitScope();
   else if (mode === 'camera') exitCamera();
   else interact();
 }
 
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') {
+    if (binocularOn) {
+      exitBinocular();
+      return;
+    }
     if (isDialogOpen()) {
       closeDialog();
       return;
@@ -1859,8 +2180,10 @@ window.addEventListener('keydown', (event) => {
     toggleBarlow();
   } else if (event.code === 'KeyT' && mode === 'scope') {
     gotoTarget();
-  } else if (event.code === 'KeyR' && mode === 'scope') {
+  } else if (event.code === 'KeyR' && (mode === 'scope' || (mode === 'walk' && binocularOn))) {
     recordObservation();
+  } else if (event.code === 'KeyV' && mode === 'walk') {
+    toggleBinocular();
   } else if (event.code === 'KeyM') {
     toggleMute();
   } else if (event.code === 'Space' && mode === 'camera') {
@@ -1869,11 +2192,11 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   } else if (mode === 'camera' && /^Digit[1-4]$/.test(event.code)) {
     applyLens(Number(event.code.slice(5)) - 1);
-  } else if (event.code === 'Digit1' && mode === 'walk') {
+  } else if (event.code === 'Digit1' && mode === 'walk' && !binocularOn) {
     toggleLaptop();
-  } else if (event.code === 'Digit2' && mode === 'walk') {
+  } else if (event.code === 'Digit2' && mode === 'walk' && !binocularOn) {
     toggleFlashlight();
-  } else if (event.code === 'Digit3' && mode === 'walk') {
+  } else if (event.code === 'Digit3' && mode === 'walk' && !binocularOn) {
     toggleCase();
   }
 });
@@ -1976,6 +2299,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
       case 'goto':
         gotoTarget();
         break;
+      case 'binocular':
+        toggleBinocular();
+        break;
       case 'lens':
         applyLens(Number(button.dataset.lens ?? 0));
         break;
@@ -1992,10 +2318,16 @@ let lastTouchUiKey = '';
 
 function syncTouchUi(): void {
   if (!isTouchDevice) return;
-  document.body.dataset.mode = mode;
-  if (mode !== 'walk') setJoystick(0, 0);
+  document.body.dataset.mode = binocularOn ? 'binocular' : mode;
+  if (mode !== 'walk' || binocularOn) setJoystick(0, 0);
 
-  const interactLabel = mode === 'walk' ? '互动' : mode === 'scope' ? '退出目镜' : '退出相机';
+  const interactLabel = binocularOn
+    ? '放下双筒'
+    : mode === 'walk'
+      ? '互动'
+      : mode === 'scope'
+        ? '退出目镜'
+        : '退出相机';
   if (touchInteractButton.textContent !== interactLabel) {
     touchInteractButton.textContent = interactLabel;
   }
@@ -2161,7 +2493,26 @@ function animate(): void {
       meteors.group.visible = daylight < 0.45;
       if (daylight < 0.45) meteors.update(dt);
     }
-    aurora?.update(elapsed, daylight);
+    if (aurora) {
+      const baseStorm = skyEvents.some((event) => event.kind === 'aurora-storm') ? 1.7 : 1;
+      const boost = elapsed < auroraBoostUntil && LOCATIONS[currentLocation].aurora ? 2.0 : 1;
+      aurora.setStorm(Math.max(baseStorm, boost));
+      aurora.update(elapsed, daylight);
+    }
+    satellites?.update(dt, daylight);
+
+    // 偶发事件：只在夜里、且玩家正在场地专注观测时出现
+    ambientTimer -= dt;
+    if (
+      ambientTimer <= 0 &&
+      isLocked() &&
+      !isDialogOpen() &&
+      !laptop.isOpen() &&
+      daylight < 0.4
+    ) {
+      ambientTimer = 38 + Math.random() * 55;
+      triggerAmbientEvent(elapsed);
+    }
   }
   world.update(elapsed, dt);
   room.update(elapsed, dt);
@@ -2175,7 +2526,8 @@ function animate(): void {
   }
 
   if (mode === 'walk') {
-    const locked = isLocked();
+    // 举着双筒镜时站定不动，只转动视角
+    const locked = isLocked() && !binocularOn;
     player.update(
       dt,
       {
@@ -2193,26 +2545,35 @@ function animate(): void {
       sceneMode === 'room' ? [] : world.boxes,
     );
     player.applyTo(camera);
-    if (camera.fov !== 62) camera.fov = 62;
-    camera.updateProjectionMatrix();
+    const targetFov = binocularOn ? BINOCULAR_FOV : 62;
+    if (Math.abs(camera.fov - targetFov) > 1e-4) {
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
+    }
 
     // 红光头灯跟着人走，低头能看到脚边的装备
     if (sceneMode === 'field') {
       world.headlamp.position.set(camera.position.x, 1.72, camera.position.z);
-      world.headlamp.intensity = 4.2 * (1 - daylight);
+      world.headlamp.intensity = binocularOn ? 0 : 4.2 * (1 - daylight);
     }
 
-    const found = isLocked() ? findNearby() : null;
-    if (found !== nearby) {
-      nearby = found;
-      if (found) {
+    if (binocularOn) {
+      nearby = null;
+      promptEl.hidden = true;
+      updateBinocularHud(dt);
+    } else {
+      const found = isLocked() ? findNearby() : null;
+      if (found !== nearby) {
+        nearby = found;
+        if (found) {
+          promptText.textContent = found.label();
+          promptEl.hidden = false;
+        } else {
+          promptEl.hidden = true;
+        }
+      } else if (found) {
         promptText.textContent = found.label();
-        promptEl.hidden = false;
-      } else {
-        promptEl.hidden = true;
       }
-    } else if (found) {
-      promptText.textContent = found.label();
     }
   } else if (mode === 'scope') {
     updateGoto(dt);
@@ -2247,7 +2608,7 @@ function animate(): void {
 
   renderer.render(scene, camera);
 
-  const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterMode}|${barlowOn}|${finderMode}`;
+  const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterMode}|${barlowOn}|${finderMode}|${binocularOn}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();
@@ -2289,6 +2650,9 @@ async function init(): Promise<void> {
 
   meteors = new MeteorField();
   scene.add(meteors.group);
+
+  satellites = new SatelliteField();
+  scene.add(satellites.group);
   refreshSkyInfo();
   sky.setLimitMagnitude(nakedLimit());
 
@@ -2298,6 +2662,7 @@ async function init(): Promise<void> {
   sunView.group.visible = false;
   planetView.group.visible = false;
   meteors.group.visible = false;
+  satellites.group.visible = false;
 
   refreshMissionBanner();
   refreshWallet();

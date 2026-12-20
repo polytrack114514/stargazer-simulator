@@ -330,6 +330,49 @@
         white-space: nowrap;
       }
 
+      /* ------------------------------------------------------ 双筒镜 */
+
+      #binocular[hidden] { display: none; }
+
+      #binocular {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .bin-half {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 50%;
+        overflow: hidden;
+      }
+
+      .bin-half.left { left: 0; }
+      .bin-half.right { right: 0; }
+
+      .bin-lens {
+        position: absolute;
+        top: 50%;
+        width: min(60vmin, 600px);
+        aspect-ratio: 1 / 1;
+        border-radius: 50%;
+        box-shadow:
+          0 0 0 100vmax #000,
+          inset 0 0 70px 26px rgba(0, 0, 0, 0.82),
+          inset 0 0 0 2px rgba(170, 200, 240, 0.12);
+      }
+
+      .bin-half.left .bin-lens {
+        left: 100%;
+        transform: translate(-93%, -50%);
+      }
+
+      .bin-half.right .bin-lens {
+        left: 0;
+        transform: translate(-7%, -50%);
+      }
+
       /* ------------------------------------------------------ 相机模式 */
 
       #photo {
@@ -818,6 +861,101 @@
       .codex-meta { font-size: 10px; color: var(--muted); }
       .codex-item.seen .codex-meta { color: var(--good); }
 
+      /* ------------------------------------------------------- 专题 / 巡礼 */
+
+      .theme-card,
+      .tour-card,
+      .tour-finale {
+        display: grid;
+        gap: 6px;
+        padding: 10px 12px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+      }
+
+      .theme-card.done,
+      .tour-card.done,
+      .tour-finale.done {
+        border-color: rgba(143, 227, 180, 0.38);
+        background: rgba(143, 227, 180, 0.05);
+      }
+
+      .tour-card.ready,
+      .tour-finale.ready { border-color: rgba(255, 196, 92, 0.42); }
+
+      .theme-head,
+      .tour-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12px;
+      }
+
+      .theme-reward,
+      .tour-progress {
+        color: var(--good);
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      .theme-desc,
+      .tour-story {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+
+      .theme-state,
+      .tour-state { font-size: 10px; color: rgba(255, 210, 122, 0.85); }
+      .theme-state.done { color: var(--good); }
+
+      .feature-list { display: grid; gap: 6px; }
+
+      .feature {
+        display: grid;
+        gap: 2px;
+        padding: 7px 9px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 8px;
+        opacity: 0.72;
+      }
+
+      .feature.done {
+        opacity: 1;
+        border-color: rgba(143, 227, 180, 0.35);
+        background: rgba(143, 227, 180, 0.06);
+      }
+
+      .feature strong { font-size: 11px; }
+      .feature-req { font-size: 10px; color: var(--accent); }
+      .feature-desc { font-size: 10px; line-height: 1.45; color: var(--muted); }
+      .feature-reward { font-size: 10px; color: rgba(255, 210, 122, 0.9); }
+      .feature.done .feature-reward { color: var(--good); }
+
+      .tour-list { display: grid; gap: 8px; }
+
+      .tour-targets { display: flex; flex-wrap: wrap; gap: 5px; }
+
+      .tour-target {
+        padding: 2px 7px;
+        font-size: 10px;
+        border-radius: 999px;
+        color: var(--muted);
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+
+      .tour-target.seen {
+        color: var(--good);
+        border-color: rgba(143, 227, 180, 0.35);
+        background: rgba(143, 227, 180, 0.08);
+      }
+
       /* ---------------------------------------------------------- 模态 */
 
       #dialog[hidden] { display: none; }
@@ -1230,6 +1368,38 @@
       .target-name { font-size: 12px; }
       .target-meta { font-size: 11px; color: var(--muted); }
 
+      .chart-tours {
+        display: grid;
+        gap: 8px;
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--panel-border);
+      }
+
+      .chart-tours h3 {
+        margin: 0;
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .tour-chips .chip {
+        padding: 4px 9px;
+        font-size: 11px;
+        border-radius: 999px;
+      }
+
+      .tour-detail .tour-target {
+        cursor: pointer;
+        font: inherit;
+      }
+
+      .tour-detail .tour-target:hover {
+        color: var(--text);
+        border-color: var(--accent);
+      }
+
       @media (max-width: 620px) {
         .chart-layout { grid-template-columns: 1fr; }
         .chart-canvas { margin: 0 auto; }
@@ -1427,16 +1597,26 @@
       #touch-interact { min-width: 92px; font-size: 13px; }
 
       body[data-mode="walk"] .touch-scope,
-      body[data-mode="walk"] .touch-camera { display: none; }
+      body[data-mode="walk"] .touch-camera,
+      body[data-mode="walk"] .touch-binocular { display: none; }
 
       body[data-mode="scope"] .touch-walk,
-      body[data-mode="scope"] .touch-camera { display: none; }
+      body[data-mode="scope"] .touch-camera,
+      body[data-mode="scope"] .touch-binocular { display: none; }
 
       body[data-mode="camera"] .touch-walk,
-      body[data-mode="camera"] .touch-scope { display: none; }
+      body[data-mode="camera"] .touch-scope,
+      body[data-mode="camera"] .touch-binocular { display: none; }
+
+      #touch-actions .touch-binocular { display: none; }
+      body[data-mode="binocular"] #touch-actions .touch-binocular { display: flex; }
+      body[data-mode="binocular"] .touch-walk,
+      body[data-mode="binocular"] .touch-scope,
+      body[data-mode="binocular"] .touch-camera { display: none; }
 
       body[data-mode="scope"] #joystick,
-      body[data-mode="camera"] #joystick { display: none; }
+      body[data-mode="camera"] #joystick,
+      body[data-mode="binocular"] #joystick { display: none; }
 
       body.touch #prompt {
         top: calc(env(safe-area-inset-top) + 98px);
@@ -1515,6 +1695,17 @@
       <div class="scope-help">拖动鼠标转动镜筒 · F 寻星镜 · G 滤镜 · B 巴洛 · T 自动寻星 · R 记录 · E 退出目镜</div>
     </div>
 
+    <div id="binocular" hidden>
+      <div class="bin-half left"><div class="bin-lens"></div></div>
+      <div class="bin-half right"><div class="bin-lens"></div></div>
+      <div class="scope-bar binocular-bar">
+        <div class="scope-line"><span id="binocular-mode">7×50 双筒镜</span><span id="binocular-title">自由巡天</span></div>
+        <div class="scope-line muted"><span id="binocular-coord">—</span><span id="binocular-meta">7× · 视场 7.5°</span></div>
+        <div class="scope-line"><span id="binocular-guide" class="scope-guide">—</span></div>
+      </div>
+      <div class="scope-help">拖动鼠标环视 · R 记录目标 · V / E 放下双筒镜</div>
+    </div>
+
     <div id="photo" hidden>
       <div class="photo-frame">
         <span class="pc tl"></span>
@@ -1543,6 +1734,7 @@
           <button type="button" data-touch="laptop">电脑</button>
           <button type="button" data-touch="light">手电</button>
           <button type="button" data-touch="case">铝箱</button>
+          <button type="button" data-touch="binocular">双筒</button>
         </div>
         <div class="touch-row touch-scope">
           <button type="button" data-touch="finder">寻星镜</button>
@@ -1560,6 +1752,10 @@
         <div class="touch-row">
           <button type="button" id="touch-interact" data-touch="interact" class="primary">互动</button>
           <button type="button" data-touch="menu">菜单</button>
+        </div>
+        <div class="touch-row touch-binocular">
+          <button type="button" data-touch="record">记录</button>
+          <button type="button" data-touch="binocular">放下</button>
         </div>
         <div class="touch-row touch-camera">
           <button type="button" id="touch-shutter" data-touch="shutter" class="primary">开始曝光</button>
@@ -1594,6 +1790,7 @@
           <li><kbd>E</kbd> 交互 / 进出目镜　<kbd>Esc</kbd> 松开鼠标</li>
           <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标　<kbd>G</kbd> 滤镜</li>
           <li><kbd>B</kbd> 巴洛镜　<kbd>T</kbd> 自动寻星　<kbd>M</kbd> 静音</li>
+          <li><kbd>V</kbd> 举起 / 放下 7×50 双筒镜</li>
           <li><kbd>M</kbd> 环境音静音</li>
           <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 手电筒</li>
           <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>

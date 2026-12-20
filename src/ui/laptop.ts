@@ -5,11 +5,17 @@ import { CODEX_MILESTONES, commissionsForDate } from '../game/commissions';
 import type { SkyEvent } from '../game/events';
 import { LOCATIONS, type LocationId } from '../game/locations';
 import { TARGETS, findTarget, kindLabel, type TargetKind } from '../game/targets';
+import {
+  CONSTELLATION_TOURS,
+  THEMES,
+  TOUR_FINALE,
+  featuresOfTheme,
+} from '../game/themed';
 import type { WeatherInfo } from '../game/weather';
 import type { LogEntry, Session } from '../game/session';
 import { drawSketchCard } from './panels';
 
-export type LaptopApp = 'shop' | 'community' | 'locations' | 'commissions' | 'codex';
+export type LaptopApp = 'shop' | 'community' | 'locations' | 'commissions' | 'codex' | 'themes';
 
 export interface PublishResult {
   likes: number;
@@ -37,6 +43,10 @@ export interface LaptopHandlers {
   getSkyEvents(): SkyEvent[];
   /** 当前地点的天气 */
   getWeather(): WeatherInfo;
+  /** 当前望远镜（含巴洛镜）的放大倍率 */
+  getMagnification(): number;
+  /** 当前月相照亮比例 0–1 */
+  getMoonPhase(): number;
   /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
   onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
@@ -177,6 +187,7 @@ export class Laptop {
       ['locations', '地点'],
       ['commissions', '委托'],
       ['codex', '图鉴'],
+      ['themes', '专题'],
     ];
     for (const [id, label] of apps) {
       const button = el('button', 'dock-button', label);
@@ -225,6 +236,7 @@ export class Laptop {
     else if (this.app === 'community') this.renderCommunity();
     else if (this.app === 'locations') this.renderLocations();
     else if (this.app === 'commissions') this.renderCommissions();
+    else if (this.app === 'themes') this.renderThemes();
     else this.renderCodex();
   }
 
@@ -551,6 +563,114 @@ export class Laptop {
       section.append(grid);
       this.content.append(section);
     }
+  }
+
+  /** 月面/行星专题与星座巡礼 */
+  private renderThemes(): void {
+    const magnification = this.handlers.getMagnification();
+    const moonPhase = this.handlers.getMoonPhase();
+
+    this.content.append(
+      el('h3', 'laptop-title', '月面与行星专题'),
+      el(
+        'p',
+        'laptop-note',
+        `把月球或行星调到视场中心，按 R 记录时如果倍率够高、条件合适，就会顺手记下对应的细节。当前倍率 ${magnification.toFixed(0)}×，月相照亮 ${Math.round(moonPhase * 100)}%。`,
+      ),
+    );
+
+    for (const theme of THEMES) {
+      const features = featuresOfTheme(theme.id);
+      const done = features.filter((feature) => this.session.hasFeature(feature.id)).length;
+      const claimed = this.session.isCodexClaimed(`theme-${theme.id}`);
+      const card = el('div', `theme-card${done === features.length ? ' done' : ''}`);
+      const head = el('div', 'theme-head');
+      head.append(
+        el('strong', undefined, `${theme.name} · ${done}/${features.length}`),
+        el('span', 'theme-reward', money(theme.reward)),
+      );
+      card.append(head, el('p', 'theme-desc', theme.description));
+      if (claimed) {
+        card.append(el('span', 'theme-state done', '专题奖励已领取'));
+      } else if (done === features.length) {
+        card.append(el('span', 'theme-state', '已集齐，奖励将在下次记录时结算'));
+      }
+
+      const list = el('div', 'feature-list');
+      for (const feature of features) {
+        const seen = this.session.hasFeature(feature.id);
+        const parentName = findTarget(feature.parentId)?.name ?? feature.parentId;
+        const requirement =
+          `${parentName} · 需 ${feature.minMagnification}× 以上` +
+          (feature.phaseMin !== undefined || feature.phaseMax !== undefined
+            ? ` · 月相 ${Math.round((feature.phaseMin ?? 0) * 100)}%–${Math.round((feature.phaseMax ?? 1) * 100)}%`
+            : '');
+        const row = el('div', `feature${seen ? ' done' : ''}`);
+        row.append(
+          el('strong', undefined, feature.name),
+          el('span', 'feature-req', requirement),
+          el('span', 'feature-desc', feature.description),
+          el('span', 'feature-reward', seen ? `已记录 · +${money(feature.reward)}` : `记录奖励 ${money(feature.reward)}`),
+        );
+        list.append(row);
+      }
+      card.append(list);
+      this.content.append(card);
+    }
+
+    // 星座巡礼
+    this.content.append(
+      el('h3', 'laptop-title', '星座巡礼'),
+      el(
+        'p',
+        'laptop-note',
+        '每个星座都有一段故事和一组目标。把列表里的目标都观测一遍，就能完成该星座巡礼并领取赏金。',
+      ),
+    );
+
+    const tourList = el('div', 'tour-list');
+    for (const tour of CONSTELLATION_TOURS) {
+      const seenCount = tour.targetIds.filter((id) => this.session.discovered.has(id)).length;
+      const complete = seenCount === tour.targetIds.length;
+      const claimed = this.session.isCodexClaimed(`tour-${tour.name}`);
+      const card = el('div', `tour-card${claimed ? ' done' : complete ? ' ready' : ''}`);
+
+      const head = el('div', 'tour-head');
+      head.append(
+        el('strong', undefined, `${tour.cn} · ${tour.name}`),
+        el('span', 'tour-progress', `${seenCount}/${tour.targetIds.length} · ${money(tour.reward)}`),
+      );
+      card.append(head, el('p', 'tour-story', tour.story));
+
+      const targets = el('div', 'tour-targets');
+      for (const id of tour.targetIds) {
+        const target = findTarget(id);
+        if (!target) continue;
+        const seen = this.session.discovered.has(id);
+        targets.append(el('span', `tour-target${seen ? ' seen' : ''}`, target.name));
+      }
+      card.append(targets);
+      card.append(
+        el(
+          'span',
+          'tour-state',
+          claimed ? '已完成 · 赏金已到账' : complete ? '已集齐，奖励将在下次记录时结算' : '待观测',
+        ),
+      );
+      tourList.append(card);
+    }
+    this.content.append(tourList);
+
+    const allDone = CONSTELLATION_TOURS.every((tour) =>
+      tour.targetIds.every((id) => this.session.discovered.has(id)),
+    );
+    const finaleClaimed = this.session.isCodexClaimed(TOUR_FINALE.id);
+    const finale = el('div', `tour-finale${finaleClaimed ? ' done' : allDone ? ' ready' : ''}`);
+    finale.append(
+      el('strong', undefined, `全部星座巡礼 · ${money(TOUR_FINALE.reward)}`),
+      el('span', 'tour-state', finaleClaimed ? '已领取' : allDone ? '已全部完成，奖励将在下次记录时结算' : `还差 ${CONSTELLATION_TOURS.filter((tour) => !tour.targetIds.every((id) => this.session.discovered.has(id))).length} 个星座`),
+    );
+    this.content.append(finale);
   }
 
   /** 地点：买机票换观测点，装备全部打包带走 */
