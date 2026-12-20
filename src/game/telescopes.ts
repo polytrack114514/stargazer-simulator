@@ -167,7 +167,6 @@ export function buildTelescopeModel(spec: TelescopeSpec): {
 
   const metal = new THREE.MeshStandardMaterial({ color: 0x2b3444, roughness: 0.55, metalness: 0.7 });
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x151b26, roughness: 0.7, metalness: 0.5 });
-  const wood = new THREE.MeshStandardMaterial({ color: 0x513a26, roughness: 0.9 });
   const tubeMaterial = new THREE.MeshStandardMaterial({
     color: spec.tubeColor,
     roughness: spec.type === 'refractor' ? 0.32 : 0.45,
@@ -246,43 +245,85 @@ export function buildTelescopeModel(spec: TelescopeSpec): {
   };
 
   if (spec.type === 'dob') {
-    // 道布森：木质底座 + 圆弧侧板，镜筒架在高度轴上
+    // 道布森：圆形转盘 + 摇架（两侧板 + 前后板）+ 镜筒两侧的高度轴承
     const mount = new THREE.Group();
-    const base = box(0.78, 0.42, 0.78, wood);
-    base.position.y = 0.21;
-    mount.add(base);
-    const trim = box(0.78, 0.05, 0.06, darkMetal);
-    trim.position.set(0, 0.42, 0.36);
-    mount.add(trim);
-    for (const sx of [-0.32, 0.32]) {
-      for (const sz of [-0.32, 0.32]) {
-        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.03, 10), rubber);
-        foot.position.set(sx, 0.015, sz);
-        mount.add(foot);
-      }
+    const boardWood = new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 0.86 });
+    const edgeWood = new THREE.MeshStandardMaterial({ color: 0x48301c, roughness: 0.9 });
+
+    // 三个橡胶脚垫
+    for (let i = 0; i < 3; i += 1) {
+      const angle = (i / 3) * Math.PI * 2 + Math.PI / 6;
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.035, 12), rubber);
+      foot.position.set(Math.cos(angle) * 0.32, 0.0175, Math.sin(angle) * 0.32);
+      mount.add(foot);
     }
-    for (const sx of [-0.44, 0.44]) {
-      const side = box(0.05, 0.62, 0.74, wood);
-      side.position.set(sx, 0.66, 0);
+    // 圆形转盘底座
+    const turntable = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.46, 0.055, 36), boardWood);
+    turntable.position.y = 0.0625;
+    mount.add(turntable);
+    const turntableRim = new THREE.Mesh(new THREE.CylinderGeometry(0.455, 0.455, 0.02, 36), edgeWood);
+    turntableRim.position.y = 0.085;
+    mount.add(turntableRim);
+
+    // 摇架底板
+    const rockerBottom = box(0.6, 0.04, 0.62, boardWood);
+    rockerBottom.position.y = 0.11;
+    mount.add(rockerBottom);
+
+    // 两侧摇架板（托住高度轴承）
+    for (const sx of [-0.3, 0.3]) {
+      const side = box(0.055, 0.49, 0.6, boardWood);
+      side.position.set(sx, 0.355, 0);
       mount.add(side);
-      // 高度轴承刻度盘
-      const scale = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.012, 24), accent);
-      scale.rotation.z = Math.PI / 2;
-      scale.position.set(sx * 1.02, 0.98, 0);
-      mount.add(scale);
+      const topTrim = box(0.07, 0.025, 0.62, edgeWood);
+      topTrim.position.set(sx, 0.6, 0);
+      mount.add(topTrim);
+      // 侧板外侧的金属提手
+      const handle = box(0.02, 0.035, 0.16, metal);
+      handle.position.set(sx + Math.sign(sx) * 0.045, 0.4, 0);
+      mount.add(handle);
     }
+    // 前后连接板
+    for (const sz of [-0.28, 0.28]) {
+      const panel = box(0.55, 0.32, 0.045, boardWood);
+      panel.position.set(0, 0.27, sz);
+      mount.add(panel);
+    }
+    // 转盘中心螺栓
+    const centerBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.025, 16), accent);
+    centerBolt.position.y = 0.13;
+    mount.add(centerBolt);
     group.add(mount);
 
-    const tubeY = 1.0;
+    const tubeY = 0.83;
     const tube = new THREE.Group();
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 28), tubeMaterial);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 32), tubeMaterial);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, tubeY, 0);
     tube.add(barrel);
-    const front = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.006, radius + 0.006, 0.05, 28), darkMetal);
+
+    // 两侧高度轴承（木盘 + 包边 + 金属轴心）
+    for (const sx of [-(radius + 0.075), radius + 0.075]) {
+      const bearing = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.05, 28), boardWood);
+      bearing.rotation.z = Math.PI / 2;
+      bearing.position.set(sx, tubeY, 0);
+      tube.add(bearing);
+      const bearingRim = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.012, 8, 28), edgeWood);
+      bearingRim.rotation.y = Math.PI / 2;
+      bearingRim.position.set(sx + Math.sign(sx) * 0.027, tubeY, 0);
+      tube.add(bearingRim);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.065, 16), accent);
+      hub.rotation.z = Math.PI / 2;
+      hub.position.set(sx + Math.sign(sx) * 0.01, tubeY, 0);
+      tube.add(hub);
+    }
+
+    // 镜筒前端包边
+    const front = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.007, radius + 0.007, 0.055, 28), darkMetal);
     front.rotation.x = Math.PI / 2;
     front.position.set(0, tubeY, -length / 2);
     tube.add(front);
+
     // 主镜座与三颗准直螺丝
     const cell = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.004, radius + 0.004, 0.07, 24), darkMetal);
     cell.rotation.x = Math.PI / 2;
@@ -340,20 +381,9 @@ export function buildTelescopeModel(spec: TelescopeSpec): {
     const laser = addLaser(tube, 0, tubeY + radius + 0.05, -length / 2 - 0.01);
     group.add(tube);
 
+    // 道布森没有独立配重，保留空组以统一装配流程
     const counterweight = new THREE.Group();
-    for (const sx of [-(radius + 0.05), radius + 0.05]) {
-      const bearing = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.04, 20), darkMetal);
-      bearing.rotation.z = Math.PI / 2;
-      bearing.position.set(sx, tubeY - 0.08, 0);
-      counterweight.add(bearing);
-      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.05, 8), accent);
-      bolt.rotation.z = Math.PI / 2;
-      bolt.position.set(sx * 1.12, tubeY - 0.08, 0);
-      counterweight.add(bolt);
-    }
     group.add(counterweight);
-
-    // 道布森没有独立配重块，保留空组以统一装配流程
     const weights = new THREE.Group();
     group.add(weights);
 

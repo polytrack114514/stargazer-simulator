@@ -46,10 +46,10 @@ export async function loadCatalog(url: string): Promise<Star[]> {
 
 /** B−V 色指数 → 近似目视颜色（0–1 线性 RGB）。 */
 export function colorFromBv(bv: number): [number, number, number] {
-  if (bv <= -0.2) return [0.64, 0.73, 1.0];
-  if (bv <= 0.3) return [0.74, 0.81, 1.0];
-  if (bv <= 0.6) return [0.96, 0.97, 1.0];
-  if (bv <= 0.9) return [1.0, 0.96, 0.9];
-  if (bv <= 1.3) return [1.0, 0.82, 0.64];
-  return [1.0, 0.72, 0.44];
+  if (bv <= -0.2) return [0.58, 0.7, 1.0];
+  if (bv <= 0.3) return [0.7, 0.8, 1.0];
+  if (bv <= 0.6) return [0.95, 0.96, 1.0];
+  if (bv <= 0.9) return [1.0, 0.93, 0.82];
+  if (bv <= 1.3) return [1.0, 0.78, 0.56];
+  return [1.0, 0.66, 0.38];
 }

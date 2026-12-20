@@ -26,9 +26,10 @@ const VERTEX_SHADER = /* glsl */ `
 
   void main() {
     float t = clamp((uLimitMagnitude - aMag) / 6.5, 0.0, 1.0);
-    float brightness = pow(t, 0.8);
+    // 曲线压得比线性平，贴近极限星等的星也能看清，而不是一片黑
+    float brightness = pow(t, 0.52);
     // 极轻的闪烁，靠位置错开相位，像有薄薄一层大气在抖
-    float twinkle = 0.94 + 0.06 * sin(uTime * 1.3 + position.x * 0.7 + position.y * 1.1 + position.z * 0.9);
+    float twinkle = 0.9 + 0.1 * sin(uTime * 1.3 + position.x * 0.7 + position.y * 1.1 + position.z * 0.9);
 
     // 整片星空作为一个刚体旋转，地平线以下按高度淡出，不再逐帧重算坐标
     vec4 world = modelMatrix * vec4(position, 1.0);
@@ -38,8 +39,8 @@ const VERTEX_SHADER = /* glsl */ `
     vColor = aColor;
 
     // 暗星保持一个像素左右的锐点，只有真正的亮星才长出光晕和星芒
-    float sizeBoost = 0.9 + 2.2 * brightness + 3.0 * pow(brightness, 5.0);
-    gl_PointSize = brightness < 0.01 ? 0.0 : sizeBoost * aSize * uPixelRatio;
+    float sizeBoost = 1.05 + 2.0 * brightness + 3.2 * pow(brightness, 5.0);
+    gl_PointSize = brightness < 0.004 ? 0.0 : sizeBoost * aSize * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
@@ -53,15 +54,15 @@ const FRAGMENT_SHADER = /* glsl */ `
     float distance = length(offset) * 2.0;
     if (distance > 1.0) discard;
 
-    float core = 1.0 - smoothstep(0.0, 0.56, distance);
+    float core = 1.0 - smoothstep(0.0, 0.5, distance);
     float halo = 1.0 - smoothstep(0.0, 1.0, distance);
 
     // 最亮的几颗星带一点十字星芒，口径越小越像肉眼看到的样子
     float spikeH = exp(-abs(offset.y) * 26.0) * exp(-abs(offset.x) * 4.0);
     float spikeV = exp(-abs(offset.x) * 26.0) * exp(-abs(offset.y) * 4.0);
-    float spikes = (spikeH + spikeV) * pow(vAlpha, 3.0) * 0.5;
+    float spikes = (spikeH + spikeV) * pow(vAlpha, 2.5) * 0.6;
 
-    float alpha = clamp(core + halo * halo * 0.24 + spikes, 0.0, 1.0) * vAlpha;
+    float alpha = clamp(core + halo * halo * 0.3 + spikes, 0.0, 1.0) * vAlpha;
     if (alpha < 0.004) discard;
 
     gl_FragColor = vec4(vColor * alpha, alpha);
@@ -191,7 +192,7 @@ function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
       const narrow = Math.exp(-(offset * offset) / (2 * bandWidth * bandWidth));
       const wide = Math.exp(-(offset * offset) / (2 * (bandWidth * 2.7) ** 2)) * 0.34;
       // 人马座方向的银心亮团
-      const bulge = Math.exp(-(offset * offset) / (2 * 0.075 * 0.075)) * core * 1.15;
+      const bulge = Math.exp(-(offset * offset) / (2 * 0.075 * 0.075)) * core * 1.35;
 
       // 沿银经的云团，让光带一坨一坨地亮
       const clouds =
@@ -214,7 +215,7 @@ function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
       intensity *= 1 - 0.68 * Math.exp(-Math.pow((offset - lane1) / 0.024, 2));
       intensity *= 1 - 0.3 * Math.exp(-Math.pow((offset - lane2) / 0.04, 2));
 
-      const alpha = Math.max(0, Math.min(1, intensity)) * 0.62;
+      const alpha = Math.max(0, Math.min(1, intensity)) * 0.7;
       const index = (y * width + x) * 4;
       // 银心偏暖，外围偏冷，星点云的冷色压在上面
       data[index] = 206 + 46 * core;
@@ -253,7 +254,7 @@ function makeDotTexture(): THREE.CanvasTexture {
  * 而不是一张拉糊的贴图。
  */
 export function buildMilkyWayPoints(): THREE.Points {
-  const count = 72_000;
+  const count = 86_000;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
 
@@ -308,14 +309,84 @@ export function buildMilkyWayPoints(): THREE.Points {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setDrawRange(0, written);
 
   const material = new THREE.PointsMaterial({
-    size: 1.9,
+    size: 2.0,
     sizeAttenuation: false,
     map: makeDotTexture(),
     vertexColors: true,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.86,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  return points;
+}
+
+/** 银河里稍亮一些的星云团块：比星点大一点、软一点，让光带看起来有颗粒与层次。 */
+function buildMilkyWayClouds(): THREE.Points {
+  const count = 2200;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+
+  let seed = 4_711_933;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed / 2_147_483_648;
+  };
+
+  let written = 0;
+  let guard = 0;
+  while (written < count && guard < count * 30) {
+    guard += 1;
+    const longitude = random() * Math.PI * 2;
+    const towardsCenter = Math.cos(longitude);
+    const core = Math.pow(Math.max(0, towardsCenter), 5);
+
+    const wobble = 0.075 * Math.sin(longitude * 2 + 0.5) + 0.03 * Math.sin(longitude * 5 + 1.9);
+    const bandWidth = 0.075 + 0.05 * Math.max(0, towardsCenter) + 0.02 * core;
+    const latitude = wobble + (random() + random() + random() - 1.5) * bandWidth;
+
+    // 避开暗尘带，别让团块长在缝里
+    const lane = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
+    if (Math.abs(latitude - lane) < 0.028) continue;
+
+    const cloud = 0.5 + 0.5 * Math.sin(longitude * 2 + 1.1) * Math.sin(longitude * 5 + 2.3);
+    const knot = 0.5 + 0.5 * Math.sin(longitude * 9 + 0.7);
+    const accept = 0.2 + 0.5 * cloud + 0.25 * knot + 0.6 * core;
+    if (random() > accept) continue;
+
+    const cosLat = Math.cos(latitude);
+    const radius = 96.0;
+    const index = written * 3;
+    positions[index] = cosLat * Math.cos(longitude) * radius;
+    positions[index + 1] = cosLat * Math.sin(longitude) * radius;
+    positions[index + 2] = Math.sin(latitude) * radius;
+
+    const warm = Math.max(0, towardsCenter);
+    const brightness = (0.3 + 0.7 * Math.pow(random(), 1.5)) * (0.65 + 0.35 * cloud);
+    colors[index] = (0.9 + 0.1 * warm) * brightness;
+    colors[index + 1] = (0.92 + 0.04 * warm) * brightness;
+    colors[index + 2] = (1.0 - 0.2 * warm) * brightness;
+    written += 1;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setDrawRange(0, written);
+
+  const material = new THREE.PointsMaterial({
+    size: 3.8,
+    sizeAttenuation: false,
+    map: makeDotTexture(),
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.5,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -343,7 +414,7 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
   void main() {
     // 贴着极限星等的星刚刚能看见，低于极限越多越亮
     float t = clamp((uLimitMagnitude - aMag) / 2.2, 0.0, 1.0);
-    float brightness = pow(t, 0.85);
+    float brightness = pow(t, 0.65);
 
     vec4 world = modelMatrix * vec4(position, 1.0);
     float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
@@ -353,9 +424,9 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
     float low = 1.0 - smoothstep(0.02, 0.5, altitude);
     float twinkle = 1.0 - (0.06 + 0.12 * low) * (0.5 + 0.5 * sin(uTime * 2.3 + position.x * 0.4 + position.y * 0.7 + position.z * 0.5));
 
-    vAlpha = brightness * horizonFade * 0.75 * twinkle;
+    vAlpha = brightness * horizonFade * 0.9 * twinkle;
     vColor = aColor;
-    gl_PointSize = brightness < 0.01 ? 0.0 : (0.9 + 1.7 * brightness) * uPixelRatio;
+    gl_PointSize = brightness < 0.01 ? 0.0 : (0.95 + 1.9 * brightness) * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
@@ -441,6 +512,7 @@ export class SkyRenderer {
 
   private readonly milkyWay = new THREE.Group();
   private readonly milkyWayPoints: THREE.Points;
+  private readonly milkyWayClouds: THREE.Points;
   private readonly milkyWayGlow: THREE.Mesh;
 
   private readonly faintStars = new THREE.Group();
@@ -570,8 +642,10 @@ export class SkyRenderer {
 
     this.milkyWayPoints = buildMilkyWayPoints();
     this.milkyWayPoints.renderOrder = -80;
+    this.milkyWayClouds = buildMilkyWayClouds();
+    this.milkyWayClouds.renderOrder = -80;
 
-    this.milkyWay.add(this.milkyWayGlow, this.milkyWayPoints);
+    this.milkyWay.add(this.milkyWayGlow, this.milkyWayPoints, this.milkyWayClouds);
     this.group.add(this.milkyWay);
 
     // 程序生成的暗星层
@@ -591,7 +665,8 @@ export class SkyRenderer {
   setPixelRatio(ratio: number): void {
     this.material.uniforms.uPixelRatio.value = ratio;
     this.faintMaterial.uniforms.uPixelRatio.value = ratio;
-    (this.milkyWayPoints.material as THREE.PointsMaterial).size = 1.9 * ratio;
+    (this.milkyWayPoints.material as THREE.PointsMaterial).size = 2.0 * ratio;
+    (this.milkyWayClouds.material as THREE.PointsMaterial).size = 3.8 * ratio;
   }
 
   /** 当前观测设备能看到的极限星等。 */
@@ -629,6 +704,7 @@ export class SkyRenderer {
     const dim = (1 - this.moonlight * 0.78) * (1 - this.daylight * 0.96);
     (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75 * dim;
     (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
+    (this.milkyWayClouds.material as THREE.PointsMaterial).opacity = value * 0.62 * dim;
   }
 
   /** 整片星空跟着天球一起转：只更新一次旋转矩阵，不再逐颗重算。 */

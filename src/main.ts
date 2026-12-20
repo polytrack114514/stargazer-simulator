@@ -265,6 +265,17 @@ const state = {
 let mode: 'walk' | 'scope' | 'camera' = 'walk';
 let sceneMode: 'room' | 'field' = 'room';
 let finderMode = false;
+
+/** GoTo 自动寻星：先切到寻星镜，再平滑转向目标 */
+let gotoTween: {
+  targetName: string;
+  elapsed: number;
+  duration: number;
+  fromYaw: number;
+  fromPitch: number;
+  toYaw: number;
+  toPitch: number;
+} | null = null;
 let selectedTargetId: string | null = null;
 let sky: SkyRenderer | null = null;
 let moon: MoonRenderer | null = null;
@@ -577,9 +588,54 @@ function gotoTarget(): void {
     toast(`${target.name} 现在在地平线下，换个时间再来`);
     return;
   }
-  activeRig?.mount.aimingAt(info.altitude, info.azimuth);
-  if (activeRig) applyRigAim(activeRig);
-  toast(`GoTo 自动寻星：镜筒转向 ${target.name}`, true);
+  const mount = activeRig?.mount;
+  if (!mount) return;
+
+  // 先切到寻星镜，再按当前指向与目标之间的角度算一段平滑过渡
+  finderMode = true;
+  const fromYaw = mount.aimYaw;
+  const fromPitch = mount.aimPitch;
+  let toYaw = -info.azimuth;
+  // 选最近的等效角度，避免绕远路转一整圈
+  while (toYaw - fromYaw > 180) toYaw -= 360;
+  while (toYaw - fromYaw < -180) toYaw += 360;
+  const toPitch = clamp(info.altitude, -8, 89.5);
+  const angular = Math.hypot(toYaw - fromYaw, toPitch - fromPitch);
+  const duration = clamp(angular / 45, 0.9, 3.0);
+
+  gotoTween = {
+    targetName: target.name,
+    elapsed: 0,
+    duration,
+    fromYaw,
+    fromPitch,
+    toYaw,
+    toPitch,
+  };
+  syncTouchUi();
+  toast(`GoTo 自动寻星：切换到寻星镜，转向 ${target.name}…`);
+}
+
+/** 推进 GoTo 过渡动画，到达后切回主镜 */
+function updateGoto(dt: number): void {
+  if (!gotoTween || !activeRig) return;
+  gotoTween.elapsed += dt;
+  const progress = Math.min(1, gotoTween.elapsed / gotoTween.duration);
+  // 缓入缓出，转起来像赤道仪在稳稳加速和减速
+  const eased = progress * progress * (3 - 2 * progress);
+  activeRig.mount.aimYaw = gotoTween.fromYaw + (gotoTween.toYaw - gotoTween.fromYaw) * eased;
+  activeRig.mount.aimPitch =
+    gotoTween.fromPitch + (gotoTween.toPitch - gotoTween.fromPitch) * eased;
+
+  if (progress >= 1) {
+    activeRig.mount.aimYaw = gotoTween.toYaw;
+    activeRig.mount.aimPitch = gotoTween.toPitch;
+    const name = gotoTween.targetName;
+    gotoTween = null;
+    finderMode = false;
+    syncTouchUi();
+    toast(`GoTo 已对准 ${name}，切回主镜`, true);
+  }
 }
 
 function toggleMute(): void {
@@ -1238,6 +1294,7 @@ function enterScope(rig: Rig): void {
   if (mode === 'scope') return;
   mode = 'scope';
   finderMode = false;
+  gotoTween = null;
   activeRig = rig;
   state.telescopeId = rig.spec.id;
   rig.view.group.visible = false;
@@ -1253,6 +1310,7 @@ function enterScope(rig: Rig): void {
 
 function exitScope(): void {
   if (mode === 'walk') return;
+  gotoTween = null;
   const rig = activeRig;
   mode = 'walk';
   if (rig) rig.view.group.visible = true;
@@ -1503,7 +1561,9 @@ function updateCameraStatus(dt: number): void {
 }
 
 function toggleFinder(): void {
+  gotoTween = null;
   finderMode = !finderMode;
+  syncTouchUi();
   toast(finderMode ? '切换到寻星镜：视场 6°，用来粗对准' : `切换到主镜：视场 ${currentFov().toFixed(2)}°`);
 }
 
@@ -1593,6 +1653,11 @@ function updateScopeHud(dt: number): void {
   scopeCoordEl.textContent = `${formatRa(equatorial.ra)} · ${formatDec(equatorial.dec)}`;
 
   const target = selectedTargetId ? findTarget(selectedTargetId) : null;
+  if (gotoTween) {
+    scopeTitleEl.textContent = gotoTween.targetName;
+    scopeGuideEl.textContent = 'GoTo 自动寻星中…';
+    return;
+  }
   if (!target) {
     scopeTitleEl.textContent = '自由观测';
     scopeGuideEl.textContent = '在星图里选一个目标';
@@ -1684,6 +1749,7 @@ function applyLook(dx: number, dy: number, touch = false): void {
   if (mode === 'walk') {
     player.look(dx * (touch ? 1.6 : 1), dy * (touch ? 1.6 : 1));
   } else if (mode === 'scope') {
+    if (gotoTween) return;
     const fov = currentFov();
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
     // 手指一次只能拖过半个屏幕，给一个较大的倍率，不然小视场里根本转不动
@@ -1947,6 +2013,9 @@ function syncTouchUi(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-touch="filter"]').forEach((button) => {
     button.classList.toggle('active', filterActive());
   });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="finder"]').forEach((button) => {
+    button.classList.toggle('active', finderMode);
+  });
   document.querySelectorAll<HTMLButtonElement>('[data-touch="barlow"]').forEach((button) => {
     button.classList.toggle('active', barlowOn);
   });
@@ -2146,6 +2215,7 @@ function animate(): void {
       promptText.textContent = found.label();
     }
   } else if (mode === 'scope') {
+    updateGoto(dt);
     if (activeRig) {
       activeRig.mount.tick(dt);
       applyRigAim(activeRig);
@@ -2177,7 +2247,7 @@ function animate(): void {
 
   renderer.render(scene, camera);
 
-  const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterMode}|${barlowOn}`;
+  const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterMode}|${barlowOn}|${finderMode}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();
