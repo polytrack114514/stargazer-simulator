@@ -67,8 +67,9 @@ const VERTEX_SHADER = /* glsl */ `
     // 曲线压得比线性平，贴近极限星等的星也能看清，而不是一片黑
     float brightness = pow(t, 0.52);
     // 整片星空作为一个刚体旋转，地平线以下按高度淡出，不再逐帧重算坐标
-    vec4 world = modelMatrix * vec4(position, 1.0);
-    float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
+    // 只取旋转分量，天球整体跟随相机平移后高度角仍然准确
+    vec3 skyDir = mat3(modelMatrix) * position;
+    float altitude = asin(clamp(normalize(skyDir).y, -1.0, 1.0));
     float horizonFade = smoothstep(-0.01, 0.09, altitude);
     vHorizon = 1.0 - smoothstep(0.0, 0.24, altitude);
 

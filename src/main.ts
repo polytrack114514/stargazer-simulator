@@ -2921,6 +2921,23 @@ function animate(): void {
     nearby = null;
   }
 
+  // 所有天体按"无限远"处理：天球与日月星辰整体跟着相机平移，
+  // 这样无论望远镜摆在场地哪里，指向与实际看到的星点都严格一致
+  const anchorX = camera.position.x;
+  const anchorZ = camera.position.z;
+  for (const celestial of [
+    sky?.group,
+    moon?.group,
+    sunView?.group,
+    planetView?.group,
+    deepSky?.group,
+    meteors?.group,
+    satellites?.group,
+    aurora?.group,
+  ]) {
+    if (celestial) celestial.position.set(anchorX, 0, anchorZ);
+  }
+
   renderer.render(scene, camera);
 
   const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterMode}|${barlowOn}|${finderMode}|${binocularOn}`;
