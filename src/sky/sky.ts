@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DEG, equatorialToHorizontal, localSiderealTime } from '../core/astro';
 import { colorFromBv, type Star } from '../core/catalog';
+import { QUALITY_PROFILES, type QualityLevel } from '../game/quality';
 
 const SKY_RADIUS = 100;
 
@@ -448,6 +449,7 @@ export function buildMilkyWayPoints(count = 86_000): THREE.Points {
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.setDrawRange(0, written);
+  geometry.userData.written = written;
 
   const material = new THREE.PointsMaterial({
     size: 2.0,
@@ -641,6 +643,7 @@ function buildFaintStars(count = 380_000): THREE.Points {
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('aMag', new THREE.BufferAttribute(magnitudes, 1));
   geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+  geometry.userData.written = count;
 
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -661,15 +664,15 @@ function buildFaintStars(count = 380_000): THREE.Points {
 }
 
 export interface SkyRendererOptions {
-  /** 手机等低性能设备：减少星点数量 */
-  lowPower?: boolean;
+  /** 初始画质档位，可在运行时通过 setQuality 切换 */
+  quality?: QualityLevel;
 }
 
 /** 星空渲染：星点云 + 银河 + 天穹渐变 + 地平辉光。 */
 export class SkyRenderer {
   readonly group = new THREE.Group();
 
-  private readonly lowPower: boolean;
+  private quality: QualityLevel;
   private readonly geometry = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
 
@@ -705,7 +708,7 @@ export class SkyRenderer {
   private readonly basis = new THREE.Matrix4();
 
   constructor(stars: Star[], options: SkyRendererOptions = {}) {
-    this.lowPower = options.lowPower === true;
+    this.quality = options.quality ?? 'high';
     const count = stars.length;
     const positions = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
@@ -808,7 +811,7 @@ export class SkyRenderer {
     this.milkyWayGlow.frustumCulled = false;
     this.milkyWayGlow.renderOrder = -80;
 
-    this.milkyWayPoints = buildMilkyWayPoints(this.lowPower ? 30_000 : 86_000);
+    this.milkyWayPoints = buildMilkyWayPoints(QUALITY_PROFILES.high.milkyWayPoints);
     this.milkyWayPoints.renderOrder = -80;
     this.milkyWayClouds = buildMilkyWayClouds();
     this.milkyWayClouds.renderOrder = -80;
@@ -842,8 +845,8 @@ export class SkyRenderer {
       this.emissionSprites.push({ sprite, strength: nebula.strength });
     }
 
-    // 程序生成的暗星层（低性能设备大幅减量）
-    this.faintPoints = buildFaintStars(this.lowPower ? 50_000 : 380_000);
+    // 程序生成的暗星层，按画质档位只用前一部分
+    this.faintPoints = buildFaintStars(QUALITY_PROFILES.high.faintStars);
     this.faintMaterial = this.faintPoints.material as THREE.ShaderMaterial;
     this.faintStars.add(this.faintPoints);
     this.group.add(this.faintStars);
@@ -854,6 +857,24 @@ export class SkyRenderer {
     this.group.add(this.starField);
 
     this.group.add(createHorizon());
+    this.setQuality(this.quality);
+  }
+
+  setQuality(level: QualityLevel): void {
+    this.quality = level;
+    const profile = QUALITY_PROFILES[level];
+    const milkyWritten = Number(this.milkyWayPoints.geometry.userData.written ?? profile.milkyWayPoints);
+    const faintWritten = Number(this.faintPoints.geometry.userData.written ?? profile.faintStars);
+    this.milkyWayPoints.geometry.setDrawRange(
+      0,
+      Math.min(milkyWritten, profile.milkyWayPoints),
+    );
+    this.faintPoints.geometry.setDrawRange(0, Math.min(faintWritten, profile.faintStars));
+    this.setMilkyWayOpacity(this.milkyWayOpacity);
+  }
+
+  getQuality(): QualityLevel {
+    return this.quality;
   }
 
   setPixelRatio(ratio: number): void {

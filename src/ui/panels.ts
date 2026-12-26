@@ -4,6 +4,7 @@ import { resolveOptics } from '../core/optics';
 import { planetState, type PlanetId } from '../core/planets';
 import type { Star } from '../core/catalog';
 import { MISSIONS, type LogEntry, type Session } from '../game/session';
+import { QUALITY_PROFILES, type QualityLevel } from '../game/quality';
 import { EYEPIECES } from '../game/telescope';
 import { findTarget, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
 
@@ -77,11 +78,13 @@ export interface SettingsState {
   telescopeName: string;
   apertureMm: number;
   focalLengthMm: number;
+  quality: QualityLevel;
 }
 
 export interface SettingsHandlers {
   onEyepieceChange(focalLengthMm: number): void;
   onResetLog(): void;
+  onQualityChange(level: QualityLevel): void;
 }
 
 export function openSettingsPanel(state: SettingsState, handlers: SettingsHandlers): void {
@@ -156,6 +159,33 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     optics.append(eyepieceRow, readout);
     syncOptics();
 
+    const quality = element('section', 'field-group');
+    quality.append(element('h3', undefined, '画质设置'));
+    const qualityRow = element('div', 'chip-row');
+    const qualityNote = element('p', 'muted', '');
+    const qualityButtons: HTMLButtonElement[] = [];
+    const levels: QualityLevel[] = ['low', 'standard', 'high'];
+    const syncQuality = () => {
+      const profile = QUALITY_PROFILES[state.quality];
+      qualityNote.textContent = profile.detail;
+      qualityButtons.forEach((button, index) => {
+        button.classList.toggle('active', levels[index] === state.quality);
+      });
+    };
+    levels.forEach((level) => {
+      const button = element('button', 'chip', QUALITY_PROFILES[level].label);
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        state.quality = level;
+        handlers.onQualityChange(level);
+        syncQuality();
+      });
+      qualityButtons.push(button);
+      qualityRow.append(button);
+    });
+    quality.append(qualityRow, qualityNote);
+    syncQuality();
+
     const data = element('section', 'field-group');
     data.append(element('h3', undefined, '观测数据'));
     const reset = element('button', 'chip danger', '清空观测日志');
@@ -167,7 +197,7 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     });
     data.append(reset);
 
-    body.append(site, time, optics, data);
+    body.append(site, time, optics, quality, data);
   });
 }
 

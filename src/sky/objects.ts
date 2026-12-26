@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DEG, RAD, equatorialToHorizontal, localSiderealTime } from '../core/astro';
 import { moonNorthPole, moonState, sunEquatorial } from '../core/moon';
 import { galileanMoonStates, planetState, type PlanetId } from '../core/planets';
+import { QUALITY_PROFILES, type QualityLevel } from '../game/quality';
 import type { SkyTarget } from '../game/targets';
 import { directionFromAltAz } from '../game/telescope';
 
@@ -81,61 +82,36 @@ function makeGlowTexture(): THREE.CanvasTexture {
 /** 月球：真实位置、真实视直径、真实月面贴图与天平动，光照方向由太阳位置决定。 */
 export class MoonRenderer {
   readonly group = new THREE.Group();
-  private readonly mesh: THREE.Mesh;
+  private mesh: THREE.Mesh;
+  private readonly material: THREE.MeshLambertMaterial;
   private readonly glow: THREE.Sprite;
   private readonly sunlight = new THREE.DirectionalLight(0xfff6e5, 1.8);
   private daylight = 0;
+  private quality: QualityLevel;
+  private colorLevel: 'low' | 'high' | null = null;
+  private bumpLoaded = false;
+  private bumpLoading = false;
+  private bumpTexture: THREE.Texture | null = null;
+  private readonly loader = new THREE.TextureLoader();
 
-  constructor(options: { lowPower?: boolean } = {}) {
-    const lowPower = options.lowPower === true;
-    const material = new THREE.MeshLambertMaterial({
-      map: makeMoonTexture(lowPower ? 512 : 1024),
+  constructor(options: { quality?: QualityLevel } = {}) {
+    this.quality = options.quality ?? 'high';
+    const profile = QUALITY_PROFILES[this.quality];
+    this.material = new THREE.MeshLambertMaterial({
+      map: makeMoonTexture(profile.moonSegments[0] >= 64 ? 1024 : 512),
       transparent: true,
     });
     this.mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1, lowPower ? 48 : 96, lowPower ? 32 : 64),
-      material,
+      new THREE.SphereGeometry(1, profile.moonSegments[0], profile.moonSegments[1]),
+      this.material,
     );
     // 月球单独放在 layer 1，让它的"阳光"只照亮月面，不污染地面场景
     this.mesh.layers.set(1);
     this.group.add(this.mesh);
 
-    // NASA SVS CGI Moon Kit 真实月面贴图（LROC WAC 拼接，2048×1024 等距圆柱投影）
-    // 加载完成前先用程序化月面占位，加载失败也不影响游戏
-    const loader = new THREE.TextureLoader();
-    loader.load(
-      lowPower ? './data/moon_color_1k.webp' : './data/moon_color_2k.webp',
-      (texture) => {
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = lowPower ? 2 : 8;
-        texture.wrapS = THREE.RepeatWrapping;
-        material.map = texture;
-        material.needsUpdate = true;
-      },
-      undefined,
-      () => {
-        // 保留程序化月面
-      },
-    );
-
-    // NASA SVS CGI Moon Kit 的 LOLA 高程图（1440×720），转成凹凸贴图给月面真实起伏
-    // 手机上省掉高程图，少一张 575KB 贴图与一次额外采样
-    if (!lowPower) {
-      loader.load(
-        './data/moon_height.png',
-        (texture) => {
-          texture.anisotropy = 8;
-          texture.wrapS = THREE.RepeatWrapping;
-          material.bumpMap = texture;
-          material.bumpScale = 0.035;
-          material.needsUpdate = true;
-        },
-        undefined,
-        () => {
-          // 没有高程图时保持平滑球面
-        },
-      );
-    }
+    // NASA SVS CGI Moon Kit 真实月面贴图，按画质档位加载 1K / 2K
+    this.loadColorTexture();
+    if (profile.moonBump) this.ensureBump();
 
     this.glow = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -150,6 +126,82 @@ export class MoonRenderer {
     this.group.add(this.sunlight);
     this.sunlight.layers.set(1);
     this.group.add(this.sunlight.target);
+  }
+
+  private loadColorTexture(): void {
+    const level = this.quality === 'low' ? 'low' : 'high';
+    if (this.colorLevel === level) return;
+    this.colorLevel = level;
+    this.loader.load(
+      level === 'low' ? './data/moon_color_1k.webp' : './data/moon_color_2k.webp',
+      (texture) => {
+        if (this.colorLevel !== level) {
+          texture.dispose();
+          return;
+        }
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.anisotropy = level === 'low' ? 2 : 8;
+        texture.wrapS = THREE.RepeatWrapping;
+        this.material.map = texture;
+        this.material.needsUpdate = true;
+      },
+      undefined,
+      () => {
+        // 保留程序化月面
+      },
+    );
+  }
+
+  private ensureBump(): void {
+    if (this.bumpLoaded || this.bumpLoading) return;
+    this.bumpLoading = true;
+    this.loader.load(
+      './data/moon_height.png',
+      (texture) => {
+        this.bumpLoading = false;
+        this.bumpLoaded = true;
+        this.bumpTexture = texture;
+        texture.anisotropy = this.quality === 'low' ? 1 : 8;
+        texture.wrapS = THREE.RepeatWrapping;
+        if (this.quality !== 'low') {
+          this.material.bumpMap = texture;
+          this.material.bumpScale = 0.035;
+          this.material.needsUpdate = true;
+        }
+      },
+      undefined,
+      () => {
+        this.bumpLoading = false;
+      },
+    );
+  }
+
+  setQuality(level: QualityLevel): void {
+    if (level === this.quality) return;
+    this.quality = level;
+    const profile = QUALITY_PROFILES[level];
+    const geometry = this.mesh.geometry as THREE.SphereGeometry;
+    const [widthSegments, heightSegments] = profile.moonSegments;
+    if (
+      geometry.parameters.widthSegments !== widthSegments ||
+      geometry.parameters.heightSegments !== heightSegments
+    ) {
+      geometry.dispose();
+      this.mesh.geometry = new THREE.SphereGeometry(1, widthSegments, heightSegments);
+    }
+    this.loadColorTexture();
+    if (profile.moonBump) {
+      this.ensureBump();
+      if (this.bumpLoaded && this.bumpTexture) {
+        this.bumpTexture.anisotropy = 8;
+        this.material.bumpMap = this.bumpTexture;
+        this.material.bumpScale = 0.035;
+        this.material.needsUpdate = true;
+      }
+    } else {
+      this.material.bumpMap = null;
+      this.material.needsUpdate = true;
+    }
   }
 
   /** 白昼时月亮被天光压淡。 */

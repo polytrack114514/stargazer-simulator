@@ -4,6 +4,9 @@ import { BOUNTIES, bountyForEntry } from '../game/bounties';
 import { CODEX_MILESTONES, commissionsForDate } from '../game/commissions';
 import type { SkyEvent } from '../game/events';
 import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from '../game/locations';
+import { formatPlanTime, type NightPlan } from '../game/planning';
+import { STAR_HOP_CHALLENGES } from '../game/starhop';
+import { formatPassDuration, type IssPass } from '../game/issPasses';
 import { blackMarbleTileUrl, type BlackMarbleSample } from '../game/blackMarble';
 import { TARGETS, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
 import { fetchNasaImage, nasaQueryFor, nasaSearchUrl } from '../game/nasaImages';
@@ -11,7 +14,14 @@ import type { WeatherInfo } from '../game/weather';
 import type { LogEntry, Session } from '../game/session';
 import { drawSketchCard, openDialog } from './panels';
 
-export type LaptopApp = 'shop' | 'community' | 'locations' | 'commissions' | 'codex';
+export type LaptopApp =
+  | 'shop'
+  | 'plan'
+  | 'challenges'
+  | 'community'
+  | 'locations'
+  | 'commissions'
+  | 'codex';
 
 export interface PublishResult {
   likes: number;
@@ -41,6 +51,14 @@ export interface LaptopHandlers {
   getWeather(): WeatherInfo;
   /** 当前地点的 NASA GIBS VIIRS 夜光采样 */
   getBlackMarble(): BlackMarbleSample | null;
+  /** 今晚观测计划（按当前时间与实时天气现算） */
+  getTonightPlan(): NightPlan;
+  /** 未来两次真实 ISS 过境 */
+  getIssPasses(): IssPass[];
+  /** 星图 / 计划里点选了某个目标 */
+  onSelectTarget(id: string): void;
+  /** 接受寻星挑战 */
+  onStartChallenge(id: string): void;
   /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
   onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
@@ -177,6 +195,8 @@ export class Laptop {
     const dock = el('nav', 'laptop-dock');
     const apps: Array<[LaptopApp, string]> = [
       ['shop', '商店'],
+      ['plan', '观测计划'],
+      ['challenges', '寻星挑战'],
       ['community', '天文社区'],
       ['locations', '地点'],
       ['commissions', '委托'],
@@ -226,10 +246,135 @@ export class Laptop {
     });
     this.content.replaceChildren();
     if (this.app === 'shop') this.renderShop();
+    else if (this.app === 'plan') this.renderPlan();
+    else if (this.app === 'challenges') this.renderChallenges();
     else if (this.app === 'community') this.renderCommunity();
     else if (this.app === 'locations') this.renderLocations();
     else if (this.app === 'commissions') this.renderCommissions();
     else this.renderCodex();
+  }
+
+  /** 今晚观测计划：未来 12 小时内适合观测的目标与真实 ISS 过境 */
+  private renderPlan(): void {
+    const plan = this.handlers.getTonightPlan();
+    this.content.append(
+      el('h3', 'laptop-title', '今晚观测计划'),
+      el(
+        'p',
+        'laptop-note',
+        '按当前地点、实时天气、月相和光污染，从未来 12 小时里挑出地平高度 ≥ 15° 且天色够暗的目标。点目标可同步到星图选择。',
+      ),
+    );
+
+    const summary = el('div', 'commission-status');
+    const windowCard = el('div', 'status-card');
+    const darkText =
+      plan.darkStart && plan.darkEnd
+        ? `天黑时段 ${formatPlanTime(plan.darkStart)} – ${formatPlanTime(plan.darkEnd)}`
+        : '未来 12 小时内没有完全天黑，深空观测会受影响';
+    windowCard.append(
+      el('strong', undefined, `今晚天空 · ${darkText}`),
+      el('span', 'status-meta', plan.weather),
+      el('span', 'status-meta', `月相：${plan.moon.text}`),
+      el('span', 'status-meta', plan.moon.note),
+    );
+    summary.append(windowCard);
+
+    const passes = this.handlers.getIssPasses();
+    const issCard = el('div', 'status-card');
+    if (passes.length > 0) {
+      const lines = passes.slice(0, 3).map((pass) => {
+        const start = new Date(pass.start);
+        const end = new Date(pass.end);
+        return `${formatPlanTime(start)}–${formatPlanTime(end)} · 最高 ${pass.maxAltitude.toFixed(0)}° · ${formatPassDuration(pass)}`;
+      });
+      issCard.append(
+        el('strong', undefined, '国际空间站过境（SGP4 实时 TLE 预报）'),
+        ...lines.map((line) => el('span', 'status-meta', line)),
+      );
+    } else {
+      issCard.append(
+        el('strong', undefined, '国际空间站过境'),
+        el('span', 'status-meta', '暂时没有可见过境，或 TLE 数据尚未取得'),
+      );
+    }
+    summary.append(issCard);
+    this.content.append(summary);
+
+    if (plan.items.length === 0) {
+      this.content.append(el('p', 'laptop-note', '这段时间没有特别合适的目标，等天黑后再来看看。'));
+      return;
+    }
+
+    const list = el('div', 'commission-list');
+    plan.items.forEach((item, index) => {
+      const card = el('div', 'commission');
+      const head = el('div', 'commission-head');
+      head.append(
+        el('strong', undefined, `${index + 1}. ${item.name}`),
+        el('span', 'commission-reward', `最高 ${item.maxAltitude.toFixed(0)}°`),
+      );
+      const windowText =
+        item.startTime && item.endTime
+          ? `${formatPlanTime(item.startTime)}–${formatPlanTime(item.endTime)}`
+          : formatPlanTime(item.bestTime);
+      card.append(
+        head,
+        el(
+          'p',
+          'commission-detail',
+          `${item.kind} · 星等 ${item.magnitude.toFixed(1)} · 最佳 ${formatPlanTime(item.bestTime)} 在${item.direction}方 · ${windowText}`,
+        ),
+        el('span', 'commission-state', item.note),
+      );
+      card.style.cursor = 'pointer';
+      card.title = '点击在星图中选中该目标';
+      card.addEventListener('click', () => {
+        this.handlers.onSelectTarget(item.targetId);
+      });
+      list.append(card);
+    });
+    this.content.append(list);
+  }
+
+  /** 寻星挑战列表 */
+  private renderChallenges(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '寻星挑战'),
+      el(
+        'p',
+        'laptop-note',
+        '从一颗好找的亮星出发，只用寻星镜与手动微调跳到目标。进入目镜即开始计时，按用时与对中精度评 S/A/B/C 级；挑战中不能使用 GoTo。',
+      ),
+    );
+
+    const list = el('div', 'commission-list');
+    for (const challenge of STAR_HOP_CHALLENGES) {
+      const record = this.session.starHops.get(challenge.id);
+      const card = el('div', `commission${record ? ' done' : ''}`);
+      const head = el('div', 'commission-head');
+      head.append(
+        el('strong', undefined, challenge.title),
+        el('span', 'commission-reward', money(challenge.reward)),
+      );
+      const best = record
+        ? `最佳成绩：${record.grade} 级 · ${record.score} 分 · ${record.seconds.toFixed(0)} 秒`
+        : '尚未完成';
+      card.append(
+        head,
+        el('p', 'commission-detail', `${challenge.anchorHint} ${challenge.targetHint}`),
+        el('span', 'commission-state', best),
+      );
+      const start = el('button', 'chip', record ? '再次挑战' : '开始挑战');
+      start.type = 'button';
+      start.style.marginTop = '8px';
+      start.addEventListener('click', () => {
+        this.handlers.onStartChallenge(challenge.id);
+      });
+      card.append(start);
+      list.append(card);
+    }
+    this.content.append(list);
   }
 
   private renderShop(): void {

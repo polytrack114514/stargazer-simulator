@@ -1,5 +1,5 @@
 import { toJulianDate } from '../core/astro';
-import { angularSeparation, moonState } from '../core/moon';
+import { angularSeparation, moonState, sunEquatorial } from '../core/moon';
 import { planetEquatorial, type PlanetId } from '../core/planets';
 import { LUNAR_ECLIPSES, SOLAR_ECLIPSES } from './eclipses';
 import type { LocationId } from './locations';
@@ -173,6 +173,62 @@ export function getTonightEvents(time: Date, locationId: LocationId): SkyEvent[]
       bonus: 1.3,
       meteorRate: 1,
     });
+  }
+
+  // 行星动态天象：冲日、方照（大距）与行星互合，全部按实时历表推算
+  const sun = sunEquatorial(nightJd);
+  const planetPositions = new Map<PlanetId, { ra: number; dec: number; elongation: number }>();
+  for (const planet of Object.keys(PLANET_NAMES) as PlanetId[]) {
+    const position = planetEquatorial(planet, nightJd);
+    const elongation = angularSeparation(sun.ra, sun.dec, position.ra, position.dec);
+    planetPositions.set(planet, { ...position, elongation });
+    const name = PLANET_NAMES[planet];
+
+    if (elongation > 177) {
+      events.push({
+        id: `opposition-${dateKey}-${planet}`,
+        kind: 'planet-moon',
+        title: `${name}冲日`,
+        detail: `${name}与太阳几乎正相对，日落后从东方升起、整夜可见，亮度和视直径都接近全年最佳。`,
+        bonus: 1.35,
+        meteorRate: 1,
+      });
+    } else if (Math.abs(elongation - 90) < 1.2) {
+      // 用赤经差判断行星在太阳东侧还是西侧
+      const deltaRa = ((position.ra - sun.ra + 540) % 360) - 180;
+      const side = deltaRa >= 0 ? '东方照' : '西方照';
+      events.push({
+        id: `quadrature-${dateKey}-${planet}`,
+        kind: 'planet-moon',
+        title: `${name}大距（${side}）`,
+        detail: `${name}与太阳相距约 90°，${side === '东方照' ? '上半夜在南方天空可见' : '后半夜升起，适合下半夜观测'}。`,
+        bonus: 1.25,
+        meteorRate: 1,
+      });
+    }
+  }
+
+  // 行星互合：两颗行星角距小于 4°
+  const planets = Object.keys(PLANET_NAMES) as PlanetId[];
+  for (let i = 0; i < planets.length; i += 1) {
+    for (let j = i + 1; j < planets.length; j += 1) {
+      const a = planets[i];
+      const b = planets[j];
+      const pa = planetPositions.get(a);
+      const pb = planetPositions.get(b);
+      if (!pa || !pb) continue;
+      const separation = angularSeparation(pa.ra, pa.dec, pb.ra, pb.dec);
+      if (separation < 4) {
+        events.push({
+          id: `planet-conjunction-${dateKey}-${a}-${b}`,
+          kind: 'planet-moon',
+          title: `${PLANET_NAMES[a]}合${PLANET_NAMES[b]}`,
+          detail: `两颗行星相距约 ${separation.toFixed(1)}°，同框观测或拍摄都很有价值。`,
+          bonus: 1.4,
+          meteorRate: 1,
+        });
+      }
+    }
   }
 
   // NASA GSFC 日月食历表（2021–2040）

@@ -37,6 +37,16 @@ import { bountyForEntry } from './game/bounties';
 import { CODEX_MILESTONES, commissionForEntry, commissionsForDate, localDateKey } from './game/commissions';
 import { eventBonusOf, getTonightEvents, meteorRateOf, type SkyEvent } from './game/events';
 import { DAILY_PICK_REWARD, evaluatePhoto } from './game/photography';
+import { buildTonightPlan } from './game/planning';
+import { QUALITY_PROFILES, loadQuality, saveQuality, type QualityLevel } from './game/quality';
+import {
+  findStarHop,
+  scoreStarHop,
+  starHopReward,
+  starHopTargets,
+  type StarHopChallenge,
+} from './game/starhop';
+import { loadIssTle, nextIssPass, predictIssPasses, type IssPass } from './game/issPasses';
 import {
   fetchLiveWeather,
   simulatedWeatherAt,
@@ -106,15 +116,18 @@ if (isTouchDevice) {
 }
 document.body.dataset.mode = 'walk';
 
-/** 渲染分辨率上限：手机上限制到 1 倍，避免高 DPR 屏幕拖垮 GPU */
+/** 画质档位：手机默认流畅，桌面默认高清，可在设置里切换 */
+let qualityLevel: QualityLevel = loadQuality(isTouchDevice ? 'low' : 'high');
+
+/** 渲染分辨率上限按画质档位限制 */
 const renderPixelRatio = (): number =>
-  Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1 : 2);
+  Math.min(window.devicePixelRatio || 1, QUALITY_PROFILES[qualityLevel].pixelRatio);
 
 let renderer: THREE.WebGLRenderer;
 try {
   renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: !isTouchDevice,
+    antialias: qualityLevel !== 'low',
     powerPreference: 'high-performance',
   });
 } catch (error) {
@@ -338,6 +351,23 @@ let weatherRefreshTimer = 600;
 /** NASA GIBS VIIRS Black Marble 夜光采样 */
 let blackMarble: BlackMarbleSample | null = null;
 let blackMarbleRequestId = 0;
+
+/** 真实 ISS 过境预报 */
+let issPasses: IssPass[] = [];
+let issPassStartedAt = 0;
+let issForecastRequestId = 0;
+
+/** 寻星挑战状态 */
+interface StarHopState {
+  challenge: StarHopChallenge;
+  step: 'anchor' | 'target';
+  startedAt: number;
+  anchorReachedAt: number;
+  anchorSince: number;
+}
+let starHop: StarHopState | null = null;
+/** 已接受但还没进入目镜的挑战 */
+let pendingStarHop: StarHopChallenge | null = null;
 
 /** 正在叠加的照片（多帧堆栈） */
 let photoStack: { entryId: string; frames: number; lensIndex: number; grade: string } | null = null;
@@ -603,6 +633,20 @@ async function refreshBlackMarble(): Promise<void> {
   sky?.setMilkyWayOpacity(milkyWayOpacity());
 }
 
+/** 拉取 ISS TLE 并在本地推算未来 48 小时的可见过境 */
+async function refreshIssForecast(): Promise<void> {
+  const requestId = ++issForecastRequestId;
+  const tle = await loadIssTle();
+  if (requestId !== issForecastRequestId) return;
+  if (!tle) {
+    issPasses = [];
+    return;
+  }
+  const passes = predictIssPasses(tle, state.latitude, state.longitude, new Date(), 48);
+  if (requestId !== issForecastRequestId) return;
+  issPasses = passes;
+}
+
 /** 刷新天气、天象与对应的画面参数 */
 function refreshSkyInfo(): void {
   const live =
@@ -696,6 +740,10 @@ function toggleBarlow(): void {
 }
 
 function gotoTarget(): void {
+  if (starHop || pendingStarHop) {
+    toast('寻星挑战中不能使用 GoTo 自动寻星，靠寻星镜自己跳过去');
+    return;
+  }
   if (!session.isOwned('goto')) {
     toast('还没有 GoTo 自动寻星模块：在商店的「配件」里购买');
     return;
@@ -823,6 +871,31 @@ const laptop = new Laptop(session, {
   },
   getBlackMarble(): BlackMarbleSample | null {
     return blackMarble && blackMarble.location === currentLocation ? blackMarble : null;
+  },
+  getTonightPlan() {
+    return buildTonightPlan(
+      state.time,
+      state.latitude,
+      state.longitude,
+      weather,
+    );
+  },
+  getIssPasses(): IssPass[] {
+    return issPasses;
+  },
+  onSelectTarget(id: string): void {
+    selectedTargetId = id;
+    const target = findTarget(id);
+    if (target) toast(`已选中 ${target.name}，按 M 打开星图查看位置`);
+  },
+  onStartChallenge(id: string): void {
+    const challenge = findStarHop(id);
+    if (!challenge) return;
+    if (!starHopTargets(challenge)) return;
+    pendingStarHop = challenge;
+    starHop = null;
+    closeLaptop();
+    toast(`接受寻星挑战：${challenge.title}。走到望远镜前按 E 进入目镜开始计时`, true);
   },
   onTravel(id): boolean {
     return travelTo(id);
@@ -1354,6 +1427,7 @@ function switchWorld(id: LocationId): void {
   updateStartSubtitle();
   void refreshLiveWeather();
   void refreshBlackMarble();
+  void refreshIssForecast();
 }
 
 function updateStartSubtitle(): void {
@@ -1432,6 +1506,22 @@ function enterScope(rig: Rig): void {
   mode = 'scope';
   finderMode = false;
   gotoTween = null;
+  if (pendingStarHop) {
+    const targets = starHopTargets(pendingStarHop);
+    if (targets) {
+      starHop = {
+        challenge: pendingStarHop,
+        step: 'anchor',
+        startedAt: performance.now(),
+        anchorReachedAt: 0,
+        anchorSince: 0,
+      };
+      selectedTargetId = targets.anchor.id;
+      finderMode = true;
+      toast(`寻星挑战开始：先在寻星镜里对准${targets.anchor.name}`, true);
+    }
+    pendingStarHop = null;
+  }
   activeRig = rig;
   state.telescopeId = rig.spec.id;
   rig.view.group.visible = false;
@@ -1448,6 +1538,11 @@ function enterScope(rig: Rig): void {
 function exitScope(): void {
   if (mode === 'walk') return;
   gotoTween = null;
+  if (starHop) {
+    starHop = null;
+    pendingStarHop = null;
+    toast('寻星挑战已取消');
+  }
   const rig = activeRig;
   mode = 'walk';
   if (rig) rig.view.group.visible = true;
@@ -1744,7 +1839,7 @@ function triggerAmbientEvent(elapsed: number): void {
   const night = daylight < 0.4;
 
   if (roll < 0.32 && satellites && !satellites.isActive) {
-    const names = ['国际空间站', '天宫空间站', '一颗星链卫星', '一颗气象卫星'];
+    const names = ['天宫空间站', '一颗星链卫星', '一颗气象卫星'];
     const label = satellites.startPass(names[Math.floor(Math.random() * names.length)]);
     toast(`${label}正从夜空划过，像一颗不闪的亮星慢慢移动`, true);
     return;
@@ -1905,6 +2000,20 @@ function recordObservation(): void {
   });
 
   const messages: string[] = [];
+  if (starHop && starHop.step === 'target' && best.target.id === starHop.challenge.targetId) {
+    const seconds = (performance.now() - starHop.startedAt) / 1000;
+    const result = scoreStarHop(seconds, best.distance, currentFov());
+    const challenge = starHop.challenge;
+    const reward = starHopReward(challenge, result);
+    const { best: newBest } = session.recordStarHop(challenge.id, result);
+    session.addMoney(reward);
+    messages.push(
+      `寻星挑战完成：${challenge.title} · ${result.grade} 级（${result.score} 分，${seconds.toFixed(0)} 秒）· 打赏 ¥${reward}${newBest ? ' · 新纪录' : ''}`,
+    );
+    starHop = null;
+    pendingStarHop = null;
+    syncTouchUi();
+  }
   if (best.target.kind === 'star' && session.complete('star')) messages.push('任务完成：把一颗亮星放进主镜');
   if (best.target.kind === 'moon' && session.complete('moon')) messages.push('任务完成：记录一次月球');
   if (DEEP_SKY_IDS.has(best.target.id) && session.complete('deepsky')) {
@@ -1941,6 +2050,65 @@ function updateScopeHud(dt: number): void {
   const lst = localSiderealTime(jd, state.longitude);
   const equatorial = horizontalToEquatorial(altAz.altitude, altAz.azimuth, lst, state.latitude);
   scopeCoordEl.textContent = `${formatRa(equatorial.ra)} · ${formatDec(equatorial.dec)}`;
+
+  if (starHop) {
+    const pair = starHopTargets(starHop.challenge);
+    if (!pair) {
+      starHop = null;
+    } else {
+      const current = starHop.step === 'anchor' ? pair.anchor : pair.target;
+      const currentInfo = targetDirection(current);
+      const elapsed = (performance.now() - starHop.startedAt) / 1000;
+      scopeTitleEl.textContent = `寻星挑战 ${starHop.step === 'anchor' ? '1/2' : '2/2'} · ${current.name} · ${elapsed.toFixed(0)}s`;
+      if (!currentInfo) {
+        scopeGuideEl.textContent = `${current.name}现在在地平线下，换个目标或等它升起`;
+        return;
+      }
+      const dist = angleBetween(pointing, currentInfo.direction);
+      const dAz = ((currentInfo.azimuth - altAz.azimuth + 540) % 360) - 180;
+      const dAlt = currentInfo.altitude - altAz.altitude;
+      const moveParts: string[] = [];
+      if (Math.abs(dAz) > 0.03) moveParts.push(`${dAz > 0 ? '右' : '左'} ${Math.abs(dAz).toFixed(2)}°`);
+      if (Math.abs(dAlt) > 0.03) moveParts.push(`${dAlt > 0 ? '上' : '下'} ${Math.abs(dAlt).toFixed(2)}°`);
+
+      if (starHop.step === 'anchor') {
+        if (!finderMode) {
+          scopeGuideEl.textContent = `按 F 切回寻星镜，对准${current.name} · 角距 ${dist.toFixed(2)}°`;
+          return;
+        }
+        if (dist < 2.2) {
+          starHop.anchorSince += 0.1;
+          if (starHop.anchorSince >= 0.8) {
+            starHop.step = 'target';
+            starHop.anchorReachedAt = performance.now();
+            starHop.anchorSince = 0;
+            selectedTargetId = pair.target.id;
+            finderMode = false;
+            syncTouchUi();
+            toast(`已对准${pair.anchor.name}，切到主镜，开始寻找${pair.target.name}`, true);
+            return;
+          }
+          scopeGuideEl.textContent = `保持对准${current.name}…`;
+          return;
+        }
+        starHop.anchorSince = Math.max(0, starHop.anchorSince - 0.1);
+        scopeGuideEl.textContent = `${starHop.challenge.anchorHint} 角距 ${dist.toFixed(2)}°${moveParts.length ? ` · ${moveParts.join(' ')}` : ''}`;
+        return;
+      }
+
+      const fov = currentFov();
+      if (finderMode) {
+        scopeGuideEl.textContent = `按 F 切到主镜，寻找${current.name} · 角距 ${dist.toFixed(2)}°`;
+        return;
+      }
+      if (dist < Math.max(0.1, fov * 0.25)) {
+        scopeGuideEl.textContent = `目标已在视场中心 · 按 R 完成挑战 · 用时 ${elapsed.toFixed(0)} 秒`;
+        return;
+      }
+      scopeGuideEl.textContent = `${starHop.challenge.targetHint} 角距 ${dist.toFixed(2)}°${moveParts.length ? ` · ${moveParts.join(' ')}` : ''}`;
+      return;
+    }
+  }
 
   const target = selectedTargetId ? findTarget(selectedTargetId) : null;
   if (gotoTween) {
@@ -2393,6 +2561,7 @@ function openSettings(): void {
       telescopeName: telescope.name,
       apertureMm: telescope.apertureMm,
       focalLengthMm: telescope.focalLengthMm,
+      quality: qualityLevel,
     },
     {
       onEyepieceChange(focalLengthMm): void {
@@ -2402,7 +2571,27 @@ function openSettings(): void {
         session.clearEntries();
         toast('观测日志已清空');
       },
+      onQualityChange(level): void {
+        applyQuality(level);
+      },
     },
+  );
+}
+
+/** 切换画质：分辨率、星点数量与月面细节立即生效；抗锯齿在刷新页面后生效 */
+function applyQuality(level: QualityLevel): void {
+  const antialiasChanged = (level === 'low') !== (qualityLevel === 'low');
+  qualityLevel = level;
+  saveQuality(level);
+  renderer.setPixelRatio(renderPixelRatio());
+  sky?.setPixelRatio(renderPixelRatio());
+  sky?.setQuality(level);
+  moon?.setQuality(level);
+  resize();
+  toast(
+    `画质已切换为「${QUALITY_PROFILES[level].label}」` +
+      (antialiasChanged ? '：抗锯齿设置刷新页面后生效' : ''),
+    true,
   );
 }
 
@@ -2498,6 +2687,17 @@ function animate(): void {
       aurora.update(elapsed, daylight);
     }
     satellites?.update(dt, daylight);
+
+    // 真实 ISS 过境：到预报时间后在夜空中按 SGP4 轨迹移动
+    if (issPasses.length > 0 && satellites && !satellites.isActive) {
+      const nowMs = Date.now();
+      const pass = nextIssPass(issPasses, new Date(nowMs));
+      if (pass && nowMs >= pass.start && nowMs <= pass.end && issPassStartedAt !== pass.start) {
+        issPassStartedAt = pass.start;
+        satellites.startIssPass(pass);
+        toast(`国际空间站过境开始：最高约 ${pass.maxAltitude.toFixed(0)}°，像一颗不闪的亮星划过夜空`, true);
+      }
+    }
 
     // 偶发事件：只在夜里、且玩家正在场地专注观测时出现
     ambientTimer -= dt;
@@ -2623,12 +2823,12 @@ async function init(): Promise<void> {
     stars = [];
   }
 
-  sky = new SkyRenderer(stars, { lowPower: isTouchDevice });
+  sky = new SkyRenderer(stars, { quality: qualityLevel });
   sky.setPixelRatio(renderPixelRatio());
   sky.setLimitMagnitude(nakedLimit());
   scene.add(sky.group);
 
-  moon = new MoonRenderer({ lowPower: isTouchDevice });
+  moon = new MoonRenderer({ quality: qualityLevel });
   scene.add(moon.group);
   camera.layers.enable(1);
 
@@ -2655,6 +2855,7 @@ async function init(): Promise<void> {
   sky.setLimitMagnitude(nakedLimit());
   void refreshLiveWeather();
   void refreshBlackMarble();
+  void refreshIssForecast();
 
   // 开局在装备间里，星空先藏起来
   sky.group.visible = false;
