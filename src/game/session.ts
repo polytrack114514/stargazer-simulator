@@ -66,6 +66,117 @@ export const MISSIONS: readonly Mission[] = [
 ];
 
 const STORAGE_KEY = 'stargazer.log.v1';
+const SLOT_KEY = 'stargazer.slot.v1';
+
+/** 可选的存档槽位 */
+export const SAVE_SLOTS = [1, 2, 3] as const;
+export type SaveSlot = (typeof SAVE_SLOTS)[number];
+
+function storageKeyFor(slot: SaveSlot): string {
+  return `${STORAGE_KEY}.s${slot}`;
+}
+
+function isSaveSlot(value: unknown): value is SaveSlot {
+  return SAVE_SLOTS.includes(value as SaveSlot);
+}
+
+/** 当前选中的存档槽位；旧版本的单存档会自动迁移到 1 号位 */
+export function loadCurrentSlot(): SaveSlot {
+  const storage = safeStorage();
+  if (!storage) return 1;
+  try {
+    const raw = storage.getItem(SLOT_KEY);
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (isSaveSlot(parsed)) return parsed;
+    const legacy = storage.getItem(STORAGE_KEY);
+    if (legacy && !storage.getItem(storageKeyFor(1))) {
+      storage.setItem(storageKeyFor(1), legacy);
+    }
+    if (legacy) storage.setItem(SLOT_KEY, '1');
+    return 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function storeCurrentSlot(slot: SaveSlot): void {
+  try {
+    safeStorage()?.setItem(SLOT_KEY, String(slot));
+  } catch {
+    // 隐私模式下写入会失败，按当前页面有效即可
+  }
+}
+
+export interface SaveSlotSummary {
+  slot: SaveSlot;
+  exists: boolean;
+  /** 最近一次写入的时间戳，0 表示未知 */
+  updatedAt: number;
+  money: number;
+  /** 日志里保留的记录条数 */
+  records: number;
+  /** 累计观测条数 */
+  observations: number;
+}
+
+export function readSaveSlot(slot: SaveSlot): SaveSlotSummary {
+  const empty: SaveSlotSummary = {
+    slot,
+    exists: false,
+    updatedAt: 0,
+    money: 0,
+    records: 0,
+    observations: 0,
+  };
+  try {
+    const raw = safeStorage()?.getItem(storageKeyFor(slot));
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<SavedState>;
+    if (!parsed || typeof parsed !== 'object') return empty;
+    const records = Array.isArray(parsed.entries) ? parsed.entries.length : 0;
+    return {
+      slot,
+      exists: true,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+      money: typeof parsed.money === 'number' ? parsed.money : 0,
+      records,
+      observations:
+        typeof parsed.observations === 'number' ? Math.max(records, parsed.observations) : records,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/** 导出某个槽位的原始存档文本，没有存档时返回 null */
+export function exportSaveSlot(slot: SaveSlot): string | null {
+  try {
+    return safeStorage()?.getItem(storageKeyFor(slot)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** 把外部 JSON 导入到指定槽位；结构不像存档时返回 false */
+export function importSaveSlot(slot: SaveSlot, raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as Partial<SavedState>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    if (!Array.isArray(parsed.entries) && !Array.isArray(parsed.completed)) return false;
+    safeStorage()?.setItem(storageKeyFor(slot), JSON.stringify(parsed));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearSaveSlot(slot: SaveSlot): void {
+  try {
+    safeStorage()?.removeItem(storageKeyFor(slot));
+  } catch {
+    // 忽略
+  }
+}
 
 /** 望远镜的三种状态：装在铝箱里、脚架立好、整套装好 */
 export type TelescopeState = 'packed' | 'placed' | 'assembled';
@@ -83,6 +194,8 @@ export interface Deployment {
 interface SavedState {
   entries: LogEntry[];
   completed: string[];
+  /** 累计观测记录条数（日志只保留最近 60 条，成就用它统计总量） */
+  observations?: number;
   money?: number;
   owned?: string[];
   published?: string[];
@@ -99,6 +212,8 @@ interface SavedState {
   codexRewards?: string[];
   /** 已经领取的观测成就 id */
   achievements?: string[];
+  /** 最近一次保存的时间戳（毫秒），用于存档槽位列表 */
+  updatedAt?: number;
 }
 
 /** 社团给的启动资金 */
@@ -133,58 +248,87 @@ export class Session {
   readonly claimedAchievements = new Set<string>();
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
+  /** 累计观测记录条数，日志被裁剪后仍然保留 */
+  totalObservations = 0;
+  /** 当前使用的存档槽位 */
+  readonly slot: SaveSlot;
+  private readonly storageKey: string;
 
-  constructor(private readonly storage: Storage | null = safeStorage()) {
+  constructor(
+    private readonly storage: Storage | null = safeStorage(),
+    slot: SaveSlot = loadCurrentSlot(),
+  ) {
+    this.slot = slot;
+    this.storageKey = storageKeyFor(slot);
     this.load();
   }
 
   private load(): void {
     if (!this.storage) return;
+    let parsed: SavedState | null = null;
     try {
-      const raw = this.storage.getItem(STORAGE_KEY);
+      const raw = this.storage.getItem(this.storageKey);
       if (!raw) return;
-      const parsed = JSON.parse(raw) as SavedState;
-      this.entries = Array.isArray(parsed.entries) ? parsed.entries : [];
-      for (const id of parsed.completed ?? []) this.completed.add(id);
-      if (typeof parsed.money === 'number' && Number.isFinite(parsed.money)) {
-        this.money = Math.max(0, parsed.money);
+      parsed = JSON.parse(raw) as SavedState;
+    } catch {
+      // 存档不是合法 JSON 时忽略，不影响本次观测
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object') return;
+
+    const ids = (value: unknown): string[] =>
+      Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+
+    // 旧存档里可能有残缺记录，先过滤掉，避免一条坏数据清空整个日志
+    this.entries = Array.isArray(parsed.entries)
+      ? parsed.entries.filter(
+          (entry): entry is LogEntry =>
+            !!entry && typeof entry === 'object' && typeof (entry as LogEntry).targetId === 'string',
+        )
+      : [];
+    this.totalObservations = Number.isFinite(parsed.observations)
+      ? Math.max(this.entries.length, Number(parsed.observations))
+      : this.entries.length;
+    for (const id of ids(parsed.completed)) this.completed.add(id);
+    if (typeof parsed.money === 'number' && Number.isFinite(parsed.money)) {
+      this.money = Math.max(0, parsed.money);
+    }
+    for (const id of ids(parsed.owned)) this.owned.add(id);
+    for (const id of ids(parsed.published)) this.published.add(id);
+    for (const id of ids(parsed.assembled)) this.assembled.add(id);
+    for (const id of ids(parsed.bounties)) this.claimedBounties.add(id);
+    for (const id of ids(parsed.commissions)) this.claimedCommissions.add(id);
+    for (const id of ids(parsed.codexRewards)) this.claimedCodex.add(id);
+    for (const id of ids(parsed.achievements)) this.claimedAchievements.add(id);
+    if (Array.isArray(parsed.discovered)) {
+      for (const id of ids(parsed.discovered)) this.discovered.add(id);
+    } else {
+      // 旧存档没有图鉴字段，从已有观测记录里补出来
+      for (const entry of this.entries) {
+        if (!entry.targetId.startsWith('photo-')) this.discovered.add(entry.targetId);
       }
-      for (const id of parsed.owned ?? []) this.owned.add(id);
-      for (const id of parsed.published ?? []) this.published.add(id);
-      for (const id of parsed.assembled ?? []) this.assembled.add(id);
-      for (const id of parsed.bounties ?? []) this.claimedBounties.add(id);
-      for (const id of parsed.commissions ?? []) this.claimedCommissions.add(id);
-      for (const id of parsed.codexRewards ?? []) this.claimedCodex.add(id);
-      for (const id of parsed.achievements ?? []) this.claimedAchievements.add(id);
-      if (Array.isArray(parsed.discovered)) {
-        for (const id of parsed.discovered) this.discovered.add(id);
-      } else {
-        // 旧存档没有图鉴字段，从已有观测记录里补出来
-        for (const entry of this.entries) {
-          if (!entry.targetId.startsWith('photo-')) this.discovered.add(entry.targetId);
-        }
-      }
-      if (
-        typeof parsed.location === 'string' &&
-        Object.prototype.hasOwnProperty.call(LOCATIONS, parsed.location)
-      ) {
-        this.location = parsed.location as LocationId;
-      }
-      for (const [id, deployment] of Object.entries(parsed.deployments ?? {})) {
+    }
+    if (
+      typeof parsed.location === 'string' &&
+      Object.prototype.hasOwnProperty.call(LOCATIONS, parsed.location)
+    ) {
+      this.location = parsed.location as LocationId;
+    }
+    if (parsed.deployments && typeof parsed.deployments === 'object') {
+      for (const [id, deployment] of Object.entries(parsed.deployments)) {
         if (!deployment) continue;
         this.deployments.set(id, {
           x: Number(deployment.x) || 0,
           z: Number(deployment.z) || 0,
           rotation: Number(deployment.rotation) || 0,
-          state: deployment.state === 'assembled' || deployment.state === 'placed' ? deployment.state : 'packed',
+          state:
+            deployment.state === 'assembled' || deployment.state === 'placed'
+              ? deployment.state
+              : 'packed',
           aimYaw: Number.isFinite(deployment.aimYaw) ? Number(deployment.aimYaw) : undefined,
           aimPitch: Number.isFinite(deployment.aimPitch) ? Number(deployment.aimPitch) : undefined,
         });
       }
-    } catch {
-      // 存档损坏时直接忽略，不影响本次观测
-      this.entries = [];
-      this.completed.clear();
     }
   }
 
@@ -193,6 +337,7 @@ export class Session {
     const payload: SavedState = {
       entries: this.entries,
       completed: [...this.completed],
+      observations: this.totalObservations,
       money: this.money,
       owned: [...this.owned],
       published: [...this.published],
@@ -204,9 +349,10 @@ export class Session {
       commissions: [...this.claimedCommissions],
       codexRewards: [...this.claimedCodex],
       achievements: [...this.claimedAchievements],
+      updatedAt: Date.now(),
     };
     try {
-      this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      this.storage.setItem(this.storageKey, JSON.stringify(payload));
     } catch {
       // 隐私模式下写入会失败，属于正常情况
     }
@@ -303,6 +449,7 @@ export class Session {
     const record: LogEntry = { ...entry, id: createId() };
     this.entries.unshift(record);
     if (this.entries.length > 60) this.entries.length = 60;
+    this.totalObservations += 1;
     if (!record.targetId.startsWith('photo-')) this.discovered.add(record.targetId);
     this.save();
     return record;

@@ -4,7 +4,7 @@
  */
 
 import { equatorialToHorizontal, localSiderealTime, toJulianDate } from '../core/astro';
-import { moonState, sunEquatorial } from '../core/moon';
+import { moonPhaseName, moonState, sunEquatorial } from '../core/moon';
 import { planetState, type PlanetId } from '../core/planets';
 import { TARGETS, kindLabel, type SkyTarget } from './targets';
 import type { WeatherInfo } from './weather';
@@ -168,16 +168,7 @@ export function buildTonightPlan(
   items.sort((a, b) => b.score - a.score);
 
   const moonInfo = moonState(toJulianDate(now));
-  const phaseText =
-    moonInfo.phase < 0.08
-      ? '新月'
-      : moonInfo.phase < 0.45
-        ? '渐盈'
-        : moonInfo.phase < 0.55
-          ? '满月'
-          : moonInfo.phase < 0.92
-            ? '渐亏'
-            : '残月';
+  const phaseText = moonPhaseName(moonInfo.phase);
   const moonNote =
     moonInfo.phase > 0.75
       ? '月光较强，深空天体反差会明显下降，优先看月球和行星。'

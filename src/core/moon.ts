@@ -110,7 +110,7 @@ export function moonState(jd: number): MoonState {
   const angularRadiusDeg = Math.asin(1_737.4 / distanceKm) * RAD;
 
   const sun = sunEquatorial(jd);
-  const phase = (1 - angularSeparation(ra, dec, sun.ra, sun.dec) / 180) / 2;
+  const phase = (1 - Math.cos(angularSeparation(ra, dec, sun.ra, sun.dec) * DEG)) / 2;
 
   // 光学天平动（Meeus 第 53 章近似）：地球在月面坐标系中的位置
   const ascendingNode = normalizeDegrees(125.04452 - 1934.136261 * t) * DEG;
@@ -151,10 +151,8 @@ export function angularSeparation(ra1: number, dec1: number, ra2: number, dec2: 
 /** 月相中文名，用于面板显示。 */
 export function moonPhaseName(phase: number): string {
   if (phase < 0.03) return '新月';
-  if (phase < 0.22) return '娥眉月';
-  if (phase < 0.45) return '上弦';
-  if (phase < 0.55) return '盈凸';
-  if (phase < 0.78) return '满月';
-  if (phase < 0.95) return '亏凸';
-  return '残月';
+  if (phase < 0.47) return '娥眉月';
+  if (phase < 0.53) return '弦月';
+  if (phase < 0.97) return '凸月';
+  return '满月';
 }
