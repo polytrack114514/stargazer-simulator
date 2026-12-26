@@ -37,6 +37,7 @@ import { bountyForEntry } from './game/bounties';
 import { CODEX_MILESTONES, commissionForEntry, commissionsForDate, localDateKey } from './game/commissions';
 import { eventBonusOf, getTonightEvents, meteorRateOf, type SkyEvent } from './game/events';
 import { DAILY_PICK_REWARD, evaluatePhoto } from './game/photography';
+import { decoratePhoto, listAlbumPhotos, saveAlbumPhoto, type PhotoMeta } from './game/album';
 import { buildTonightPlan } from './game/planning';
 import { QUALITY_PROFILES, loadQuality, saveQuality, type QualityLevel } from './game/quality';
 import { loadIssTle, nextIssPass, predictIssPasses, type IssPass } from './game/issPasses';
@@ -129,6 +130,8 @@ try {
     canvas,
     antialias: qualityLevel !== 'low',
     powerPreference: 'high-performance',
+    // 拍照需要在快门结束时读回画面
+    preserveDrawingBuffer: true,
   });
 } catch (error) {
   // 移动端有时会因为省电模式 / 隐私限制拿不到 WebGL，给出明确提示而不是一直转圈
@@ -1675,6 +1678,8 @@ function collectPhoto(): void {
 function completeExposure(): void {
   if (photo.state !== 'exposing') return;
   photo.state = 'ready';
+  // 快门结束的瞬间读回相机取景画面，作为相册里的真实成片
+  const capturedFrame = photo.unit ? renderPhotoFrame(photo.unit, LENSES[photo.lens].fov) : null;
   meteors?.stopRecording();
   if (photo.unit) world.setCameraAlert(photo.unit.id, 'ready');
 
@@ -1705,6 +1710,8 @@ function completeExposure(): void {
     seeing: weather.seeing,
   });
   const totalSeconds = seconds * frames;
+  const photoId =
+    existing?.photoId ?? `shot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const eventTitle = skyEvents[0]?.title;
   const note =
     `长曝光 ${totalSeconds} 秒（${frames} 帧堆栈），记录到 ${meteorsTotal} 条流星轨迹` +
@@ -1722,6 +1729,7 @@ function completeExposure(): void {
         grade: quality.grade,
         valueBonus: quality.valueBonus,
         event: eventTitle ?? existing.event,
+        photoId,
       }) ?? existing;
     photoStack = { entryId: record.id, frames, lensIndex: photo.lens, grade: quality.grade };
   } else {
@@ -1741,8 +1749,23 @@ function completeExposure(): void {
       grade: quality.grade,
       valueBonus: quality.valueBonus,
       event: eventTitle,
+      photoId,
     });
     photoStack = { entryId: record.id, frames, lensIndex: photo.lens, grade: quality.grade };
+  }
+
+  if (capturedFrame) {
+    void persistAlbumPhoto(capturedFrame, {
+      targetName: record.targetName,
+      lensMm: lens.mm,
+      iso: 'ISO 1600',
+      seconds: totalSeconds,
+      frames,
+      grade: quality.grade,
+      site: record.site,
+      event: eventTitle,
+      capturedAt: Date.now(),
+    }, record);
   }
 
   const messages: string[] = [];
@@ -1756,6 +1779,102 @@ function completeExposure(): void {
   }
   messages.push(...checkRewards(record));
   toast(messages.join('；'), true);
+}
+
+/** 用相机当前指向渲染一帧并读回像素，作为真实成片的底图 */
+function renderPhotoFrame(unit: CameraUnit, lensFov: number): HTMLCanvasElement | null {
+  if (!renderer) return null;
+  const prevPosition = camera.position.clone();
+  const prevQuaternion = camera.quaternion.clone();
+  const prevFov = camera.fov;
+  const prevAspect = camera.aspect;
+  const prevLayers = camera.layers.mask;
+  const prevBackground = scene.background;
+  const rigVisible = unit.view.group.visible;
+
+  // 相机就架在三脚架上，取景由相机自身的指向决定
+  unit.view.group.visible = false;
+  camera.position.set(unit.x, 1.22, unit.z);
+  camera.rotation.set(unit.pitch * DEG, unit.yaw * DEG, 0, 'YXZ');
+  camera.fov = lensFov;
+  camera.aspect = renderer.domElement.width / renderer.domElement.height;
+  camera.updateProjectionMatrix();
+
+  for (const celestial of [
+    sky?.group,
+    moon?.group,
+    sunView?.group,
+    planetView?.group,
+    deepSky?.group,
+    meteors?.group,
+    satellites?.group,
+    aurora?.group,
+  ]) {
+    if (celestial) {
+      celestial.position.set(camera.position.x, camera.position.y, camera.position.z);
+    }
+  }
+
+  camera.layers.set(0);
+  renderer.render(scene, camera);
+  if (moon && moon.group.visible) {
+    scene.background = null;
+    camera.layers.set(1);
+    renderer.autoClear = false;
+    renderer.render(scene, camera);
+    renderer.autoClear = true;
+    scene.background = prevBackground;
+  }
+
+  const source = document.createElement('canvas');
+  source.width = renderer.domElement.width;
+  source.height = renderer.domElement.height;
+  const context = source.getContext('2d');
+  if (context) context.drawImage(renderer.domElement, 0, 0);
+
+  // 还原相机与场景，下一帧照常渲染
+  unit.view.group.visible = rigVisible;
+  camera.position.copy(prevPosition);
+  camera.quaternion.copy(prevQuaternion);
+  camera.fov = prevFov;
+  camera.aspect = prevAspect;
+  camera.layers.mask = prevLayers;
+  scene.background = prevBackground;
+  camera.updateProjectionMatrix();
+
+  return context ? source : null;
+}
+
+/** 后处理并写入相册；堆栈时会与同一张照片的旧帧融合 */
+async function persistAlbumPhoto(
+  source: HTMLCanvasElement,
+  meta: PhotoMeta,
+  record: LogEntry,
+): Promise<void> {
+  const previous =
+    meta.frames > 1
+      ? (await listAlbumPhotos()).find((photo) => photo.entryId === record.id)?.dataUrl
+      : undefined;
+  try {
+    const dataUrl = await decoratePhoto(source, meta, previous);
+    const saved = await saveAlbumPhoto({
+      id: `photo-${record.id}`,
+      entryId: record.id,
+      createdAt: meta.capturedAt,
+      targetName: meta.targetName,
+      lensMm: meta.lensMm,
+      seconds: meta.seconds,
+      frames: meta.frames,
+      grade: meta.grade,
+      site: meta.site,
+      event: meta.event,
+      dataUrl,
+    });
+    if (saved) toast('照片已存进相册，按 1 打开电脑查看', true);
+    else toast('照片生成成功，但浏览器不允许写入相册');
+  } catch {
+    toast('这张照片没能保存下来');
+  }
 }
 
 let photoHudTimer = 0;
@@ -2257,6 +2376,8 @@ function openLaptop(): void {
 
 function closeLaptop(): void {
   laptop.close();
+  // 在电脑里可能领了计划奖励或买了东西，回来时同步一下余额
+  refreshWallet();
   updateStartOverlay();
 }
 
@@ -2912,7 +3033,18 @@ function animate(): void {
   }
 }
 
+/** 线上环境注册 Service Worker，支持离线打开与缓存星表；开发服务器不注册 */
+function registerServiceWorker(): void {
+  if (!('serviceWorker' in navigator)) return;
+  const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (local || location.protocol !== 'https:') return;
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+  });
+}
+
 async function init(): Promise<void> {
+  registerServiceWorker();
   resize();
 
   try {

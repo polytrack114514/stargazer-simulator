@@ -7,6 +7,10 @@
     <link rel="icon" type="image/png" href="./favicon.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#05070d" />
     <meta name="description" content="天文爱好者模拟器：自己架望远镜、在目镜里找星云、拍星野、和天文社区分享观测记录。" />
     <meta property="og:type" content="website" />
@@ -899,6 +903,54 @@
       .review-main { display: grid; gap: 1px; flex: 1; min-width: 0; font-size: 12px; }
       .review-main .status-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .review-tag { font-size: 10px; color: rgba(255, 210, 122, 0.85); white-space: nowrap; }
+
+      .album-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 10px;
+        margin-top: 12px;
+      }
+
+      .album-card {
+        margin: 0;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.035);
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+      }
+
+      .album-card img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 3 / 2;
+        object-fit: cover;
+        cursor: zoom-in;
+      }
+
+      .album-meta {
+        position: relative;
+        display: grid;
+        gap: 1px;
+        padding: 7px 9px;
+        font-size: 11px;
+      }
+
+      .album-meta .status-meta { font-size: 10px; }
+
+      .album-grade {
+        position: absolute;
+        right: 8px;
+        top: 7px;
+        font-size: 12px;
+        color: #ffd27a;
+      }
+
+      .album-detail-image {
+        display: block;
+        width: 100%;
+        border-radius: 10px;
+        margin-bottom: 8px;
+      }
 
       .codex-progress {
         display: flex;
