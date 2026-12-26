@@ -74,8 +74,3 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
 
 /** 家 / 起始地点 */
 export const HOME_LOCATION: LocationId = 'lijiang';
-
-export function locationLabel(id: LocationId): string {
-  const info = LOCATIONS[id];
-  return `${info.region} · ${info.name}`;
-}

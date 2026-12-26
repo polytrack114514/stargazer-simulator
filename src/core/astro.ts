@@ -81,12 +81,6 @@ export function equatorialToHorizontal(
   return { altitude, azimuth };
 }
 
-/** Kasten–Young 大气质量，用于近似低空消光。地平线以下返回 Infinity。 */
-export function airmass(altitude: number): number {
-  if (altitude <= 0) return Infinity;
-  return 1 / (Math.sin(altitude * DEG) + 0.50572 * Math.pow(altitude + 6.07995, -1.6364));
-}
-
 /** 地平坐标 → 赤道坐标，是 equatorialToHorizontal 的逆运算。 */
 export function horizontalToEquatorial(
   altitudeDeg: number,

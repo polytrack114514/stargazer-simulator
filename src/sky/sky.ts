@@ -994,7 +994,8 @@ function createHorizon(): THREE.Group {
     new THREE.MeshBasicMaterial({ color: 0x04060a }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.15;
+  // 天球组会跟随相机（眼睛高度 1.65 m）平移，地平面放回世界地面附近
+  ground.position.y = -1.8;
   group.add(ground);
 
   return group;

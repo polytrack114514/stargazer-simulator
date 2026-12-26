@@ -195,8 +195,6 @@ let activeRig: Rig | null = null;
 
 /** 没有望远镜时的备用赤道仪，给星图 / HUD 一个默认指向 */
 const spareMount = new TelescopeMount();
-Object.assign(spareMount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
-spareMount.refresh();
 
 function aimingMount(): TelescopeMount {
   return activeRig?.mount ?? rigs[0]?.mount ?? spareMount;
@@ -229,8 +227,6 @@ function createRig(
     const pitch = aim?.pitch ?? 35;
     mount.aimYaw = yaw;
     mount.aimPitch = pitch;
-    Object.assign(mount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
-    mount.refresh();
     world.setRigStage(spec.id, 6);
     view.setAim(yaw, pitch);
   }
@@ -1290,8 +1286,6 @@ function startAssembly(rig: Rig): void {
 function finishAssembly(rig: Rig): void {
   rig.assembling = false;
   rig.state = 'assembled';
-  Object.assign(rig.mount.setup, { level: 1, balance: 1, polar: 1, finder: 1 });
-  rig.mount.refresh();
   applyRigAim(rig);
   session.markAssembled(rig.id);
   saveRigDeployment(rig);
@@ -2705,7 +2699,6 @@ function animate(): void {
   } else if (mode === 'scope') {
     updateGoto(dt);
     if (activeRig) {
-      activeRig.mount.tick(dt);
       applyRigAim(activeRig);
     }
     world.headlamp.intensity = 0;
@@ -2747,7 +2740,7 @@ function animate(): void {
     satellites?.group,
     aurora?.group,
   ]) {
-    if (celestial) celestial.position.set(anchorX, 0, anchorZ);
+    if (celestial) celestial.position.set(anchorX, camera.position.y, anchorZ);
   }
 
   renderer.render(scene, camera);
