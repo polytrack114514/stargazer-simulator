@@ -31,7 +31,7 @@ import {
   typeLabel,
   type TelescopeSpec,
 } from './game/telescopes';
-import { Laptop, ACCESSORIES, NEBULA_FILTER, likesFor, tipFor } from './ui/laptop';
+import { Laptop, ACCESSORIES, likesFor, tipFor } from './ui/laptop';
 import { CAMERAS, findCamera, type CameraSpec } from './game/cameras';
 import { bountyForEntry } from './game/bounties';
 import { CODEX_MILESTONES, commissionForEntry, commissionsForDate, localDateKey } from './game/commissions';
@@ -39,13 +39,6 @@ import { eventBonusOf, getTonightEvents, meteorRateOf, type SkyEvent } from './g
 import { DAILY_PICK_REWARD, evaluatePhoto } from './game/photography';
 import { buildTonightPlan } from './game/planning';
 import { QUALITY_PROFILES, loadQuality, saveQuality, type QualityLevel } from './game/quality';
-import {
-  findStarHop,
-  scoreStarHop,
-  starHopReward,
-  starHopTargets,
-  type StarHopChallenge,
-} from './game/starhop';
 import { loadIssTle, nextIssPass, predictIssPasses, type IssPass } from './game/issPasses';
 import { ACHIEVEMENTS, type AchievementStats } from './game/achievements';
 import { formatCountdown, nearestEvent } from './game/countdown';
@@ -306,6 +299,7 @@ let auroraBoostUntil = 0;
 
 /** GoTo 自动寻星：先切到寻星镜，再平滑转向目标 */
 let gotoTween: {
+  targetId: string;
   targetName: string;
   elapsed: number;
   duration: number;
@@ -335,8 +329,6 @@ let daylight = 0;
 let sunAltitude = -90;
 let sunAzimuth = 0;
 
-/** 星云滤镜模式：没有 / UHC / OIII，按 G 在已拥有的滤镜间循环 */
-let filterMode: 'none' | 'uhc' | 'oiii' = 'none';
 /** 2× 巴洛镜是否接在目镜前 */
 let barlowOn = false;
 
@@ -358,18 +350,6 @@ let blackMarbleRequestId = 0;
 let issPasses: IssPass[] = [];
 let issPassStartedAt = 0;
 let issForecastRequestId = 0;
-
-/** 寻星挑战状态 */
-interface StarHopState {
-  challenge: StarHopChallenge;
-  step: 'anchor' | 'target';
-  startedAt: number;
-  anchorReachedAt: number;
-  anchorSince: number;
-}
-let starHop: StarHopState | null = null;
-/** 已接受但还没进入目镜的挑战 */
-let pendingStarHop: StarHopChallenge | null = null;
 
 /** 正在叠加的照片（多帧堆栈） */
 let photoStack: { entryId: string; frames: number; lensIndex: number; grade: string } | null = null;
@@ -505,19 +485,6 @@ function currentFov(): number {
   return currentOptics().trueFovDeg;
 }
 
-/** 滤镜是否生效 */
-function filterActive(): boolean {
-  if (filterMode === 'uhc') return session.isOwned(NEBULA_FILTER.id);
-  if (filterMode === 'oiii') return session.isOwned('oiii');
-  return false;
-}
-
-/** 滤镜对星云对比度的加成 */
-function filterStrength(): number {
-  if (!filterActive()) return 0;
-  return filterMode === 'oiii' ? 1.4 : 0.9;
-}
-
 /** 月光有多亮：满月当空最亮，落山后归零。 */
 function computeGlare(): number {
   const jd = toJulianDate(state.time);
@@ -556,14 +523,10 @@ function binocularLimit(): number {
   return Math.max(-3, base - glare * 2.2 - weather.cloud * 2.0 - daylight * 16);
 }
 
-/** 目镜里的极限星等由口径决定，再被月光、日光、云量和滤镜修正。 */
+/** 目镜里的极限星等由口径决定，再被月光、日光和云量修正。 */
 function scopeLimit(): number {
   const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT);
-  const filterBonus = filterMode === 'oiii' ? 0.7 : filterMode === 'uhc' ? 0.4 : 0;
-  return Math.max(
-    -3,
-    base - glare * 2.2 - weather.cloud * 2.0 - (filterActive() ? filterBonus : 0) - daylight * 16,
-  );
+  return Math.max(-3, base - glare * 2.2 - weather.cloud * 2.0 - daylight * 16);
 }
 
 /** 银河的显示强度：云量、月光和光污染都会冲淡它。 */
@@ -587,14 +550,12 @@ function applySkyLimit(): void {
   }
 }
 
-/** 深空天体的可见度跟着口径、月光、云量和滤镜走；双筒镜按 50 mm 口径算。 */
+/** 深空天体的可见度跟着口径、月光和云量走；双筒镜按 50 mm 口径算。 */
 function updateDeepSkyContrast(): void {
   deepSky?.setContrast({
     apertureMm: binocularOn ? 50 : currentTelescope().apertureMm,
     skyBrightness: clamp(glare + weather.cloud * 0.4 + lightPollutionGlow(), 0, 1),
     daylight,
-    filter: filterActive(),
-    filterStrength: filterStrength(),
   });
 }
 
@@ -710,10 +671,6 @@ function achievementStats(): AchievementStats {
     fireballs += entry.fireballs ?? 0;
     if (entry.site) sites.add(entry.site);
   }
-  let starHopS = 0;
-  for (const record of session.starHops.values()) {
-    if (record.grade === 'S') starHopS += 1;
-  }
   return {
     observations: session.entries.length,
     galaxies: kinds.galaxy ?? 0,
@@ -724,12 +681,8 @@ function achievementStats(): AchievementStats {
     stars: kinds.star ?? 0,
     goodPhotos,
     published: session.published.size,
-    starHops: session.starHops.size,
-    starHopS,
     commissions: session.claimedCommissions.size,
     bounties: session.claimedBounties.size,
-    quizPasses: session.quizPasses,
-    quizBest: session.quizBest,
     locations: sites.size,
     meteors,
     fireballs,
@@ -795,25 +748,6 @@ function checkRewards(entry: LogEntry): string[] {
   return messages;
 }
 
-function toggleFilter(): void {
-  const owned: Array<'uhc' | 'oiii'> = [];
-  if (session.isOwned(NEBULA_FILTER.id)) owned.push('uhc');
-  if (session.isOwned('oiii')) owned.push('oiii');
-  if (owned.length === 0) {
-    toast('还没有星云滤镜：按 1 打开电脑，在商店的「配件」里买一支');
-    return;
-  }
-  const cycle: Array<'none' | 'uhc' | 'oiii'> = ['none', ...owned];
-  const index = cycle.indexOf(filterMode);
-  filterMode = cycle[(index + 1) % cycle.length];
-  applySkyLimit();
-  updateDeepSkyContrast();
-  syncTouchUi();
-  if (filterMode === 'uhc') toast('装上 UHC 星云滤镜：星云对比度更高，恒星稍暗');
-  else if (filterMode === 'oiii') toast('装上 OIII 窄带滤镜：星云对比度最高，恒星明显变暗');
-  else toast('取下星云滤镜');
-}
-
 function toggleBarlow(): void {
   if (!session.isOwned('barlow')) {
     toast('还没有巴洛镜：按 1 打开电脑，在商店的「配件」里购买');
@@ -825,10 +759,6 @@ function toggleBarlow(): void {
 }
 
 function gotoTarget(): void {
-  if (starHop || pendingStarHop) {
-    toast('寻星挑战中不能使用 GoTo 自动寻星，靠寻星镜自己跳过去');
-    return;
-  }
   if (!session.isOwned('goto')) {
     toast('还没有 GoTo 自动寻星模块：在商店的「配件」里购买');
     return;
@@ -860,6 +790,7 @@ function gotoTarget(): void {
   const duration = clamp(angular / 45, 0.9, 3.0);
 
   gotoTween = {
+    targetId: target.id,
     targetName: target.name,
     elapsed: 0,
     duration,
@@ -884,8 +815,17 @@ function updateGoto(dt: number): void {
     gotoTween.fromPitch + (gotoTween.toPitch - gotoTween.fromPitch) * eased;
 
   if (progress >= 1) {
-    activeRig.mount.aimYaw = gotoTween.toYaw;
-    activeRig.mount.aimPitch = gotoTween.toPitch;
+    // 转向期间月球/行星会缓慢移动，到达时按最新位置再校正一次
+    const latestTarget = findTarget(gotoTween.targetId);
+    const latestInfo = latestTarget ? targetDirection(latestTarget) : null;
+    if (latestInfo) {
+      const latest = directionToYawPitch(...directionFromAltAz(latestInfo.altitude, latestInfo.azimuth));
+      activeRig.mount.aimYaw = latest.yaw;
+      activeRig.mount.aimPitch = clamp(latest.pitch, -8, 89.5);
+    } else {
+      activeRig.mount.aimYaw = gotoTween.toYaw;
+      activeRig.mount.aimPitch = gotoTween.toPitch;
+    }
     const name = gotoTween.targetName;
     gotoTween = null;
     finderMode = false;
@@ -934,11 +874,9 @@ const laptop = new Laptop(session, {
     refreshWallet();
     const name = ACCESSORIES.find((item) => item.id === id)?.name ?? '配件';
     const hint =
-      id === 'uhc' || id === 'oiii'
-        ? '，进目镜后按 G 切换'
-        : id === 'barlow'
-          ? '，进目镜后按 B 开关'
-          : '，在星图选好目标后进目镜按 T 自动寻星';
+      id === 'barlow'
+        ? '，进目镜后按 B 开关'
+        : '，在星图选好目标后进目镜按 T 自动寻星';
     toast(`买下 ${name}${hint}`, true);
     return true;
   },
@@ -973,15 +911,6 @@ const laptop = new Laptop(session, {
     const target = findTarget(id);
     if (target) toast(`已选中 ${target.name}，按 M 打开星图查看位置`);
   },
-  onStartChallenge(id: string): void {
-    const challenge = findStarHop(id);
-    if (!challenge) return;
-    if (!starHopTargets(challenge)) return;
-    pendingStarHop = challenge;
-    starHop = null;
-    closeLaptop();
-    toast(`接受寻星挑战：${challenge.title}。走到望远镜前按 E 进入目镜开始计时`, true);
-  },
   getAchievementStats(): AchievementStats {
     return achievementStats();
   },
@@ -995,20 +924,6 @@ const laptop = new Laptop(session, {
     refreshWallet();
     toast(`领取成就「${achievement.title}」奖励 ¥${achievement.reward}`, true);
     return achievement.reward;
-  },
-  onQuizFinish(correct, total) {
-    const { passed, newBest } = session.recordQuiz(correct, total);
-    const reward = passed ? 80 + correct * 20 : 0;
-    if (reward > 0) session.addMoney(reward);
-    refreshWallet();
-    toast(
-      passed
-        ? `观测员考核通过：${correct}/${total} 题，赏金 ¥${reward}${newBest ? '，刷新个人最好成绩' : ''}`
-        : `考核未通过：${correct}/${total} 题，答对 4 题才能拿到赏金`,
-      passed,
-    );
-    notifyNewAchievements();
-    return { passed, newBest, reward };
   },
   onTravel(id): boolean {
     return travelTo(id);
@@ -1622,22 +1537,6 @@ function enterScope(rig: Rig): void {
   mode = 'scope';
   finderMode = false;
   gotoTween = null;
-  if (pendingStarHop) {
-    const targets = starHopTargets(pendingStarHop);
-    if (targets) {
-      starHop = {
-        challenge: pendingStarHop,
-        step: 'anchor',
-        startedAt: performance.now(),
-        anchorReachedAt: 0,
-        anchorSince: 0,
-      };
-      selectedTargetId = targets.anchor.id;
-      finderMode = true;
-      toast(`寻星挑战开始：先在寻星镜里对准${targets.anchor.name}`, true);
-    }
-    pendingStarHop = null;
-  }
   activeRig = rig;
   state.telescopeId = rig.spec.id;
   rig.view.group.visible = false;
@@ -1654,11 +1553,6 @@ function enterScope(rig: Rig): void {
 function exitScope(): void {
   if (mode === 'walk') return;
   gotoTween = null;
-  if (starHop) {
-    starHop = null;
-    pendingStarHop = null;
-    toast('寻星挑战已取消');
-  }
   const rig = activeRig;
   mode = 'walk';
   if (rig) rig.view.group.visible = true;
@@ -2116,21 +2010,6 @@ function recordObservation(): void {
   });
 
   const messages: string[] = [];
-  if (starHop && starHop.step === 'target' && best.target.id === starHop.challenge.targetId) {
-    const seconds = (performance.now() - starHop.startedAt) / 1000;
-    const result = scoreStarHop(seconds, best.distance, currentFov());
-    const challenge = starHop.challenge;
-    const reward = starHopReward(challenge, result);
-    const { best: newBest } = session.recordStarHop(challenge.id, result);
-    session.addMoney(reward);
-    messages.push(
-      `寻星挑战完成：${challenge.title} · ${result.grade} 级（${result.score} 分，${seconds.toFixed(0)} 秒）· 打赏 ¥${reward}${newBest ? ' · 新纪录' : ''}`,
-    );
-    starHop = null;
-    pendingStarHop = null;
-    syncTouchUi();
-    notifyNewAchievements();
-  }
   if (best.target.kind === 'star' && session.complete('star')) messages.push('任务完成：把一颗亮星放进主镜');
   if (best.target.kind === 'moon' && session.complete('moon')) messages.push('任务完成：记录一次月球');
   if (DEEP_SKY_IDS.has(best.target.id) && session.complete('deepsky')) {
@@ -2152,10 +2031,9 @@ function updateScopeHud(dt: number): void {
   scopeHudTimer = 0.1;
 
   const optics = currentOptics();
-  const filterLabel = filterMode === 'oiii' ? ' · OIII' : filterMode === 'uhc' ? ' · UHC' : '';
   scopeModeEl.textContent = finderMode
     ? '寻星镜'
-    : `主镜 ${state.eyepieceMm} mm${barlowOn ? ' · 2× 巴洛' : ''}${filterActive() ? filterLabel : ''}`;
+    : `主镜 ${state.eyepieceMm} mm${barlowOn ? ' · 2× 巴洛' : ''}`;
   scopeMetaEl.textContent = finderMode
     ? '视场 6.00° · 粗对准用'
     : `${optics.magnification.toFixed(0)}× · 视场 ${optics.trueFovDeg.toFixed(2)}°`;
@@ -2168,69 +2046,11 @@ function updateScopeHud(dt: number): void {
   const equatorial = horizontalToEquatorial(altAz.altitude, altAz.azimuth, lst, state.latitude);
   scopeCoordEl.textContent = `${formatRa(equatorial.ra)} · ${formatDec(equatorial.dec)}`;
 
-  if (starHop) {
-    const pair = starHopTargets(starHop.challenge);
-    if (!pair) {
-      starHop = null;
-    } else {
-      const current = starHop.step === 'anchor' ? pair.anchor : pair.target;
-      const currentInfo = targetDirection(current);
-      const elapsed = (performance.now() - starHop.startedAt) / 1000;
-      scopeTitleEl.textContent = `寻星挑战 ${starHop.step === 'anchor' ? '1/2' : '2/2'} · ${current.name} · ${elapsed.toFixed(0)}s`;
-      if (!currentInfo) {
-        scopeGuideEl.textContent = `${current.name}现在在地平线下，换个目标或等它升起`;
-        return;
-      }
-      const dist = angleBetween(pointing, currentInfo.direction);
-      const dAz = ((currentInfo.azimuth - altAz.azimuth + 540) % 360) - 180;
-      const dAlt = currentInfo.altitude - altAz.altitude;
-      const moveParts: string[] = [];
-      if (Math.abs(dAz) > 0.03) moveParts.push(`${dAz > 0 ? '右' : '左'} ${Math.abs(dAz).toFixed(2)}°`);
-      if (Math.abs(dAlt) > 0.03) moveParts.push(`${dAlt > 0 ? '上' : '下'} ${Math.abs(dAlt).toFixed(2)}°`);
-
-      if (starHop.step === 'anchor') {
-        if (!finderMode) {
-          scopeGuideEl.textContent = `按 F 切回寻星镜，对准${current.name} · 角距 ${dist.toFixed(2)}°`;
-          return;
-        }
-        if (dist < 2.2) {
-          starHop.anchorSince += 0.1;
-          if (starHop.anchorSince >= 0.8) {
-            starHop.step = 'target';
-            starHop.anchorReachedAt = performance.now();
-            starHop.anchorSince = 0;
-            selectedTargetId = pair.target.id;
-            finderMode = false;
-            syncTouchUi();
-            toast(`已对准${pair.anchor.name}，切到主镜，开始寻找${pair.target.name}`, true);
-            return;
-          }
-          scopeGuideEl.textContent = `保持对准${current.name}…`;
-          return;
-        }
-        starHop.anchorSince = Math.max(0, starHop.anchorSince - 0.1);
-        scopeGuideEl.textContent = `${starHop.challenge.anchorHint} 角距 ${dist.toFixed(2)}°${moveParts.length ? ` · ${moveParts.join(' ')}` : ''}`;
-        return;
-      }
-
-      const fov = currentFov();
-      if (finderMode) {
-        scopeGuideEl.textContent = `按 F 切到主镜，寻找${current.name} · 角距 ${dist.toFixed(2)}°`;
-        return;
-      }
-      if (dist < Math.max(0.1, fov * 0.25)) {
-        scopeGuideEl.textContent = `目标已在视场中心 · 按 R 完成挑战 · 用时 ${elapsed.toFixed(0)} 秒`;
-        return;
-      }
-      scopeGuideEl.textContent = `${starHop.challenge.targetHint} 角距 ${dist.toFixed(2)}°${moveParts.length ? ` · ${moveParts.join(' ')}` : ''}`;
-      return;
-    }
-  }
-
   const target = selectedTargetId ? findTarget(selectedTargetId) : null;
   if (gotoTween) {
-    scopeTitleEl.textContent = gotoTween.targetName;
-    scopeGuideEl.textContent = 'GoTo 自动寻星中…';
+    const progress = Math.min(1, gotoTween.elapsed / gotoTween.duration);
+    scopeTitleEl.textContent = `GoTo 转向 ${gotoTween.targetName}`;
+    scopeGuideEl.textContent = `正在转动镜筒（${Math.round(progress * 100)}%）· 尚未对准`;
     return;
   }
   if (!target) {
@@ -2457,8 +2277,6 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   } else if (event.code === 'KeyF' && mode === 'scope') {
     toggleFinder();
-  } else if (event.code === 'KeyG' && mode === 'scope') {
-    toggleFilter();
   } else if (event.code === 'KeyB' && mode === 'scope') {
     toggleBarlow();
   } else if (event.code === 'KeyT' && mode === 'scope') {
@@ -2573,9 +2391,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
       case 'record':
         recordObservation();
         break;
-      case 'filter':
-        toggleFilter();
-        break;
       case 'barlow':
         toggleBarlow();
         break;
@@ -2625,9 +2440,6 @@ function syncTouchUi(): void {
     button.classList.toggle('active', Number(button.dataset.lens) === photo.lens);
   });
 
-  document.querySelectorAll<HTMLButtonElement>('[data-touch="filter"]').forEach((button) => {
-    button.classList.toggle('active', filterActive());
-  });
   document.querySelectorAll<HTMLButtonElement>('[data-touch="finder"]').forEach((button) => {
     button.classList.toggle('active', finderMode);
   });
@@ -2940,7 +2752,7 @@ function animate(): void {
 
   renderer.render(scene, camera);
 
-  const touchKey = `${mode}|${photo.state}|${photo.lens}|${filterMode}|${barlowOn}|${finderMode}|${binocularOn}`;
+  const touchKey = `${mode}|${photo.state}|${photo.lens}|${barlowOn}|${finderMode}|${binocularOn}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();

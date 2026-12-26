@@ -14,12 +14,8 @@ export interface AchievementStats {
   /** 拍到的 A 级及以上照片数量 */
   goodPhotos: number;
   published: number;
-  starHops: number;
-  starHopS: number;
   commissions: number;
   bounties: number;
-  quizPasses: number;
-  quizBest: number;
   locations: number;
   meteors: number;
   fireballs: number;
@@ -101,22 +97,6 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
     progress: (stats) => stats.published,
   },
   {
-    id: 'star-hopper',
-    title: '跳星高手',
-    detail: '完成 3 个寻星挑战。',
-    goal: 3,
-    reward: 420,
-    progress: (stats) => stats.starHops,
-  },
-  {
-    id: 'perfect-centering',
-    title: '完美对中',
-    detail: '在寻星挑战里拿到一次 S 级。',
-    goal: 1,
-    reward: 360,
-    progress: (stats) => stats.starHopS,
-  },
-  {
     id: 'commission-veteran',
     title: '委托常客',
     detail: '完成 10 个每日委托。',
@@ -139,14 +119,6 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
     goal: 3,
     reward: 380,
     progress: (stats) => stats.locations,
-  },
-  {
-    id: 'certified-observer',
-    title: '持证观测员',
-    detail: '通过 3 次观测员考核。',
-    goal: 3,
-    reward: 400,
-    progress: (stats) => stats.quizPasses,
   },
   {
     id: 'meteor-catcher',

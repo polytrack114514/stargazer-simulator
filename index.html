@@ -922,7 +922,7 @@
 
       .nasa-link:hover { text-decoration: underline; }
 
-      /* ------------------------------------------------------ 成就 / 考核 */
+      /* ----------------------------------------------------------- 成就 */
 
       .achv-bar {
         height: 6px;
@@ -936,39 +936,6 @@
         border-radius: inherit;
         background: linear-gradient(90deg, #5f9dff, #8fe3b4);
         transition: width 0.3s ease;
-      }
-
-      .quiz-question {
-        margin: 0;
-        font-size: 13px;
-        line-height: 1.6;
-        color: #dfe9f7;
-      }
-
-      .quiz-options { display: grid; gap: 6px; }
-
-      .quiz-option {
-        text-align: left;
-        font-size: 12px;
-      }
-
-      .quiz-option.correct {
-        border-color: rgba(143, 227, 180, 0.65);
-        color: #b8f5d0;
-        background: rgba(40, 90, 66, 0.35);
-      }
-
-      .quiz-option.wrong {
-        border-color: rgba(255, 150, 140, 0.6);
-        color: #ffc3bb;
-        background: rgba(96, 36, 32, 0.35);
-      }
-
-      .quiz-explain {
-        margin: 0;
-        font-size: 12px;
-        line-height: 1.6;
-        color: var(--muted);
       }
 
       /* ---------------------------------------------------------- 模态 */
@@ -1689,7 +1656,7 @@
         <div class="scope-line muted"><span id="scope-distance">—</span><span id="scope-meta">—</span></div>
         <div class="scope-line"><span id="scope-guide" class="scope-guide">—</span></div>
       </div>
-      <div class="scope-help">拖动鼠标转动镜筒 · F 寻星镜 · G 滤镜 · B 巴洛 · T 自动寻星 · R 记录 · E 退出目镜</div>
+      <div class="scope-help">拖动鼠标转动镜筒 · F 寻星镜 · B 巴洛 · T 自动寻星 · R 记录 · E 退出目镜</div>
     </div>
 
     <div id="binocular" hidden>
@@ -1735,7 +1702,6 @@
         </div>
         <div class="touch-row touch-scope">
           <button type="button" data-touch="finder">寻星镜</button>
-          <button type="button" data-touch="filter">滤镜</button>
           <button type="button" data-touch="barlow">巴洛</button>
           <button type="button" data-touch="goto">寻星</button>
           <button type="button" data-touch="record">记录</button>
@@ -1785,7 +1751,7 @@
         <ul class="keys touch-hide">
           <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 走动　<kbd>Shift</kbd> 快走</li>
           <li><kbd>E</kbd> 交互 / 进出目镜　<kbd>Esc</kbd> 松开鼠标</li>
-          <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标　<kbd>G</kbd> 滤镜</li>
+          <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
           <li><kbd>B</kbd> 巴洛镜　<kbd>T</kbd> 自动寻星　<kbd>M</kbd> 静音</li>
           <li><kbd>V</kbd> 举起 / 放下 7×50 双筒镜</li>
           <li><kbd>M</kbd> 环境音静音</li>
@@ -1797,7 +1763,7 @@
           <li>左下摇杆走动，拖动屏幕转头 / 转镜筒</li>
           <li>右下「互动」：装配、取三脚架、进出目镜</li>
           <li>「铝箱」「手电」「电脑」在步行时使用</li>
-          <li>目镜里用「寻星镜」「滤镜」「巴洛」「寻星」「记录」，相机里用快门和镜头</li>
+          <li>目镜里用「寻星镜」「巴洛」「寻星」「记录」，相机里用快门和镜头</li>
         </ul>
       </div>
     </div>

@@ -482,16 +482,13 @@ export function surfaceBrightness(target: SkyTarget): number {
   return target.magnitude + 2.5 * Math.log10(areaArcsec2);
 }
 
-/** 当前观测条件：口径、月光、星云滤镜。 */
+/** 当前观测条件：口径、月光与白昼程度。 */
 export interface ContrastSettings {
   apertureMm: number;
   /** 月光强度 0–1 */
   skyBrightness: number;
   /** 白昼程度 0–1 */
   daylight: number;
-  filter: boolean;
-  /** 滤镜对星云的对比度加成（UHC 约 0.9，OIII 约 1.4） */
-  filterStrength?: number;
 }
 
 /**
@@ -554,18 +551,13 @@ export class DeepSkyRenderer {
     this.group.visible = visible;
   }
 
-  /** 口径越大、月光越少、开了星云滤镜，能看到的表面亮度极限越暗。 */
+  /** 口径越大、月光越少，能看到的表面亮度极限越暗。 */
   setContrast(settings: ContrastSettings): void {
     const detail = Math.max(0, Math.min(1, (settings.apertureMm - 55) / 170));
     for (const item of this.sprites) {
-      const isNebula = item.target.kind === 'nebula' || item.target.kind === 'planetary';
-      const filterBonus = isNebula
-        ? settings.filterStrength ?? (settings.filter ? 0.9 : 0)
-        : 0;
       const threshold =
         23.4 +
-        2.5 * Math.log10(Math.max(settings.apertureMm, 40) / 80) +
-        filterBonus -
+        2.5 * Math.log10(Math.max(settings.apertureMm, 40) / 80) -
         settings.skyBrightness * 2.1 -
         settings.daylight * 12;
       const contrast = Math.max(0, Math.min(1, (threshold - item.brightness) / 2.2));

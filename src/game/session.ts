@@ -97,13 +97,8 @@ interface SavedState {
   commissions?: string[];
   /** 已经领过奖励的图鉴里程碑 id */
   codexRewards?: string[];
-  /** 寻星挑战的最好成绩 */
-  starHops?: Record<string, { grade: string; score: number; seconds: number; date: string }>;
   /** 已经领取的观测成就 id */
   achievements?: string[];
-  /** 考核通过次数与最好成绩 */
-  quizPasses?: number;
-  quizBest?: number;
 }
 
 /** 社团给的启动资金 */
@@ -134,14 +129,8 @@ export class Session {
   readonly claimedCommissions = new Set<string>();
   /** 已经领取的图鉴里程碑 id */
   readonly claimedCodex = new Set<string>();
-  /** 寻星挑战最好成绩 */
-  readonly starHops = new Map<string, { grade: string; score: number; seconds: number; date: string }>();
   /** 已经领取奖励的观测成就 id */
   readonly claimedAchievements = new Set<string>();
-  /** 观测员考核通过次数 */
-  quizPasses = 0;
-  /** 考核最好成绩（答对题数） */
-  quizBest = 0;
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
 
@@ -166,18 +155,7 @@ export class Session {
       for (const id of parsed.bounties ?? []) this.claimedBounties.add(id);
       for (const id of parsed.commissions ?? []) this.claimedCommissions.add(id);
       for (const id of parsed.codexRewards ?? []) this.claimedCodex.add(id);
-      for (const [id, record] of Object.entries(parsed.starHops ?? {})) {
-        if (!record) continue;
-        this.starHops.set(id, {
-          grade: String(record.grade),
-          score: Number(record.score) || 0,
-          seconds: Number(record.seconds) || 0,
-          date: String(record.date ?? ''),
-        });
-      }
       for (const id of parsed.achievements ?? []) this.claimedAchievements.add(id);
-      this.quizPasses = Math.max(0, Number(parsed.quizPasses) || 0);
-      this.quizBest = Math.max(0, Number(parsed.quizBest) || 0);
       if (Array.isArray(parsed.discovered)) {
         for (const id of parsed.discovered) this.discovered.add(id);
       } else {
@@ -225,10 +203,7 @@ export class Session {
       discovered: [...this.discovered],
       commissions: [...this.claimedCommissions],
       codexRewards: [...this.claimedCodex],
-      starHops: Object.fromEntries(this.starHops),
       achievements: [...this.claimedAchievements],
-      quizPasses: this.quizPasses,
-      quizBest: this.quizBest,
     };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -368,19 +343,6 @@ export class Session {
     return true;
   }
 
-  recordStarHop(
-    id: string,
-    result: { grade: string; score: number; seconds: number },
-  ): { best: boolean; previousScore: number } {
-    const previous = this.starHops.get(id);
-    const best = !previous || result.score > previous.score;
-    if (best) {
-      this.starHops.set(id, { ...result, date: new Date().toISOString() });
-      this.save();
-    }
-    return { best, previousScore: previous?.score ?? 0 };
-  }
-
   isAchievementClaimed(id: string): boolean {
     return this.claimedAchievements.has(id);
   }
@@ -390,16 +352,6 @@ export class Session {
     this.claimedAchievements.add(id);
     this.save();
     return true;
-  }
-
-  /** 记录一次考核成绩，返回最好成绩是否被刷新 */
-  recordQuiz(correct: number, total: number): { passed: boolean; newBest: boolean } {
-    const passed = correct >= Math.ceil(total * 0.8);
-    const newBest = correct > this.quizBest;
-    if (newBest) this.quizBest = correct;
-    if (passed) this.quizPasses += 1;
-    this.save();
-    return { passed, newBest };
   }
 
 

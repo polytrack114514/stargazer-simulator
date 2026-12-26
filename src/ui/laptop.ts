@@ -5,11 +5,9 @@ import { CODEX_MILESTONES, commissionsForDate } from '../game/commissions';
 import type { SkyEvent } from '../game/events';
 import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from '../game/locations';
 import { formatPlanTime, type NightPlan } from '../game/planning';
-import { STAR_HOP_CHALLENGES } from '../game/starhop';
 import { formatPassDuration, type IssPass } from '../game/issPasses';
 import { ACHIEVEMENTS, type AchievementStats } from '../game/achievements';
 import { formatCountdown, upcomingEvents } from '../game/countdown';
-import { drawQuizQuestions, type QuizQuestion } from '../game/quiz';
 import { blackMarbleTileUrl, type BlackMarbleSample } from '../game/blackMarble';
 import { TARGETS, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
 import { fetchNasaImage, nasaQueryFor, nasaSearchUrl } from '../game/nasaImages';
@@ -20,8 +18,6 @@ import { drawSketchCard, openDialog } from './panels';
 export type LaptopApp =
   | 'shop'
   | 'plan'
-  | 'challenges'
-  | 'exam'
   | 'achievements'
   | 'community'
   | 'locations'
@@ -62,14 +58,10 @@ export interface LaptopHandlers {
   getIssPasses(): IssPass[];
   /** 星图 / 计划里点选了某个目标 */
   onSelectTarget(id: string): void;
-  /** 接受寻星挑战 */
-  onStartChallenge(id: string): void;
   /** 成就进度 */
   getAchievementStats(): AchievementStats;
   /** 领取成就奖励，成功返回奖励金额 */
   onClaimAchievement(id: string): number | null;
-  /** 考核成绩结算，返回是否通过、是否新纪录与赏金 */
-  onQuizFinish(correct: number, total: number): { passed: boolean; newBest: boolean; reward: number };
   /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
   onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
@@ -77,24 +69,6 @@ export interface LaptopHandlers {
   onPublishMany(entries: LogEntry[]): PublishBatchResult | null;
   onClose(): void;
 }
-
-/** 目镜前端拧的星云滤镜 */
-export const NEBULA_FILTER = {
-  id: 'uhc',
-  name: 'UHC 星云滤镜',
-  price: 900,
-  description:
-    '压掉城市光与天光，只让氧 III 和氢 β 的谱线通过。星云和行星状星云的对比度明显提升，小镜子也能看出和不开滤镜的差别。',
-} as const;
-
-/** 更窄带的 OIII 滤镜 */
-export const OIII_FILTER = {
-  id: 'oiii',
-  name: 'OIII 窄带滤镜',
-  price: 1800,
-  description:
-    '只让双电离氧的 500.7 nm 谱线通过，星云对比度比 UHC 更高，但恒星会明显变暗，适合专门盯行星状星云和电离氢区。',
-} as const;
 
 /** 2× 巴洛镜 */
 export const BARLOW = {
@@ -114,7 +88,7 @@ export const GOTO_MODULE = {
     '装在赤道仪上的电动寻星组件：先在星图里选好目标，进目镜后按 T 自动转到目标位置，不用再手动一点点对。',
 } as const;
 
-export const ACCESSORIES = [NEBULA_FILTER, OIII_FILTER, BARLOW, GOTO_MODULE] as const;
+export const ACCESSORIES = [BARLOW, GOTO_MODULE] as const;
 
 const TIP_BASE: Record<string, number> = {
   星系: 340,
@@ -185,13 +159,6 @@ export class Laptop {
   private readonly dockButtons: HTMLButtonElement[] = [];
   private app: LaptopApp = 'shop';
   private open = false;
-  /** 考核进行中的题目与作答状态 */
-  private quizQuestions: QuizQuestion[] = [];
-  private quizIndex = 0;
-  private quizCorrect = 0;
-  private quizSelected: number | null = null;
-  private quizFinished = false;
-  private quizSummary: { passed: boolean; newBest: boolean; reward: number } | null = null;
 
   constructor(
     private readonly session: Session,
@@ -214,8 +181,6 @@ export class Laptop {
     const apps: Array<[LaptopApp, string]> = [
       ['shop', '商店'],
       ['plan', '观测计划'],
-      ['challenges', '寻星挑战'],
-      ['exam', '观测考核'],
       ['achievements', '成就'],
       ['community', '天文社区'],
       ['locations', '地点'],
@@ -267,8 +232,6 @@ export class Laptop {
     this.content.replaceChildren();
     if (this.app === 'shop') this.renderShop();
     else if (this.app === 'plan') this.renderPlan();
-    else if (this.app === 'challenges') this.renderChallenges();
-    else if (this.app === 'exam') this.renderExam();
     else if (this.app === 'achievements') this.renderAchievements();
     else if (this.app === 'community') this.renderCommunity();
     else if (this.app === 'locations') this.renderLocations();
@@ -376,146 +339,6 @@ export class Laptop {
       list.append(card);
     });
     this.content.append(list);
-  }
-
-  /** 寻星挑战列表 */
-  private renderChallenges(): void {
-    this.content.append(
-      el('h3', 'laptop-title', '寻星挑战'),
-      el(
-        'p',
-        'laptop-note',
-        '从一颗好找的亮星出发，只用寻星镜与手动微调跳到目标。进入目镜即开始计时，按用时与对中精度评 S/A/B/C 级；挑战中不能使用 GoTo。',
-      ),
-    );
-
-    const list = el('div', 'commission-list');
-    for (const challenge of STAR_HOP_CHALLENGES) {
-      const record = this.session.starHops.get(challenge.id);
-      const card = el('div', `commission${record ? ' done' : ''}`);
-      const head = el('div', 'commission-head');
-      head.append(
-        el('strong', undefined, challenge.title),
-        el('span', 'commission-reward', money(challenge.reward)),
-      );
-      const best = record
-        ? `最佳成绩：${record.grade} 级 · ${record.score} 分 · ${record.seconds.toFixed(0)} 秒`
-        : '尚未完成';
-      card.append(
-        head,
-        el('p', 'commission-detail', `${challenge.anchorHint} ${challenge.targetHint}`),
-        el('span', 'commission-state', best),
-      );
-      const start = el('button', 'chip', record ? '再次挑战' : '开始挑战');
-      start.type = 'button';
-      start.style.marginTop = '8px';
-      start.addEventListener('click', () => {
-        this.handlers.onStartChallenge(challenge.id);
-      });
-      card.append(start);
-      list.append(card);
-    }
-    this.content.append(list);
-  }
-
-  /** 观测员考核：随机抽 5 题，答对 4 题通过 */
-  private renderExam(): void {
-    this.content.append(
-      el('h3', 'laptop-title', '观测员考核'),
-      el(
-        'p',
-        'laptop-note',
-        '每次随机抽取 5 道题，答对 4 题及以上算通过。题目涵盖星等、倍率、视场、滤镜与真实天象机制，答错会给出解释。',
-      ),
-    );
-
-    if (this.quizQuestions.length === 0 || this.quizFinished) {
-      if (this.quizFinished && this.quizSummary) {
-        const { passed, newBest, reward } = this.quizSummary;
-        const card = el('div', 'status-card');
-        card.append(
-          el('strong', undefined, `本次成绩：${this.quizCorrect} / ${this.quizQuestions.length} 题`),
-          el('span', 'status-meta', passed ? `考核通过 · 赏金 ¥${reward}` : '未通过，再来一次会重新抽题'),
-          el('span', 'status-meta', newBest ? '刷新了个人最好成绩' : `个人最好：${this.session.quizBest} 题`),
-        );
-        this.content.append(card);
-      } else {
-        const card = el('div', 'status-card');
-        card.append(
-          el('strong', undefined, `已通过 ${this.session.quizPasses} 次考核`),
-          el('span', 'status-meta', `个人最好成绩：${this.session.quizBest} 题`),
-          el('span', 'status-meta', '通过考核能获得赏金，并计入「持证观测员」成就'),
-        );
-        this.content.append(card);
-      }
-      const start = el('button', 'chip buy', this.quizFinished ? '再考一次' : '开始考核');
-      start.type = 'button';
-      start.addEventListener('click', () => {
-        this.quizQuestions = drawQuizQuestions(5);
-        this.quizIndex = 0;
-        this.quizCorrect = 0;
-        this.quizSelected = null;
-        this.quizFinished = false;
-        this.quizSummary = null;
-        this.render();
-      });
-      this.content.append(start);
-      return;
-    }
-
-    const question = this.quizQuestions[this.quizIndex];
-    const card = el('div', 'commission');
-    const head = el('div', 'commission-head');
-    head.append(el('strong', undefined, `第 ${this.quizIndex + 1} / ${this.quizQuestions.length} 题`));
-    card.append(head, el('p', 'quiz-question', question.question));
-
-    const answers = el('div', 'chip-row quiz-options');
-    question.options.forEach((option, index) => {
-      const button = el('button', 'chip quiz-option', `${'ABCD'[index]} · ${option}`);
-      button.type = 'button';
-      if (this.quizSelected !== null) {
-        if (index === question.answer) button.classList.add('correct');
-        else if (index === this.quizSelected) button.classList.add('wrong');
-        button.disabled = true;
-      } else {
-        button.addEventListener('click', () => {
-          this.quizSelected = index;
-          if (index === question.answer) this.quizCorrect += 1;
-          this.render();
-        });
-      }
-      answers.append(button);
-    });
-    card.append(answers);
-
-    if (this.quizSelected !== null) {
-      const correct = this.quizSelected === question.answer;
-      card.append(
-        el('p', 'quiz-explain', `${correct ? '回答正确。' : '回答错误。'}${question.explanation}`),
-      );
-      const next = el(
-        'button',
-        'chip buy',
-        this.quizIndex + 1 >= this.quizQuestions.length ? '查看成绩' : '下一题',
-      );
-      next.type = 'button';
-      next.addEventListener('click', () => {
-        if (this.quizIndex + 1 >= this.quizQuestions.length) {
-          this.quizSummary = this.handlers.onQuizFinish(
-            this.quizCorrect,
-            this.quizQuestions.length,
-          );
-          this.quizFinished = true;
-        } else {
-          this.quizIndex += 1;
-          this.quizSelected = null;
-        }
-        this.render();
-      });
-      card.append(next);
-    }
-
-    this.content.append(card);
   }
 
   /** 观测成就列表：进度从存档里现算，完成后手动领取赏金 */
@@ -697,7 +520,7 @@ export class Laptop {
       el(
         'p',
         'laptop-note',
-        '滤镜拧在目镜前端，目镜里按 G 循环切换；巴洛镜按 B 开关；GoTo 在星图里选好目标后进目镜按 T 自动转过去。',
+        '巴洛镜按 B 开关；GoTo 在星图里选好目标后进目镜按 T 自动转过去。',
       ),
     );
 
@@ -712,25 +535,15 @@ export class Laptop {
 
       const specs = el('div', 'scope-specs');
       const rows: Array<[string, string]> =
-        item.id === 'uhc'
+        item.id === 'barlow'
           ? [
-              ['安装', '25 / 10 mm 目镜通用'],
-              ['效果', '星云对比度 +0.9 等'],
+              ['倍率', '有效焦距 ×2'],
+              ['代价', '视场减半'],
             ]
-          : item.id === 'oiii'
-            ? [
-                ['安装', '25 / 10 mm 目镜通用'],
-                ['效果', '星云对比度 +1.4 等'],
-              ]
-            : item.id === 'barlow'
-              ? [
-                  ['倍率', '有效焦距 ×2'],
-                  ['代价', '视场减半'],
-                ]
-              : [
-                  ['操作', '目镜里按 T'],
-                  ['前提', '先在星图选中目标'],
-                ];
+          : [
+              ['操作', '目镜里按 T'],
+              ['前提', '先在星图选中目标'],
+            ];
       for (const [key, value] of rows) {
         const row = el('div', 'scope-row');
         row.append(el('span', undefined, key), el('span', undefined, value));
@@ -743,11 +556,9 @@ export class Laptop {
 
       if (owned) {
         action.textContent =
-          item.id === 'uhc' || item.id === 'oiii'
-            ? '已拥有 · 目镜里按 G 使用'
-            : item.id === 'barlow'
-              ? '已拥有 · 目镜里按 B 开关'
-              : '已拥有 · 目镜里按 T 自动寻星';
+          item.id === 'barlow'
+            ? '已拥有 · 目镜里按 B 开关'
+            : '已拥有 · 目镜里按 T 自动寻星';
         action.disabled = true;
         action.classList.add('done');
       } else {
