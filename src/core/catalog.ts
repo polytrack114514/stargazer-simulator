@@ -44,12 +44,32 @@ export async function loadCatalog(url: string): Promise<Star[]> {
   return stars;
 }
 
+/** 色指数到目视颜色的关键点：蓝白 → 纯白 → 暖黄 → 橙红，中间线性过渡避免明显分段 */
+const COLOR_STOPS: ReadonlyArray<[number, [number, number, number]]> = [
+  [-0.4, [0.55, 0.66, 1.0]],
+  [-0.1, [0.66, 0.76, 1.0]],
+  [0.3, [0.82, 0.88, 1.0]],
+  [0.6, [0.96, 0.96, 1.0]],
+  [0.9, [1.0, 0.93, 0.82]],
+  [1.3, [1.0, 0.8, 0.6]],
+  [1.8, [1.0, 0.68, 0.42]],
+  [2.4, [1.0, 0.58, 0.32]],
+];
+
 /** B−V 色指数 → 近似目视颜色（0–1 线性 RGB）。 */
 export function colorFromBv(bv: number): [number, number, number] {
-  if (bv <= -0.2) return [0.58, 0.7, 1.0];
-  if (bv <= 0.3) return [0.7, 0.8, 1.0];
-  if (bv <= 0.6) return [0.95, 0.96, 1.0];
-  if (bv <= 0.9) return [1.0, 0.93, 0.82];
-  if (bv <= 1.3) return [1.0, 0.78, 0.56];
-  return [1.0, 0.66, 0.38];
+  if (bv <= COLOR_STOPS[0][0]) return [...COLOR_STOPS[0][1]];
+  for (let i = 1; i < COLOR_STOPS.length; i += 1) {
+    const [stop, color] = COLOR_STOPS[i];
+    if (bv <= stop) {
+      const [prevStop, prevColor] = COLOR_STOPS[i - 1];
+      const t = (bv - prevStop) / (stop - prevStop);
+      return [
+        prevColor[0] + (color[0] - prevColor[0]) * t,
+        prevColor[1] + (color[1] - prevColor[1]) * t,
+        prevColor[2] + (color[2] - prevColor[2]) * t,
+      ];
+    }
+  }
+  return [...COLOR_STOPS[COLOR_STOPS.length - 1][1]];
 }

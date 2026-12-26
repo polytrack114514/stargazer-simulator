@@ -8,6 +8,42 @@ const SKY_RADIUS = 100;
 const GALACTIC_POLE = { ra: 192.85948, dec: 27.12825 };
 const GALACTIC_CENTER = { ra: 266.405, dec: -28.936 };
 
+/** 银道坐标 → 赤道直角坐标（J2000 旋转矩阵），用于让暗星向银道面聚集 */
+const GALACTIC_TO_EQUATORIAL: ReadonlyArray<[number, number, number]> = [
+  [-0.0548755604, 0.4941094279, -0.867666149],
+  [-0.8734370902, -0.44482963, -0.1980763734],
+  [-0.4838350155, 0.7469822445, 0.4559837762],
+];
+
+function galacticToEquatorialVector(l: number, b: number): [number, number, number] {
+  const cosB = Math.cos(b);
+  const x = cosB * Math.cos(l);
+  const y = cosB * Math.sin(l);
+  const z = Math.sin(b);
+  return [
+    GALACTIC_TO_EQUATORIAL[0][0] * x + GALACTIC_TO_EQUATORIAL[0][1] * y + GALACTIC_TO_EQUATORIAL[0][2] * z,
+    GALACTIC_TO_EQUATORIAL[1][0] * x + GALACTIC_TO_EQUATORIAL[1][1] * y + GALACTIC_TO_EQUATORIAL[1][2] * z,
+    GALACTIC_TO_EQUATORIAL[2][0] * x + GALACTIC_TO_EQUATORIAL[2][1] * y + GALACTIC_TO_EQUATORIAL[2][2] * z,
+  ];
+}
+
+/** 真实的 HII 发射星云（银经、银纬、直径角、颜色、强度），长曝光时给银河添一点粉红色细节 */
+const EMISSION_NEBULAE: ReadonlyArray<{
+  l: number;
+  b: number;
+  sizeDeg: number;
+  color: number;
+  strength: number;
+}> = [
+  { l: 6.0, b: -1.2, sizeDeg: 4.2, color: 0xff7280, strength: 0.75 }, // 礁湖星云 M8
+  { l: 17.0, b: 0.8, sizeDeg: 3.2, color: 0xff8a7c, strength: 0.55 }, // 鹰状星云 M16
+  { l: 15.0, b: -0.7, sizeDeg: 3.0, color: 0xff7f74, strength: 0.6 }, // 欧米茄星云 M17
+  { l: 84.0, b: -0.5, sizeDeg: 5.2, color: 0xff6f86, strength: 0.6 }, // 北美洲星云 NGC 7000
+  { l: 78.0, b: 1.6, sizeDeg: 4.4, color: 0xff8088, strength: 0.4 }, // 天鹅座 γ 星云 IC 1318
+  { l: 160.0, b: -8.0, sizeDeg: 4.2, color: 0xff796f, strength: 0.45 }, // 加利福尼亚星云 NGC 1499
+  { l: 209.0, b: -19.0, sizeDeg: 13.0, color: 0xff6a70, strength: 0.42 }, // 猎户座巴纳德环
+];
+
 /**
  * 星点着色器。星点要小、要锐利，亮星只比暗星大一点点，
  * 用一层紧凑的核心加一圈很淡的光晕来表现，而不是一团糊。
@@ -29,14 +65,17 @@ const VERTEX_SHADER = /* glsl */ `
     float t = clamp((uLimitMagnitude - aMag) / 6.5, 0.0, 1.0);
     // 曲线压得比线性平，贴近极限星等的星也能看清，而不是一片黑
     float brightness = pow(t, 0.52);
-    // 极轻的闪烁，靠位置错开相位，像有薄薄一层大气在抖
-    float twinkle = 0.9 + 0.1 * sin(uTime * 1.3 + position.x * 0.7 + position.y * 1.1 + position.z * 0.9);
-
     // 整片星空作为一个刚体旋转，地平线以下按高度淡出，不再逐帧重算坐标
     vec4 world = modelMatrix * vec4(position, 1.0);
     float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
-    float horizonFade = smoothstep(-0.01, 0.05, altitude);
+    float horizonFade = smoothstep(-0.01, 0.09, altitude);
     vHorizon = 1.0 - smoothstep(0.0, 0.24, altitude);
+
+    // 天顶的星较稳定，靠近地平线时大气更厚、闪烁更明显
+    float lowAlt = 1.0 - smoothstep(0.0, 0.55, altitude);
+    float twinkleAmp = 0.025 + 0.14 * lowAlt;
+    float twinkle =
+      1.0 - twinkleAmp * (0.5 + 0.5 * sin(uTime * 1.3 + position.x * 0.7 + position.y * 1.1 + position.z * 0.9));
     vAlpha = brightness * twinkle * horizonFade;
     vColor = aColor;
 
@@ -66,7 +105,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     float spikes = (spikeH + spikeV) * pow(vAlpha, 2.5) * 0.6;
 
     // 靠近地平线的星被更厚的大气消光并偏红
-    vec3 tinted = mix(vColor, vec3(1.0, 0.62, 0.42), vHorizon * 0.45);
+    vec3 tinted = mix(vColor, vec3(1.0, 0.62, 0.42), vHorizon * 0.55);
     float alpha = clamp(core + halo * halo * 0.3 + spikes, 0.0, 1.0) * vAlpha * (1.0 - 0.18 * vHorizon);
     if (alpha < 0.004) discard;
 
@@ -280,10 +319,10 @@ function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
 
       const alpha = Math.max(0, Math.min(1, intensity)) * 0.7;
       const index = (y * width + x) * 4;
-      // 银心偏暖，外围偏冷，星点云的冷色压在上面
-      data[index] = 206 + 46 * core;
-      data[index + 1] = 214 + 24 * core;
-      data[index + 2] = 244 - 28 * core;
+      // 银心偏暖（奶油黄），外围偏冷（蓝白），星点云的冷色压在上面
+      data[index] = 198 + 58 * core;
+      data[index + 1] = 208 + 32 * core;
+      data[index + 2] = 246 - 42 * core;
       data[index + 3] = alpha * 255;
     }
   }
@@ -302,6 +341,27 @@ function makeDotTexture(): THREE.CanvasTexture {
     const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
     gradient.addColorStop(0.4, 'rgba(255, 255, 255, 0.55)');
+    gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** 发射星云的柔光贴图：白色中心，边缘透明，用 sprite 颜色染成粉红 */
+function makeEmissionTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    gradient.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    gradient.addColorStop(0.35, 'rgba(255, 255, 255, 0.45)');
+    gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.12)');
     gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, size, size);
@@ -363,9 +423,23 @@ export function buildMilkyWayPoints(count = 86_000): THREE.Points {
     const warm = Math.max(0, towardsCenter);
     const brightness =
       (0.16 + 0.84 * Math.pow(random(), 1.9)) * (0.55 + 0.45 * Math.min(1, cloudDensity));
-    colors[index] = (0.88 + 0.12 * warm) * brightness;
-    colors[index + 1] = (0.9 + 0.06 * warm) * brightness;
-    colors[index + 2] = (1.0 - 0.22 * warm) * brightness;
+    // 银心方向偏奶油黄，外臂偏蓝白，再掺入少量橙巨星和蓝白星
+    const tint = random();
+    let r = 0.84 + 0.16 * warm;
+    let g = 0.86 + 0.1 * warm;
+    let b = 1.0 - 0.28 * warm;
+    if (tint < 0.12) {
+      r = 1.0;
+      g = 0.86;
+      b = 0.68;
+    } else if (tint > 0.9) {
+      r = 0.76;
+      g = 0.86;
+      b = 1.0;
+    }
+    colors[index] = r * brightness;
+    colors[index + 1] = g * brightness;
+    colors[index + 2] = b * brightness;
 
     written += 1;
   }
@@ -434,9 +508,13 @@ function buildMilkyWayClouds(): THREE.Points {
     const warm = Math.max(0, towardsCenter);
     const brightness =
       (0.3 + 0.7 * Math.pow(random(), 1.5)) * (0.55 + 0.45 * Math.min(1, cloudDensity));
-    colors[index] = (0.9 + 0.1 * warm) * brightness;
-    colors[index + 1] = (0.92 + 0.04 * warm) * brightness;
-    colors[index + 2] = (1.0 - 0.2 * warm) * brightness;
+    const tint = random();
+    const r = tint < 0.1 ? 1.0 : 0.86 + 0.14 * warm;
+    const g = tint < 0.1 ? 0.84 : 0.88 + 0.08 * warm;
+    const b = tint < 0.1 ? 0.66 : 1.0 - 0.24 * warm;
+    colors[index] = r * brightness;
+    colors[index + 1] = g * brightness;
+    colors[index + 2] = b * brightness;
     written += 1;
   }
 
@@ -510,16 +588,31 @@ function buildFaintStars(count = 380_000): THREE.Points {
   };
 
   for (let i = 0; i < count; i += 1) {
-    // 天球上均匀分布
-    const ra = random() * Math.PI * 2;
-    const sinDec = random() * 2 - 1;
-    const dec = Math.asin(sinDec);
-    const cosDec = Math.cos(dec);
-
     const radius = SKY_RADIUS - 1;
-    positions[i * 3] = cosDec * Math.cos(ra) * radius;
-    positions[i * 3 + 1] = cosDec * Math.sin(ra) * radius;
-    positions[i * 3 + 2] = sinDec * radius;
+    let x: number;
+    let y: number;
+    let z: number;
+    if (random() < 0.55) {
+      // 一半多的暗星向银道面聚集，模拟银河里密集的星云背景
+      const l = random() * Math.PI * 2;
+      const towardsCenter = Math.max(0, Math.cos(l));
+      const b =
+        (random() + random() + random() - 1.5) *
+        (0.085 + 0.09 * random() + 0.06 * towardsCenter);
+      [x, y, z] = galacticToEquatorialVector(l, b);
+    } else {
+      // 其余在天球上均匀分布
+      const ra = random() * Math.PI * 2;
+      const sinDec = random() * 2 - 1;
+      const dec = Math.asin(sinDec);
+      const cosDec = Math.cos(dec);
+      x = cosDec * Math.cos(ra);
+      y = cosDec * Math.sin(ra);
+      z = sinDec;
+    }
+    positions[i * 3] = x * radius;
+    positions[i * 3 + 1] = y * radius;
+    positions[i * 3 + 2] = z * radius;
 
     // 11.8–15.4 等，近似均匀铺开，口径越大露出来的越多
     magnitudes[i] = 11.8 + random() * 3.6;
@@ -568,7 +661,7 @@ function buildFaintStars(count = 380_000): THREE.Points {
 }
 
 export interface SkyRendererOptions {
-  /** 手机等低性能设备：减少星点数量、降低贴图与网格精度 */
+  /** 手机等低性能设备：减少星点数量 */
   lowPower?: boolean;
 }
 
@@ -587,6 +680,7 @@ export class SkyRenderer {
   private readonly milkyWayPoints: THREE.Points;
   private readonly milkyWayClouds: THREE.Points;
   private readonly milkyWayGlow: THREE.Mesh;
+  private readonly emissionSprites: Array<{ sprite: THREE.Sprite; strength: number }> = [];
 
   private readonly faintStars = new THREE.Group();
   private readonly faintPoints: THREE.Points;
@@ -722,6 +816,32 @@ export class SkyRenderer {
     this.milkyWay.add(this.milkyWayGlow, this.milkyWayPoints, this.milkyWayClouds);
     this.group.add(this.milkyWay);
 
+    // 真实发射星云的粉红色光斑，长曝光和目镜里更明显
+    const emissionTexture = makeEmissionTexture();
+    for (const nebula of EMISSION_NEBULAE) {
+      const material = new THREE.SpriteMaterial({
+        map: emissionTexture,
+        color: nebula.color,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sprite = new THREE.Sprite(material);
+      const l = nebula.l * DEG;
+      const b = nebula.b * DEG;
+      const radius = 95.5;
+      sprite.position.set(
+        Math.cos(b) * Math.cos(l) * radius,
+        Math.cos(b) * Math.sin(l) * radius,
+        Math.sin(b) * radius,
+      );
+      sprite.scale.setScalar(radius * nebula.sizeDeg * DEG);
+      sprite.renderOrder = -79;
+      this.milkyWay.add(sprite);
+      this.emissionSprites.push({ sprite, strength: nebula.strength });
+    }
+
     // 程序生成的暗星层（低性能设备大幅减量）
     this.faintPoints = buildFaintStars(this.lowPower ? 50_000 : 380_000);
     this.faintMaterial = this.faintPoints.material as THREE.ShaderMaterial;
@@ -779,6 +899,11 @@ export class SkyRenderer {
     (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75 * dim;
     (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
     (this.milkyWayClouds.material as THREE.PointsMaterial).opacity = value * 0.62 * dim;
+    // 肉眼几乎看不出颜色，长时间曝光后粉红色星云逐渐显现
+    const emission = Math.max(0, (value - 0.86) * 3.5);
+    for (const item of this.emissionSprites) {
+      (item.sprite.material as THREE.SpriteMaterial).opacity = dim * emission * item.strength;
+    }
   }
 
   /** 整片星空跟着天球一起转：只更新一次旋转矩阵，不再逐颗重算。 */
