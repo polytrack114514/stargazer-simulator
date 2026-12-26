@@ -29,6 +29,8 @@ export interface LogEntry {
   grade?: string;
   /** 记录时遇到的天象名称，例如"双子座流星雨极大" */
   event?: string;
+  /** 对应相册里的真实成片 id */
+  photoId?: string;
 }
 
 export interface Mission {
@@ -212,6 +214,8 @@ interface SavedState {
   codexRewards?: string[];
   /** 已经领取的观测成就 id */
   achievements?: string[];
+  /** 已经领过奖励的观测计划日期（YYYY-MM-DD） */
+  plans?: string[];
   /** 最近一次保存的时间戳（毫秒），用于存档槽位列表 */
   updatedAt?: number;
 }
@@ -246,6 +250,8 @@ export class Session {
   readonly claimedCodex = new Set<string>();
   /** 已经领取奖励的观测成就 id */
   readonly claimedAchievements = new Set<string>();
+  /** 已经领过奖励的观测计划日期 */
+  readonly claimedPlans = new Set<string>();
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
   /** 累计观测记录条数，日志被裁剪后仍然保留 */
@@ -300,6 +306,7 @@ export class Session {
     for (const id of ids(parsed.commissions)) this.claimedCommissions.add(id);
     for (const id of ids(parsed.codexRewards)) this.claimedCodex.add(id);
     for (const id of ids(parsed.achievements)) this.claimedAchievements.add(id);
+    for (const id of ids(parsed.plans)) this.claimedPlans.add(id);
     if (Array.isArray(parsed.discovered)) {
       for (const id of ids(parsed.discovered)) this.discovered.add(id);
     } else {
@@ -349,6 +356,7 @@ export class Session {
       commissions: [...this.claimedCommissions],
       codexRewards: [...this.claimedCodex],
       achievements: [...this.claimedAchievements],
+      plans: [...this.claimedPlans],
       updatedAt: Date.now(),
     };
     try {
@@ -498,6 +506,19 @@ export class Session {
     if (this.claimedAchievements.has(id)) return false;
     this.claimedAchievements.add(id);
     this.save();
+    return true;
+  }
+
+  /** 今晚计划是否已经领过奖励（dateKey 形如 2026-12-26） */
+  isPlanRewarded(dateKey: string): boolean {
+    return this.claimedPlans.has(dateKey);
+  }
+
+  /** 领取今晚计划奖励；同一天只能领一次 */
+  rewardPlan(dateKey: string, amount: number): boolean {
+    if (this.claimedPlans.has(dateKey)) return false;
+    this.claimedPlans.add(dateKey);
+    this.addMoney(amount);
     return true;
   }
 

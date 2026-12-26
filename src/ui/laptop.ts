@@ -21,7 +21,15 @@ import {
   readSaveSlot,
   storeCurrentSlot,
 } from '../game/session';
-import { drawSketchCard, openDialog } from './panels';
+import { closeDialog, drawSketchCard, openDialog } from './panels';
+import {
+  deleteAlbumPhoto,
+  downloadBlob,
+  downloadDataUrl,
+  exportTimelapse,
+  listAlbumPhotos,
+  type AlbumPhoto,
+} from '../game/album';
 
 export type LaptopApp =
   | 'shop'
@@ -32,6 +40,7 @@ export type LaptopApp =
   | 'commissions'
   | 'codex'
   | 'review'
+  | 'album'
   | 'saves';
 
 export interface PublishResult {
@@ -192,6 +201,7 @@ export class Laptop {
       ['shop', '商店'],
       ['plan', '观测计划'],
       ['review', '今晚回顾'],
+      ['album', '相册'],
       ['achievements', '成就'],
       ['community', '天文社区'],
       ['locations', '地点'],
@@ -245,6 +255,7 @@ export class Laptop {
     if (this.app === 'shop') this.renderShop();
     else if (this.app === 'plan') this.renderPlan();
     else if (this.app === 'review') this.renderReview();
+    else if (this.app === 'album') this.renderAlbum();
     else if (this.app === 'achievements') this.renderAchievements();
     else if (this.app === 'community') this.renderCommunity();
     else if (this.app === 'locations') this.renderLocations();
@@ -256,6 +267,14 @@ export class Laptop {
   /** 今晚观测计划：未来 12 小时内适合观测的目标与真实 ISS 过境 */
   private renderPlan(): void {
     const plan = this.handlers.getTonightPlan();
+    const now = this.handlers.getTime();
+    const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const recordedToday = new Map<string, string>();
+    for (const entry of this.session.entries) {
+      const date = new Date(entry.isoTime);
+      const entryKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      if (entryKey === dayKey) recordedToday.set(entry.targetId, entry.isoTime);
+    }
     this.content.append(
       el('h3', 'laptop-title', '今晚观测计划'),
       el(
@@ -317,6 +336,43 @@ export class Laptop {
       );
     }
     summary.append(countdownCard);
+
+    if (plan.items.length > 0) {
+      const top = plan.items[0];
+      const recommendCard = el('div', 'status-card');
+      recommendCard.append(
+        el('strong', undefined, `此刻最值得看：${top.name}`),
+        el(
+          'span',
+          'status-meta',
+          `${top.kind} · 最高 ${top.maxAltitude.toFixed(0)}° · 最佳 ${formatPlanTime(top.bestTime)} 在${top.direction}方 · ${top.note}`,
+        ),
+      );
+      summary.append(recommendCard);
+
+      const doneCount = plan.items.filter((item) => recordedToday.has(item.targetId)).length;
+      const progressCard = el('div', 'status-card');
+      progressCard.append(
+        el('strong', undefined, `今晚计划进度 ${doneCount} / ${plan.items.length}`),
+        el('span', 'status-meta', '目标被写进观测日志后会自动打勾，全部完成可以领一次奖励。'),
+      );
+      if (doneCount === plan.items.length) {
+        if (this.session.isPlanRewarded(dayKey)) {
+          progressCard.append(el('span', 'commission-state', '✓ 今晚的计划奖励已经领过'));
+        } else {
+          const claim = el('button', 'chip', '领取计划奖励 +150');
+          claim.type = 'button';
+          claim.addEventListener('click', () => {
+            if (!this.session.rewardPlan(dayKey, 150)) return;
+            this.render();
+          });
+          const row = el('div', 'save-actions');
+          row.append(claim);
+          progressCard.append(row);
+        }
+      }
+      summary.append(progressCard);
+    }
     this.content.append(summary);
 
     if (plan.items.length === 0) {
@@ -326,10 +382,11 @@ export class Laptop {
 
     const list = el('div', 'commission-list');
     plan.items.forEach((item, index) => {
-      const card = el('div', 'commission');
+      const recordedAt = recordedToday.get(item.targetId);
+      const card = el('div', `commission${recordedAt ? ' done' : ''}`);
       const head = el('div', 'commission-head');
       head.append(
-        el('strong', undefined, `${index + 1}. ${item.name}`),
+        el('strong', undefined, `${recordedAt ? '✓ ' : ''}${index + 1}. ${item.name}`),
         el('span', 'commission-reward', `最高 ${item.maxAltitude.toFixed(0)}°`),
       );
       const windowText =
@@ -343,7 +400,13 @@ export class Laptop {
           'commission-detail',
           `${item.kind} · 星等 ${item.magnitude.toFixed(1)} · 最佳 ${formatPlanTime(item.bestTime)} 在${item.direction}方 · ${windowText}`,
         ),
-        el('span', 'commission-state', item.note),
+        el(
+          'span',
+          'commission-state',
+          recordedAt
+            ? `已记录 ${formatPlanTime(new Date(recordedAt))} · ${item.note}`
+            : item.note,
+        ),
       );
       card.style.cursor = 'pointer';
       card.title = '点击在星图中选中该目标';
@@ -439,6 +502,121 @@ export class Laptop {
       list.append(row);
     });
     this.content.append(list);
+  }
+
+  /** 观测相册：真实成片网格、下载、删除与延时回放导出 */
+  private renderAlbum(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '观测相册'),
+      el(
+        'p',
+        'laptop-note',
+        '每次快门结束都会把取景画面存成一张真实照片；多帧堆栈会与上一帧融合，噪点更低。',
+      ),
+    );
+
+    const toolbar = el('div', 'save-actions');
+    const timelapseButton = el('button', 'chip', '导出延时回放');
+    timelapseButton.type = 'button';
+    timelapseButton.disabled = true;
+    const status = el('span', 'status-meta', '');
+    toolbar.append(timelapseButton, status);
+    this.content.append(toolbar);
+
+    const grid = el('div', 'album-grid');
+    this.content.append(grid);
+
+    let photos: AlbumPhoto[] = [];
+    const refresh = (): void => {
+      void listAlbumPhotos().then((loaded) => {
+        photos = loaded;
+        grid.replaceChildren();
+        if (photos.length === 0) {
+          grid.append(el('p', 'laptop-note', '还没有照片，去场地里找一台相机，按空格开始第一次曝光。'));
+          timelapseButton.disabled = true;
+          return;
+        }
+        timelapseButton.disabled = photos.length < 2;
+        for (const photo of photos) grid.append(this.albumCard(photo, refresh));
+      });
+    };
+
+    timelapseButton.addEventListener('click', () => {
+      if (photos.length < 2) return;
+      timelapseButton.disabled = true;
+      status.textContent = '正在合成延时回放…';
+      // 超过 12 张时取最近的 12 张，按拍摄时间正序合成
+      void exportTimelapse(photos.slice(0, 12).reverse()).then((blob) => {
+        timelapseButton.disabled = photos.length < 2;
+        if (!blob) {
+          status.textContent = '这个浏览器不支持导出视频';
+          return;
+        }
+        status.textContent = '已导出延时回放';
+        downloadBlob(blob, `stargazer-night-${Date.now()}.webm`);
+      });
+    });
+
+    refresh();
+  }
+
+  /** 相册里单张照片的卡片，点击查看大图 */
+  private albumCard(photo: AlbumPhoto, onChange: () => void): HTMLElement {
+    const card = el('figure', 'album-card');
+    const image = document.createElement('img');
+    image.src = photo.dataUrl;
+    image.alt = photo.targetName;
+    image.loading = 'lazy';
+    image.addEventListener('click', () => this.openAlbumPhoto(photo, onChange));
+    const caption = el('figcaption', 'album-meta');
+    const time = new Date(photo.createdAt);
+    const clock = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
+    caption.append(
+      el('strong', undefined, photo.targetName),
+      el(
+        'span',
+        'status-meta',
+        `${clock} · ${photo.lensMm} mm · ${photo.seconds} s · ${photo.frames} 帧`,
+      ),
+      el('span', 'album-grade', photo.grade),
+    );
+    card.append(image, caption);
+    return card;
+  }
+
+  /** 大图查看：下载或删除 */
+  private openAlbumPhoto(photo: AlbumPhoto, onChange: () => void): void {
+    openDialog(`照片 · ${photo.targetName}`, (body) => {
+      const image = document.createElement('img');
+      image.src = photo.dataUrl;
+      image.alt = photo.targetName;
+      image.className = 'album-detail-image';
+      body.append(image);
+      body.append(
+        el(
+          'p',
+          'laptop-note',
+          `${photo.site} · ${photo.lensMm} mm · ISO 1600 · ${photo.seconds} s × ${photo.frames} 帧${photo.event ? ` · ${photo.event}` : ''}`,
+        ),
+      );
+      const row = el('div', 'save-actions');
+      const download = el('button', 'chip', '下载照片');
+      download.type = 'button';
+      download.addEventListener('click', () =>
+        downloadDataUrl(photo.dataUrl, `stargazer-${photo.id}.jpg`),
+      );
+      const remove = el('button', 'chip danger', '删除');
+      remove.type = 'button';
+      remove.addEventListener('click', () => {
+        if (!window.confirm('删除这张照片？')) return;
+        void deleteAlbumPhoto(photo.id).then(() => {
+          closeDialog();
+          onChange();
+        });
+      });
+      row.append(download, remove);
+      body.append(row);
+    });
   }
 
   /** 存档槽位：载入会重新载入页面，导出 / 导入用于备份和换设备 */
