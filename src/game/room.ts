@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { Obstacle } from './player';
-import { loadSpacecraftModel } from './spacecraft';
 
 export interface RoomBounds {
   minX: number;
@@ -228,80 +227,6 @@ export function buildRoom(): Room {
   desk.add(bookPages);
   group.add(desk);
 
-  // NASA 3D Resources 航天器模型：固定陈列，各自在展示台上缓慢旋转
-  const displays: Array<{ group: THREE.Group; spin: number; loaded: boolean }> = [];
-  const obstacles: Obstacle[] = [];
-
-  /** 圆柱展示台 + 一盏冷色射灯 */
-  const addPedestal = (x: number, z: number, topY: number): void => {
-    const stand = new THREE.Group();
-    stand.position.set(x, 0, z);
-    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, topY - 0.05, 20), STEEL);
-    column.position.y = (topY - 0.05) / 2;
-    stand.add(column);
-    const topPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.05, 20), WOOD);
-    topPlate.position.y = topY - 0.025;
-    stand.add(topPlate);
-    const spot = new THREE.PointLight(0xbcd4ff, 1.7, 2.6, 2);
-    spot.position.set(-0.15, topY + 0.5, -0.25);
-    stand.add(spot);
-    group.add(stand);
-  };
-
-  const addDisplay = (
-    url: string,
-    x: number,
-    y: number,
-    z: number,
-    size: number,
-    options: { pedestal?: number; spin?: number; tiltX?: number; tiltZ?: number; obstacleRadius?: number } = {},
-  ): void => {
-    if (options.pedestal) addPedestal(x, z, options.pedestal);
-    const holder = new THREE.Group();
-    holder.position.set(x, y, z);
-    holder.rotation.set(options.tiltX ?? 0, 0, options.tiltZ ?? 0);
-    group.add(holder);
-    const entry = { group: holder, spin: options.spin ?? 0.28, loaded: false };
-    displays.push(entry);
-    loadSpacecraftModel(url, size, (model) => {
-      holder.add(model);
-      entry.loaded = true;
-    });
-    if (options.obstacleRadius) obstacles.push({ x, z, radius: options.obstacleRadius });
-  };
-
-  // 哈勃（右墙展示台）
-  addDisplay('./data/hubble.glb', 2.95, 1.3, 1.45, 0.56, {
-    pedestal: 0.95,
-    tiltZ: 0.18,
-    obstacleRadius: 0.3,
-  });
-  // 韦布空间望远镜（右后角）
-  addDisplay('./data/jwst.glb', 2.95, 1.34, 2.9, 0.62, {
-    pedestal: 0.95,
-    spin: 0.22,
-    tiltZ: 0.12,
-    obstacleRadius: 0.3,
-  });
-  // 阿波罗登月舱（左后角）
-  addDisplay('./data/apollo_lm.glb', -2.9, 1.28, 2.9, 0.55, {
-    pedestal: 0.95,
-    spin: 0.18,
-    tiltZ: -0.1,
-    obstacleRadius: 0.3,
-  });
-  // 月球侦察轨道器（后墙中央）
-  addDisplay('./data/lro.glb', 0, 1.26, 3.2, 0.5, {
-    pedestal: 0.95,
-    spin: 0.24,
-    tiltX: 0.16,
-    obstacleRadius: 0.34,
-  });
-  // 左墙货架顶层的小摆件：旅行者、帕克、钱德拉
-  addDisplay('./data/voyager.glb', -3.28, 2.5, 0.25, 0.34, { spin: 0.32 });
-  addDisplay('./data/parker.glb', -3.28, 2.48, 0.8, 0.32, { spin: 0.36 });
-  addDisplay('./data/chandra.glb', -3.28, 2.5, 1.35, 0.36, { spin: 0.3 });
-
   const ambient = new THREE.AmbientLight(0xffdcb0, 0.55);
   group.add(ambient);
   const lamp = new THREE.PointLight(0xffc27a, 14, 14, 2);
@@ -319,7 +244,6 @@ export function buildRoom(): Room {
     obstacles: [
       { x: 0, z: 0.1, radius: 0.82 },
       { x: 1.8, z: 2.95, radius: 0.42 },
-      ...obstacles,
     ],
     bounds: { minX: -3.1, maxX: 3.1, minZ: -3.1, maxZ: 3.1 },
     isCaseOpen: () => lidAngle < -1,
@@ -330,9 +254,6 @@ export function buildRoom(): Room {
       lamp.intensity = 13 + Math.sin(elapsed * 3.1) * 0.35;
       lidAngle += (lidTarget - lidAngle) * Math.min(1, dt * 5);
       lidPivot.rotation.x = lidAngle;
-      for (const display of displays) {
-        if (display.loaded) display.group.rotation.y += dt * display.spin;
-      }
     },
   };
 }
