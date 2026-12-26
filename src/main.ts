@@ -75,6 +75,11 @@ const resumeButton = must<HTMLButtonElement>('resume');
 const startSubEl = must<HTMLParagraphElement>('start-sub');
 const promptEl = must<HTMLDivElement>('prompt');
 const promptText = must<HTMLSpanElement>('prompt-text');
+const guideEl = must<HTMLDivElement>('guide');
+const guideStepEl = must<HTMLSpanElement>('guide-step');
+const guideTitleEl = must<HTMLElement>('guide-title');
+const guideTextEl = must<HTMLParagraphElement>('guide-text');
+const guideCloseButton = must<HTMLButtonElement>('guide-close');
 const toastEl = must<HTMLDivElement>('toast');
 const missionText = must<HTMLSpanElement>('mission-text');
 const walletValue = must<HTMLSpanElement>('wallet-value');
@@ -337,15 +342,20 @@ let skyInfoTimer = 0;
 /** 实时天气预报（Open-Meteo），拉取失败时回退到离线模拟 */
 let liveForecast: WeatherForecast | null = null;
 let liveWeatherRequestId = 0;
+/** 上一次天气请求还没回来时不再叠加新请求 */
+let liveWeatherPending = false;
 let weatherRefreshTimer = 600;
 /** NASA GIBS VIIRS Black Marble 夜光采样 */
 let blackMarble: BlackMarbleSample | null = null;
 let blackMarbleRequestId = 0;
+let blackMarbleRefreshTimer = 6 * 3600;
 
 /** 真实 ISS 过境预报 */
 let issPasses: IssPass[] = [];
 let issPassStartedAt = 0;
 let issForecastRequestId = 0;
+/** 过境预报按 48 小时窗口滚动更新，避免长时间游玩后窗口气用完 */
+let issRefreshTimer = 1800;
 
 /** 正在叠加的照片（多帧堆栈） */
 let photoStack: { entryId: string; frames: number; lensIndex: number; grade: string } | null = null;
@@ -566,15 +576,22 @@ async function refreshLiveWeather(force = false): Promise<void> {
   ) {
     return;
   }
+  if (liveWeatherPending) return;
+  liveWeatherPending = true;
   const requestId = ++liveWeatherRequestId;
-  const forecast = await fetchLiveWeather(location);
-  if (requestId !== liveWeatherRequestId) return;
-  if (forecast) liveForecast = forecast;
-  if (location === currentLocation) {
-    refreshSkyInfo();
-    applySkyLimit();
-    updateDeepSkyContrast();
-    sky?.setMilkyWayOpacity(milkyWayOpacity());
+  try {
+    // 弱网时最多等 8 秒，避免请求一直挂着
+    const forecast = await fetchLiveWeather(location, AbortSignal.timeout(8000));
+    if (requestId !== liveWeatherRequestId) return;
+    if (forecast) liveForecast = forecast;
+    if (location === currentLocation) {
+      refreshSkyInfo();
+      applySkyLimit();
+      updateDeepSkyContrast();
+      sky?.setMilkyWayOpacity(milkyWayOpacity());
+    }
+  } finally {
+    liveWeatherPending = false;
   }
 }
 
@@ -668,7 +685,7 @@ function achievementStats(): AchievementStats {
     if (entry.site) sites.add(entry.site);
   }
   return {
-    observations: session.entries.length,
+    observations: session.totalObservations,
     galaxies: kinds.galaxy ?? 0,
     nebulae: (kinds.nebula ?? 0) + (kinds.planetary ?? 0),
     clusters: kinds.cluster ?? 0,
@@ -678,7 +695,8 @@ function achievementStats(): AchievementStats {
     goodPhotos,
     published: session.published.size,
     commissions: session.claimedCommissions.size,
-    bounties: session.claimedBounties.size,
+    // 每日一图也记在同一个集合里，统计悬赏时要排除掉
+    bounties: [...session.claimedBounties].filter((id) => !id.startsWith('daily-')).length,
     locations: sites.size,
     meteors,
     fireballs,
@@ -900,7 +918,9 @@ const laptop = new Laptop(session, {
     );
   },
   getIssPasses(): IssPass[] {
-    return issPasses;
+    // 只展示还没结束的过境，避免预报窗口内的历史记录被当成未来
+    const now = Date.now();
+    return issPasses.filter((pass) => pass.end >= now);
   },
   onSelectTarget(id: string): void {
     selectedTargetId = id;
@@ -2125,6 +2145,108 @@ function updateStartOverlay(): void {
   resumeButton.textContent = hasEntered ? '继续观测' : '进入观测点';
 }
 
+/* ---------------------------------------------------------------- 新手引导 */
+
+let guideDismissed = false;
+let lastGuideId = '';
+
+guideCloseButton.addEventListener('click', () => {
+  guideDismissed = true;
+  guideEl.hidden = true;
+});
+
+/** 按当前进度给出下一步该做什么；入门任务全部完成后不再提示 */
+function currentGuideStep(): { id: string; title: string; text: string; index: number } | null {
+  if (!hasEntered) return null;
+  if (MISSIONS.every((mission) => session.isComplete(mission.id))) return null;
+  const newPlayer = session.totalObservations === 0;
+  if (sceneMode === 'room') {
+    // 老玩家回到屋里时不再重复开箱 / 出门的提示
+    if (!newPlayer) return null;
+    if (!roomState.opened) {
+      return {
+        id: 'room-case',
+        index: 1,
+        title: '打开社团的铝箱',
+        text: '走近木地板上的铝箱，按 E 看看社团给你留了什么。',
+      };
+    }
+    return {
+      id: 'room-exit',
+      index: 2,
+      title: '推门去野外观测点',
+      text: '走到门口按 E 出去；观测点的小屋里有公告板和观测日志。',
+    };
+  }
+  if (rigs.length === 0) {
+    if (!fieldCase.visible) {
+      return {
+        id: 'case-place',
+        index: 2,
+        title: '先把铝箱放下',
+        text: '按 3 把铝箱摆在脚边，再走过去取望远镜。',
+      };
+    }
+    return {
+      id: 'case-open',
+      index: 3,
+      title: '取出一台望远镜',
+      text: '走近铝箱按 E，先把三脚架立起来。',
+    };
+  }
+  if (rigs.some((rig) => rig.state === 'placed' && !rig.assembling)) {
+    return {
+      id: 'assemble',
+      index: 4,
+      title: '让望远镜自动装配',
+      text: '走近三脚架按 E，赤道仪、配重、镜筒和目镜会依次装好。',
+    };
+  }
+  if (session.totalObservations === 0) {
+    return {
+      id: 'first-record',
+      index: 5,
+      title: '记录第一个目标',
+      text: '走近装好的望远镜按 E 进目镜，用 F 切寻星镜找目标，对准后按 R 记录。',
+    };
+  }
+  if (!session.isComplete('photo')) {
+    return {
+      id: 'first-photo',
+      index: 6,
+      title: '拍一张星空照片',
+      text: '场地里有架好的相机，走近按 E 取景；1–4 换镜头，空格开始长曝光。',
+    };
+  }
+  return null;
+}
+
+function updateGuide(): void {
+  if (
+    guideDismissed ||
+    !isLocked() ||
+    isDialogOpen() ||
+    laptop.isOpen() ||
+    mode !== 'walk'
+  ) {
+    if (!guideEl.hidden) guideEl.hidden = true;
+    lastGuideId = '';
+    return;
+  }
+  const step = currentGuideStep();
+  if (!step) {
+    if (!guideEl.hidden) guideEl.hidden = true;
+    lastGuideId = '';
+    return;
+  }
+  if (step.id === lastGuideId && !guideEl.hidden) return;
+  lastGuideId = step.id;
+  guideStepEl.textContent = `新手引导 ${step.index} / 6`;
+  guideTitleEl.textContent = step.title;
+  guideTextEl.textContent = step.text;
+  guideEl.hidden = false;
+}
+
 function openLaptop(): void {
   if (mode !== 'walk' || binocularOn) return;
   laptop.openWith('shop');
@@ -2263,6 +2385,8 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'Digit1' && laptop.isOpen()) closeLaptop();
     return;
   }
+  // 未进入观测（指针锁丢失 / 触屏未激活）时屏蔽所有快捷键，避免误触
+  if (!isLocked()) return;
 
   keys.add(event.code);
 
@@ -2440,6 +2564,15 @@ function syncTouchUi(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-touch="barlow"]').forEach((button) => {
     button.classList.toggle('active', barlowOn);
   });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="light"]').forEach((button) => {
+    button.classList.toggle('active', flashlightOn);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="binocular"]').forEach((button) => {
+    button.classList.toggle('active', binocularOn);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="case"]').forEach((button) => {
+    button.classList.toggle('active', fieldCase.visible);
+  });
 }
 
 canvas.addEventListener('click', () => {
@@ -2566,8 +2699,20 @@ function animate(): void {
     void refreshLiveWeather(true);
   }
 
-  // 时间按真实速度推进，观测点始终显示当前时刻
-  state.time = new Date(state.time.getTime() + dt * 1000);
+  // 48 小时预报窗口滚动更新；夜光采样每 6 小时刷新一次
+  issRefreshTimer -= dt;
+  if (issRefreshTimer <= 0) {
+    issRefreshTimer = 1800;
+    void refreshIssForecast();
+  }
+  blackMarbleRefreshTimer -= dt;
+  if (blackMarbleRefreshTimer <= 0) {
+    blackMarbleRefreshTimer = 6 * 3600;
+    void refreshBlackMarble();
+  }
+
+  // 直接对齐系统时间：低帧率或标签页切走后也能保持真实时刻，与 ISS / 天气一致
+  state.time = new Date();
 
   const jd = toJulianDate(state.time);
   if (sceneMode === 'field') {
@@ -2743,9 +2888,24 @@ function animate(): void {
     if (celestial) celestial.position.set(anchorX, camera.position.y, anchorZ);
   }
 
+  updateGuide();
+  // 月球在 layer 1 单独渲染一次：它的平行光只照亮月面，
+  // 不会把地面、望远镜和小屋一起点亮（three.js 的光源无法按物体过滤）
+  camera.layers.set(0);
   renderer.render(scene, camera);
+  if (moon && moon.group.visible) {
+    const background = scene.background;
+    scene.background = null;
+    camera.layers.set(1);
+    renderer.autoClear = false;
+    renderer.render(scene, camera);
+    renderer.autoClear = true;
+    scene.background = background;
+  }
+  camera.layers.set(0);
+  camera.layers.enable(1);
 
-  const touchKey = `${mode}|${photo.state}|${photo.lens}|${barlowOn}|${finderMode}|${binocularOn}`;
+  const touchKey = `${mode}|${photo.state}|${photo.lens}|${barlowOn}|${finderMode}|${binocularOn}|${flashlightOn}|${fieldCase.visible}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();

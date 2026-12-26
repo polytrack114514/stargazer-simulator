@@ -32,6 +32,18 @@ export interface SolarEclipse {
 }
 
 export const LUNAR_ECLIPSES: readonly LunarEclipse[] = [
+  {"date": "2021-05-26", "type": "Total", "magnitude": 1.009, "duration": "03h07m 00h15m", "visibility": "e Asia, Australia, Pacific, Americas"},
+  {"date": "2021-11-19", "type": "Partial", "magnitude": 0.974, "duration": "03h28m", "visibility": "Americas, n Europe, e Asia, Australia, Pacific"},
+  {"date": "2022-05-16", "type": "Total", "magnitude": 1.414, "duration": "03h27m 01h25m", "visibility": "Americas, Europe, Africa"},
+  {"date": "2022-11-08", "type": "Total", "magnitude": 1.359, "duration": "03h40m 01h25m", "visibility": "Asia, Australia, Pacific, Americas"},
+  {"date": "2023-05-05", "type": "Penumbral", "magnitude": -0.046, "duration": null, "visibility": "Africa, Asia, Australia"},
+  {"date": "2023-10-28", "type": "Partial", "magnitude": 0.122, "duration": "01h17m", "visibility": "e Americas, Europe, Africa, Asia, Australia"},
+  {"date": "2024-03-25", "type": "Penumbral", "magnitude": -0.132, "duration": null, "visibility": "Americas"},
+  {"date": "2024-09-18", "type": "Partial", "magnitude": 0.085, "duration": "01h03m", "visibility": "Americas, Europe, Africa"},
+  {"date": "2025-03-14", "type": "Total", "magnitude": 1.178, "duration": "03h38m 01h05m", "visibility": "Pacific, Americas, w Europe, w Africa"},
+  {"date": "2025-09-07", "type": "Total", "magnitude": 1.362, "duration": "03h29m 01h22m", "visibility": "Europe, Africa, Asia, Australia"},
+  {"date": "2026-03-03", "type": "Total", "magnitude": 1.151, "duration": "03h27m 00h58m", "visibility": "e Asia, Australia, Pacific, Americas"},
+  {"date": "2026-08-28", "type": "Partial", "magnitude": 0.930, "duration": "03h18m", "visibility": "e Pacific, Americas, Europe, Africa"},
   {"date": "2027-02-20", "type": "Penumbral", "magnitude": -0.057, "duration": null, "visibility": "Americas, Europe, Africa, Asia"},
   {"date": "2027-07-18", "type": "Penumbral", "magnitude": -1.068, "duration": null, "visibility": "e Africa, Asia, Australia, Pacific"},
   {"date": "2027-08-17", "type": "Penumbral", "magnitude": -0.525, "duration": null, "visibility": "Pacific, Americas"},
@@ -68,6 +80,18 @@ export const LUNAR_ECLIPSES: readonly LunarEclipse[] = [
 ];
 
 export const SOLAR_ECLIPSES: readonly SolarEclipse[] = [
+  {"date": "2021-06-10", "type": "Annular", "magnitude": 0.943, "duration": "03m51s", "visibility": "n N. America, Europe, Asia [Annular: n Canada, Greenland, Russia]"},
+  {"date": "2021-12-04", "type": "Total", "magnitude": 1.037, "duration": "01m54s", "visibility": "Antarctica, S. Africa, s Atlantic [Total: Antarctica]"},
+  {"date": "2022-04-30", "type": "Partial", "magnitude": 0.64, "duration": null, "visibility": "se Pacific, s S. America"},
+  {"date": "2022-10-25", "type": "Partial", "magnitude": 0.862, "duration": null, "visibility": "Europe, ne Africa, Mid East, w Asia"},
+  {"date": "2023-04-20", "type": "Hybrid", "magnitude": 1.013, "duration": "01m16s", "visibility": "se Asia, E. Indies, Australia, Philippines. N.Z. [Hybrid: Indonesia, Australia, Papua New Guinea]"},
+  {"date": "2023-10-14", "type": "Annular", "magnitude": 0.952, "duration": "05m17s", "visibility": "N. America, C. America, S. America [Annular: w US, C. America, Colombia, Brazil]"},
+  {"date": "2024-04-08", "type": "Total", "magnitude": 1.057, "duration": "04m28s", "visibility": "N. America, C. America [Total: Mexico, c US, e Canada]"},
+  {"date": "2024-10-02", "type": "Annular", "magnitude": 0.933, "duration": "07m25s", "visibility": "Pacific, s S. America [Annular: s Chile, s Argentina]"},
+  {"date": "2025-03-29", "type": "Partial", "magnitude": 0.938, "duration": null, "visibility": "nw Africa, Europe, n Russia"},
+  {"date": "2025-09-21", "type": "Partial", "magnitude": 0.855, "duration": null, "visibility": "s Pacific, N.Z., Antarctica"},
+  {"date": "2026-02-17", "type": "Annular", "magnitude": 0.963, "duration": "02m20s", "visibility": "s Argentina & Chile, s Africa, Antarctica [Annular: Antarctica]"},
+  {"date": "2026-08-12", "type": "Total", "magnitude": 1.039, "duration": "02m18s", "visibility": "n N. America, w Africa, Europe [Total: Arctic, Greenland, Iceland, Spain]"},
   {"date": "2027-02-06", "type": "Annular", "magnitude": 0.928, "duration": "07m51s", "visibility": "S. America, Antarctica, w & s Africa [Annular: Chile, Argentina, Atlantic]"},
   {"date": "2027-08-02", "type": "Total", "magnitude": 1.079, "duration": "06m23s", "visibility": "Africa, Europe, Mid East, w & s Asia [Total:Morocco, Spain, Algeria, Libya, Egypt, Saudi Arabia, Yemen, Somalia]"},
   {"date": "2028-01-26", "type": "Annular", "magnitude": 0.921, "duration": "10m27s", "visibility": "e N. America, C. & S. America, w Europe, nw Africa [Annular: Ecuador, Peru, Brazil, Suriname, Spain, Portugal]"},

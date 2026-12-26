@@ -1028,11 +1028,22 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
     return unit;
   };
 
-  /** 旅行前把场地上所有相机三脚架收走 */
+  /** 旅行前把场地上所有相机三脚架收走，并释放它们独有的显存资源 */
   const resetCameraRigs = (): void => {
+    const sharedMaterials = new Set<THREE.Material>([METAL, DARK_METAL]);
     for (const unit of cameraUnits.values()) {
+      unit.group.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        child.geometry.dispose();
+        const materials = Array.isArray(child.material) ? child.material : [child.material];
+        for (const material of materials) {
+          if (!sharedMaterials.has(material)) material.dispose();
+        }
+      });
       group.remove(unit.group);
       group.remove(unit.sprite);
+      // 状态灯贴图是各相机共用的，只释放各自的 SpriteMaterial
+      unit.material.dispose();
       const index = obstacles.indexOf(unit.obstacle);
       if (index >= 0) obstacles.splice(index, 1);
     }

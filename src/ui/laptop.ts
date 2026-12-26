@@ -13,6 +13,14 @@ import { TARGETS, kindLabel, type SkyTarget, type TargetKind } from '../game/tar
 import { fetchNasaImage, nasaQueryFor, nasaSearchUrl } from '../game/nasaImages';
 import type { WeatherInfo } from '../game/weather';
 import type { LogEntry, Session } from '../game/session';
+import {
+  SAVE_SLOTS,
+  clearSaveSlot,
+  exportSaveSlot,
+  importSaveSlot,
+  readSaveSlot,
+  storeCurrentSlot,
+} from '../game/session';
 import { drawSketchCard, openDialog } from './panels';
 
 export type LaptopApp =
@@ -22,7 +30,9 @@ export type LaptopApp =
   | 'community'
   | 'locations'
   | 'commissions'
-  | 'codex';
+  | 'codex'
+  | 'review'
+  | 'saves';
 
 export interface PublishResult {
   likes: number;
@@ -181,11 +191,13 @@ export class Laptop {
     const apps: Array<[LaptopApp, string]> = [
       ['shop', '商店'],
       ['plan', '观测计划'],
+      ['review', '今晚回顾'],
       ['achievements', '成就'],
       ['community', '天文社区'],
       ['locations', '地点'],
       ['commissions', '委托'],
       ['codex', '图鉴'],
+      ['saves', '存档'],
     ];
     for (const [id, label] of apps) {
       const button = el('button', 'dock-button', label);
@@ -232,10 +244,12 @@ export class Laptop {
     this.content.replaceChildren();
     if (this.app === 'shop') this.renderShop();
     else if (this.app === 'plan') this.renderPlan();
+    else if (this.app === 'review') this.renderReview();
     else if (this.app === 'achievements') this.renderAchievements();
     else if (this.app === 'community') this.renderCommunity();
     else if (this.app === 'locations') this.renderLocations();
     else if (this.app === 'commissions') this.renderCommissions();
+    else if (this.app === 'saves') this.renderSaves();
     else this.renderCodex();
   }
 
@@ -338,6 +352,193 @@ export class Laptop {
       });
       list.append(card);
     });
+    this.content.append(list);
+  }
+
+  /** 今晚回顾：把今天的观测记录按时间顺序排成一条轨迹 */
+  private renderReview(): void {
+    const entries = [...this.session.entries].sort((a, b) => a.isoTime.localeCompare(b.isoTime));
+    const now = this.handlers.getTime();
+    const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+    const dayOf = (iso: string): string => {
+      const date = new Date(iso);
+      return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+    };
+    const tonight = entries.filter((entry) => dayOf(entry.isoTime) === dayKey);
+    const shown = tonight.length > 0 ? tonight : entries.slice(-8);
+
+    this.content.append(
+      el('h3', 'laptop-title', '今晚观测回顾'),
+      el(
+        'p',
+        'laptop-note',
+        tonight.length > 0
+          ? '按时间顺序回看今晚写下的每一条记录，照片的评级与流星统计也在里面。'
+          : '今晚还没有观测记录，先列出最近写下的几条，等今晚有收获了再回来看。',
+      ),
+    );
+
+    if (shown.length === 0) {
+      const empty = el('div', 'status-card');
+      empty.append(
+        el('strong', undefined, '还没有任何观测记录'),
+        el('span', 'status-meta', '架上望远镜，把目标放进目镜中心按 R，就会写进这里。'),
+      );
+      this.content.append(empty);
+      return;
+    }
+
+    const photos = shown.filter((entry) => entry.kind === '星空照片');
+    const kinds = new Set(shown.map((entry) => entry.kind));
+    const meteors = shown.reduce((sum, entry) => sum + (entry.meteors ?? 0), 0);
+    const fireballs = shown.reduce((sum, entry) => sum + (entry.fireballs ?? 0), 0);
+    const frames = photos.reduce((sum, entry) => sum + (entry.frames ?? 1), 0);
+    const gradeOrder = ['C', 'B', 'A', 'S'];
+    const bestGrade = photos
+      .map((entry) => entry.grade ?? '')
+      .filter((grade) => gradeOrder.includes(grade))
+      .sort((a, b) => gradeOrder.indexOf(b) - gradeOrder.indexOf(a))[0];
+
+    const summary = el('div', 'commission-status');
+    const summaryCard = el('div', 'status-card');
+    summaryCard.append(
+      el(
+        'strong',
+        undefined,
+        tonight.length > 0 ? `今晚记录 ${shown.length} 条` : `最近记录 ${shown.length} 条`,
+      ),
+      el(
+        'span',
+        'status-meta',
+        `${kinds.size} 种目标类型 · 星空照片 ${photos.length} 张 · 累计曝光 ${frames} 帧`,
+      ),
+      el(
+        'span',
+        'status-meta',
+        `流星 ${meteors} 条 · 火流星 ${fireballs} 颗${bestGrade ? ` · 最高评级 ${bestGrade}` : ''}`,
+      ),
+    );
+    summary.append(summaryCard);
+    this.content.append(summary);
+
+    const list = el('div', 'review-list');
+    shown.forEach((entry, index) => {
+      const time = new Date(entry.isoTime);
+      const clock = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
+      const row = el('div', 'review-item');
+      const main = el('div', 'review-main');
+      main.append(
+        el('strong', undefined, entry.targetName),
+        el('span', 'status-meta', `${entry.kind} · ${entry.catalog || '—'} · ${entry.site}`),
+      );
+      row.append(
+        el('span', 'review-time', clock),
+        main,
+        el('span', 'review-tag', entry.grade ? `${entry.grade} 级` : `第 ${index + 1} 条`),
+      );
+      list.append(row);
+    });
+    this.content.append(list);
+  }
+
+  /** 存档槽位：载入会重新载入页面，导出 / 导入用于备份和换设备 */
+  private renderSaves(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '存档'),
+      el(
+        'p',
+        'laptop-note',
+        '三个槽位各自独立、互不影响。切换槽位会重新载入页面；导出的 JSON 可以备份到别的设备再导入。',
+      ),
+    );
+
+    const list = el('div', 'commission-list');
+    for (const slot of SAVE_SLOTS) {
+      const info = readSaveSlot(slot);
+      const current = slot === this.session.slot;
+      const card = el('div', `commission${current ? ' done' : ''}`);
+      const head = el('div', 'commission-head');
+      head.append(
+        el('strong', undefined, `存档 ${slot}${current ? ' · 当前' : ''}`),
+        el('span', 'commission-reward', info.exists ? money(info.money) : '空槽位'),
+      );
+      card.append(head);
+      if (info.exists) {
+        card.append(
+          el('span', 'status-meta', `日志 ${info.records} 条 · 累计观测 ${info.observations} 次`),
+          el(
+            'span',
+            'status-meta',
+            info.updatedAt
+              ? `保存于 ${formatDate(new Date(info.updatedAt).toISOString())}`
+              : '保存时间未知',
+          ),
+        );
+      } else {
+        card.append(el('span', 'status-meta', '还没有存档，开始观测后会自动写入'));
+      }
+
+      const actions = el('div', 'save-actions');
+      if (!current) {
+        const load = el('button', 'chip', info.exists ? '载入此存档' : '切换到空档位');
+        load.type = 'button';
+        load.addEventListener('click', () => {
+          storeCurrentSlot(slot);
+          window.location.reload();
+        });
+        actions.append(load);
+      }
+      if (info.exists) {
+        const exportButton = el('button', 'chip', '导出');
+        exportButton.type = 'button';
+        exportButton.addEventListener('click', () => {
+          const raw = exportSaveSlot(slot);
+          if (!raw) return;
+          const blob = new Blob([raw], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `stargazer-save-${slot}.json`;
+          link.click();
+          URL.revokeObjectURL(url);
+        });
+        actions.append(exportButton);
+
+        const clear = el('button', 'chip danger', '清空');
+        clear.type = 'button';
+        clear.addEventListener('click', () => {
+          if (!window.confirm(`清空存档 ${slot} 后无法恢复，确定吗？`)) return;
+          clearSaveSlot(slot);
+          if (current) window.location.reload();
+          else this.render();
+        });
+        actions.append(clear);
+      }
+
+      const importInput = document.createElement('input');
+      importInput.type = 'file';
+      importInput.accept = 'application/json,.json';
+      importInput.hidden = true;
+      importInput.addEventListener('change', () => {
+        const file = importInput.files?.[0];
+        if (!file) return;
+        void file.text().then((text) => {
+          if (!importSaveSlot(slot, text)) {
+            window.alert('这个文件不像有效的存档 JSON');
+            return;
+          }
+          if (current) window.location.reload();
+          else this.render();
+        });
+      });
+      const importButton = el('button', 'chip', '导入');
+      importButton.type = 'button';
+      importButton.addEventListener('click', () => importInput.click());
+      actions.append(importButton, importInput);
+
+      card.append(actions);
+      list.append(card);
+    }
     this.content.append(list);
   }
 

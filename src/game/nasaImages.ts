@@ -156,7 +156,10 @@ const IRRELEVANT_WORDS = [
 ];
 
 export function nasaQueryFor(target: SkyTarget): string {
-  return NASA_QUERIES[target.id] ?? target.catalog.split('/')[0].trim() ?? target.name;
+  const configured = NASA_QUERIES[target.id];
+  if (configured) return configured;
+  const catalog = target.catalog.split('/')[0].trim();
+  return catalog || target.name;
 }
 
 export function nasaSearchUrl(query: string): string {
@@ -170,7 +173,9 @@ async function requestNasaImage(query: string): Promise<NasaImageResult | null> 
       media_type: 'image',
       page_size: '20',
     });
-    const response = await fetch(`https://images-api.nasa.gov/search?${params.toString()}`);
+    const response = await fetch(`https://images-api.nasa.gov/search?${params.toString()}`, {
+      signal: AbortSignal.timeout(8000),
+    });
     if (!response.ok) return null;
     const payload = (await response.json()) as NasaSearchResponse;
     const items = payload.collection?.items ?? [];
@@ -208,11 +213,14 @@ async function requestNasaImage(query: string): Promise<NasaImageResult | null> 
   }
 }
 
-/** 按目标查询 NASA 图库并缓存结果；失败返回 null，不影响游戏。 */
+/** 按目标查询 NASA 图库并缓存成功结果；失败返回 null 且不写入缓存，之后还能重试。 */
 export function fetchNasaImage(target: SkyTarget): Promise<NasaImageResult | null> {
   const existing = cache.get(target.id);
   if (existing) return existing;
-  const request = requestNasaImage(nasaQueryFor(target));
+  const request = requestNasaImage(nasaQueryFor(target)).then((result) => {
+    if (!result) cache.delete(target.id);
+    return result;
+  });
   cache.set(target.id, request);
   return request;
 }
