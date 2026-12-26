@@ -1566,6 +1566,21 @@
       .keys.touch-only { display: none; }
       body.touch .keys.touch-only { display: grid; }
 
+      /* 手机端关闭背景模糊，减少每帧合成开销 */
+      body.touch #mission-banner,
+      body.touch #prompt,
+      body.touch .scope-bar,
+      body.touch .photo-bar,
+      body.touch .laptop,
+      body.touch #dialog,
+      body.touch .sky-chip,
+      body.touch #start,
+      body.touch #joystick,
+      body.touch #touch-actions button {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+
       @media (max-width: 620px) {
         #mission-banner {
           margin-top: 10px;

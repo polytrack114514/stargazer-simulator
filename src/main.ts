@@ -106,11 +106,15 @@ if (isTouchDevice) {
 }
 document.body.dataset.mode = 'walk';
 
+/** 渲染分辨率上限：手机上限制到 1 倍，避免高 DPR 屏幕拖垮 GPU */
+const renderPixelRatio = (): number =>
+  Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1 : 2);
+
 let renderer: THREE.WebGLRenderer;
 try {
   renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: !isTouchDevice,
     powerPreference: 'high-performance',
   });
 } catch (error) {
@@ -125,7 +129,7 @@ try {
   }
   throw error;
 }
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
+renderer.setPixelRatio(renderPixelRatio());
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -2415,7 +2419,7 @@ function resize(): void {
   renderer.setSize(width, height, false);
   camera.aspect = width / Math.max(height, 1);
   camera.updateProjectionMatrix();
-  sky?.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
+  sky?.setPixelRatio(renderPixelRatio());
 }
 window.addEventListener('resize', resize);
 
@@ -2619,12 +2623,12 @@ async function init(): Promise<void> {
     stars = [];
   }
 
-  sky = new SkyRenderer(stars);
-  sky.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
+  sky = new SkyRenderer(stars, { lowPower: isTouchDevice });
+  sky.setPixelRatio(renderPixelRatio());
   sky.setLimitMagnitude(nakedLimit());
   scene.add(sky.group);
 
-  moon = new MoonRenderer();
+  moon = new MoonRenderer({ lowPower: isTouchDevice });
   scene.add(moon.group);
   camera.layers.enable(1);
 

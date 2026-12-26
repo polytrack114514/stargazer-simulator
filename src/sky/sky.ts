@@ -316,8 +316,7 @@ function makeDotTexture(): THREE.CanvasTexture {
  * 再叠一层很淡的弥散底光。这样放大到目镜倍率时依然有细颗粒，
  * 而不是一张拉糊的贴图。
  */
-export function buildMilkyWayPoints(): THREE.Points {
-  const count = 86_000;
+export function buildMilkyWayPoints(count = 86_000): THREE.Points {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
 
@@ -611,10 +610,16 @@ function makeEquatorialSkySphere(radius: number, lonSegments = 96, latSegments =
   return geometry;
 }
 
+export interface SkyRendererOptions {
+  /** 手机等低性能设备：减少星点数量、降低贴图与网格精度 */
+  lowPower?: boolean;
+}
+
 /** 星空渲染：星点云 + 银河 + 天穹渐变 + 地平辉光。 */
 export class SkyRenderer {
   readonly group = new THREE.Group();
 
+  private readonly lowPower: boolean;
   private readonly geometry = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
 
@@ -651,7 +656,8 @@ export class SkyRenderer {
   private readonly eqE3 = new THREE.Vector3();
   private readonly basis = new THREE.Matrix4();
 
-  constructor(stars: Star[]) {
+  constructor(stars: Star[], options: SkyRendererOptions = {}) {
+    this.lowPower = options.lowPower === true;
     const count = stars.length;
     const positions = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
@@ -754,7 +760,7 @@ export class SkyRenderer {
     this.milkyWayGlow.frustumCulled = false;
     this.milkyWayGlow.renderOrder = -80;
 
-    this.milkyWayPoints = buildMilkyWayPoints();
+    this.milkyWayPoints = buildMilkyWayPoints(this.lowPower ? 14_000 : 86_000);
     this.milkyWayPoints.renderOrder = -80;
     this.milkyWayClouds = buildMilkyWayClouds();
     this.milkyWayClouds.renderOrder = -80;
@@ -762,8 +768,8 @@ export class SkyRenderer {
     this.milkyWay.add(this.milkyWayGlow, this.milkyWayPoints, this.milkyWayClouds);
     this.group.add(this.milkyWay);
 
-    // 程序生成的暗星层
-    this.faintPoints = buildFaintStars();
+    // 程序生成的暗星层（低性能设备大幅减量）
+    this.faintPoints = buildFaintStars(this.lowPower ? 50_000 : 380_000);
     this.faintMaterial = this.faintPoints.material as THREE.ShaderMaterial;
     this.faintStars.add(this.faintPoints);
     this.group.add(this.faintStars);
@@ -777,7 +783,11 @@ export class SkyRenderer {
       side: THREE.BackSide,
     });
     this.milkyWayPhoto = new THREE.Mesh(
-      makeEquatorialSkySphere(SKY_RADIUS - 2.2),
+      makeEquatorialSkySphere(
+        SKY_RADIUS - 2.2,
+        this.lowPower ? 48 : 96,
+        this.lowPower ? 32 : 64,
+      ),
       this.milkyWayPhotoMaterial,
     );
     this.milkyWayPhoto.visible = false;
@@ -791,15 +801,21 @@ export class SkyRenderer {
 
     const textureLoader = new THREE.TextureLoader();
     textureLoader.load(
-      './data/milkyway_2020_4k.webp',
+      this.lowPower ? './data/milkyway_2020_2k.webp' : './data/milkyway_2020_4k.webp',
       (texture) => {
         texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = 4;
+        texture.anisotropy = this.lowPower ? 1 : 4;
         texture.wrapS = THREE.RepeatWrapping;
         this.milkyWayPhotoMaterial.map = texture;
         this.milkyWayPhotoMaterial.needsUpdate = true;
         this.milkyWayPhotoReady = true;
         this.milkyWayPhoto.visible = true;
+        if (this.lowPower) {
+          // 手机上有实拍银河图就够用，关掉程序化点云省一批绘制定点
+          this.milkyWayGlow.visible = false;
+          this.milkyWayPoints.visible = false;
+          this.milkyWayClouds.visible = false;
+        }
         this.setMilkyWayOpacity(this.milkyWayOpacity);
       },
       undefined,
@@ -822,7 +838,7 @@ export class SkyRenderer {
   setLimitMagnitude(mag: number): void {
     this.material.uniforms.uLimitMagnitude.value = mag;
     this.faintMaterial.uniforms.uLimitMagnitude.value = mag;
-    // 肉眼模式下这层 380k 暗星一颗都看不到，整层跳过省掉光栅化开销
+    // 肉眼模式下这层暗星一颗都看不到，整层跳过省掉光栅化开销
     this.faintPoints.visible = mag > 8.6;
   }
 

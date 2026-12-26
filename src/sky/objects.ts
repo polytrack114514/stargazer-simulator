@@ -20,8 +20,8 @@ function makeTexture(size: number, draw: (ctx: CanvasRenderingContext2D, size: n
 }
 
 /** 程序化月面：灰色基底 + 月海 + 环形山。 */
-function makeMoonTexture(): THREE.CanvasTexture {
-  return makeTexture(1024, (ctx, size) => {
+function makeMoonTexture(size = 1024): THREE.CanvasTexture {
+  return makeTexture(size, (ctx, size) => {
     const base = ctx.createLinearGradient(0, 0, size, size);
     base.addColorStop(0, '#cfcabd');
     base.addColorStop(0.5, '#b8b3a6');
@@ -86,12 +86,16 @@ export class MoonRenderer {
   private readonly sunlight = new THREE.DirectionalLight(0xfff6e5, 1.8);
   private daylight = 0;
 
-  constructor() {
+  constructor(options: { lowPower?: boolean } = {}) {
+    const lowPower = options.lowPower === true;
     const material = new THREE.MeshLambertMaterial({
-      map: makeMoonTexture(),
+      map: makeMoonTexture(lowPower ? 512 : 1024),
       transparent: true,
     });
-    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), material);
+    this.mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1, lowPower ? 48 : 96, lowPower ? 32 : 64),
+      material,
+    );
     // 月球单独放在 layer 1，让它的"阳光"只照亮月面，不污染地面场景
     this.mesh.layers.set(1);
     this.group.add(this.mesh);
@@ -100,10 +104,10 @@ export class MoonRenderer {
     // 加载完成前先用程序化月面占位，加载失败也不影响游戏
     const loader = new THREE.TextureLoader();
     loader.load(
-      './data/moon_color_2k.webp',
+      lowPower ? './data/moon_color_1k.webp' : './data/moon_color_2k.webp',
       (texture) => {
         texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = 8;
+        texture.anisotropy = lowPower ? 2 : 8;
         texture.wrapS = THREE.RepeatWrapping;
         material.map = texture;
         material.needsUpdate = true;
@@ -115,20 +119,23 @@ export class MoonRenderer {
     );
 
     // NASA SVS CGI Moon Kit 的 LOLA 高程图（1440×720），转成凹凸贴图给月面真实起伏
-    loader.load(
-      './data/moon_height.png',
-      (texture) => {
-        texture.anisotropy = 8;
-        texture.wrapS = THREE.RepeatWrapping;
-        material.bumpMap = texture;
-        material.bumpScale = 0.035;
-        material.needsUpdate = true;
-      },
-      undefined,
-      () => {
-        // 没有高程图时保持平滑球面
-      },
-    );
+    // 手机上省掉高程图，少一张 575KB 贴图与一次额外采样
+    if (!lowPower) {
+      loader.load(
+        './data/moon_height.png',
+        (texture) => {
+          texture.anisotropy = 8;
+          texture.wrapS = THREE.RepeatWrapping;
+          material.bumpMap = texture;
+          material.bumpScale = 0.035;
+          material.needsUpdate = true;
+        },
+        undefined,
+        () => {
+          // 没有高程图时保持平滑球面
+        },
+      );
+    }
 
     this.glow = new THREE.Sprite(
       new THREE.SpriteMaterial({
