@@ -7,6 +7,9 @@ import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from '../game/loca
 import { formatPlanTime, type NightPlan } from '../game/planning';
 import { STAR_HOP_CHALLENGES } from '../game/starhop';
 import { formatPassDuration, type IssPass } from '../game/issPasses';
+import { ACHIEVEMENTS, type AchievementStats } from '../game/achievements';
+import { formatCountdown, upcomingEvents } from '../game/countdown';
+import { drawQuizQuestions, type QuizQuestion } from '../game/quiz';
 import { blackMarbleTileUrl, type BlackMarbleSample } from '../game/blackMarble';
 import { TARGETS, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
 import { fetchNasaImage, nasaQueryFor, nasaSearchUrl } from '../game/nasaImages';
@@ -18,6 +21,9 @@ export type LaptopApp =
   | 'shop'
   | 'plan'
   | 'challenges'
+  | 'exam'
+  | 'achievements'
+  | 'calibrate'
   | 'community'
   | 'locations'
   | 'commissions'
@@ -59,6 +65,14 @@ export interface LaptopHandlers {
   onSelectTarget(id: string): void;
   /** 接受寻星挑战 */
   onStartChallenge(id: string): void;
+  /** 成就进度 */
+  getAchievementStats(): AchievementStats;
+  /** 领取成就奖励，成功返回奖励金额 */
+  onClaimAchievement(id: string): number | null;
+  /** 考核成绩结算，返回是否通过、是否新纪录与赏金 */
+  onQuizFinish(correct: number, total: number): { passed: boolean; newBest: boolean; reward: number };
+  /** 打开光轴校准小游戏 */
+  onOpenCollimation(): void;
   /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
   onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
@@ -174,6 +188,13 @@ export class Laptop {
   private readonly dockButtons: HTMLButtonElement[] = [];
   private app: LaptopApp = 'shop';
   private open = false;
+  /** 考核进行中的题目与作答状态 */
+  private quizQuestions: QuizQuestion[] = [];
+  private quizIndex = 0;
+  private quizCorrect = 0;
+  private quizSelected: number | null = null;
+  private quizFinished = false;
+  private quizSummary: { passed: boolean; newBest: boolean; reward: number } | null = null;
 
   constructor(
     private readonly session: Session,
@@ -197,6 +218,9 @@ export class Laptop {
       ['shop', '商店'],
       ['plan', '观测计划'],
       ['challenges', '寻星挑战'],
+      ['exam', '观测考核'],
+      ['achievements', '成就'],
+      ['calibrate', '光轴校准'],
       ['community', '天文社区'],
       ['locations', '地点'],
       ['commissions', '委托'],
@@ -248,6 +272,9 @@ export class Laptop {
     if (this.app === 'shop') this.renderShop();
     else if (this.app === 'plan') this.renderPlan();
     else if (this.app === 'challenges') this.renderChallenges();
+    else if (this.app === 'exam') this.renderExam();
+    else if (this.app === 'achievements') this.renderAchievements();
+    else if (this.app === 'calibrate') this.renderCalibrate();
     else if (this.app === 'community') this.renderCommunity();
     else if (this.app === 'locations') this.renderLocations();
     else if (this.app === 'commissions') this.renderCommissions();
@@ -299,6 +326,25 @@ export class Laptop {
       );
     }
     summary.append(issCard);
+
+    const upcoming = upcomingEvents(this.handlers.getTime(), 120).slice(0, 4);
+    const countdownCard = el('div', 'status-card');
+    if (upcoming.length > 0) {
+      countdownCard.append(el('strong', undefined, '天象倒计时'));
+      for (const event of upcoming) {
+        const date = event.date;
+        const when = `${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日`;
+        countdownCard.append(
+          el('span', 'status-meta', `· ${when} ${event.title} · ${formatCountdown(event.daysAway)}`),
+        );
+      }
+    } else {
+      countdownCard.append(
+        el('strong', undefined, '天象倒计时'),
+        el('span', 'status-meta', '未来四个月没有重大的日月食、流星雨极大或行星冲日'),
+      );
+    }
+    summary.append(countdownCard);
     this.content.append(summary);
 
     if (plan.items.length === 0) {
@@ -375,6 +421,188 @@ export class Laptop {
       list.append(card);
     }
     this.content.append(list);
+  }
+
+  /** 观测员考核：随机抽 5 题，答对 4 题通过 */
+  private renderExam(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '观测员考核'),
+      el(
+        'p',
+        'laptop-note',
+        '每次随机抽取 5 道题，答对 4 题及以上算通过。题目涵盖星等、倍率、视场、滤镜与真实天象机制，答错会给出解释。',
+      ),
+    );
+
+    if (this.quizQuestions.length === 0 || this.quizFinished) {
+      if (this.quizFinished && this.quizSummary) {
+        const { passed, newBest, reward } = this.quizSummary;
+        const card = el('div', 'status-card');
+        card.append(
+          el('strong', undefined, `本次成绩：${this.quizCorrect} / ${this.quizQuestions.length} 题`),
+          el('span', 'status-meta', passed ? `考核通过 · 赏金 ¥${reward}` : '未通过，再来一次会重新抽题'),
+          el('span', 'status-meta', newBest ? '刷新了个人最好成绩' : `个人最好：${this.session.quizBest} 题`),
+        );
+        this.content.append(card);
+      } else {
+        const card = el('div', 'status-card');
+        card.append(
+          el('strong', undefined, `已通过 ${this.session.quizPasses} 次考核`),
+          el('span', 'status-meta', `个人最好成绩：${this.session.quizBest} 题`),
+          el('span', 'status-meta', '通过考核能获得赏金，并计入「持证观测员」成就'),
+        );
+        this.content.append(card);
+      }
+      const start = el('button', 'chip buy', this.quizFinished ? '再考一次' : '开始考核');
+      start.type = 'button';
+      start.addEventListener('click', () => {
+        this.quizQuestions = drawQuizQuestions(5);
+        this.quizIndex = 0;
+        this.quizCorrect = 0;
+        this.quizSelected = null;
+        this.quizFinished = false;
+        this.quizSummary = null;
+        this.render();
+      });
+      this.content.append(start);
+      return;
+    }
+
+    const question = this.quizQuestions[this.quizIndex];
+    const card = el('div', 'commission');
+    const head = el('div', 'commission-head');
+    head.append(el('strong', undefined, `第 ${this.quizIndex + 1} / ${this.quizQuestions.length} 题`));
+    card.append(head, el('p', 'quiz-question', question.question));
+
+    const answers = el('div', 'chip-row quiz-options');
+    question.options.forEach((option, index) => {
+      const button = el('button', 'chip quiz-option', `${'ABCD'[index]} · ${option}`);
+      button.type = 'button';
+      if (this.quizSelected !== null) {
+        if (index === question.answer) button.classList.add('correct');
+        else if (index === this.quizSelected) button.classList.add('wrong');
+        button.disabled = true;
+      } else {
+        button.addEventListener('click', () => {
+          this.quizSelected = index;
+          if (index === question.answer) this.quizCorrect += 1;
+          this.render();
+        });
+      }
+      answers.append(button);
+    });
+    card.append(answers);
+
+    if (this.quizSelected !== null) {
+      const correct = this.quizSelected === question.answer;
+      card.append(
+        el('p', 'quiz-explain', `${correct ? '回答正确。' : '回答错误。'}${question.explanation}`),
+      );
+      const next = el(
+        'button',
+        'chip buy',
+        this.quizIndex + 1 >= this.quizQuestions.length ? '查看成绩' : '下一题',
+      );
+      next.type = 'button';
+      next.addEventListener('click', () => {
+        if (this.quizIndex + 1 >= this.quizQuestions.length) {
+          this.quizSummary = this.handlers.onQuizFinish(
+            this.quizCorrect,
+            this.quizQuestions.length,
+          );
+          this.quizFinished = true;
+        } else {
+          this.quizIndex += 1;
+          this.quizSelected = null;
+        }
+        this.render();
+      });
+      card.append(next);
+    }
+
+    this.content.append(card);
+  }
+
+  /** 观测成就列表：进度从存档里现算，完成后手动领取赏金 */
+  private renderAchievements(): void {
+    const stats = this.handlers.getAchievementStats();
+    const claimedCount = ACHIEVEMENTS.filter((item) =>
+      this.session.isAchievementClaimed(item.id),
+    ).length;
+    this.content.append(
+      el('h3', 'laptop-title', '观测成就'),
+      el(
+        'p',
+        'laptop-note',
+        `全部进度都来自你的观测记录、照片、委托和挑战，已领取 ${claimedCount} / ${ACHIEVEMENTS.length} 项奖励。`,
+      ),
+    );
+
+    const list = el('div', 'commission-list');
+    for (const achievement of ACHIEVEMENTS) {
+      const progress = Math.min(achievement.goal, achievement.progress(stats));
+      const claimed = this.session.isAchievementClaimed(achievement.id);
+      const complete = progress >= achievement.goal;
+      const card = el('div', `commission${claimed ? ' done' : ''}`);
+      const head = el('div', 'commission-head');
+      head.append(
+        el('strong', undefined, achievement.title),
+        el('span', 'commission-reward', `¥${achievement.reward}`),
+      );
+      card.append(head, el('p', 'commission-detail', achievement.detail));
+      const bar = el('div', 'achv-bar');
+      const fill = el('div', 'achv-fill');
+      fill.style.width = `${Math.round((progress / achievement.goal) * 100)}%`;
+      bar.append(fill);
+      card.append(bar, el('span', 'commission-state', `${progress} / ${achievement.goal}`));
+
+      if (claimed) {
+        card.append(el('span', 'commission-state', '已领取'));
+      } else if (complete) {
+        const claim = el('button', 'chip buy', '领取奖励');
+        claim.type = 'button';
+        claim.style.marginTop = '8px';
+        claim.addEventListener('click', () => {
+          const reward = this.handlers.onClaimAchievement(achievement.id);
+          if (reward !== null) this.render();
+        });
+        card.append(claim);
+      }
+      list.append(card);
+    }
+    this.content.append(list);
+  }
+
+  /** 光轴校准入口 */
+  private renderCalibrate(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '光轴校准'),
+      el(
+        'p',
+        'laptop-note',
+        '镜筒搬动之后光轴可能轻微偏移，星点会被拉成偏离中心的光斑。拧三个螺丝把星点拉回十字中心，校准好之后的 6 小时内主镜极限星等会略微提升。',
+      ),
+    );
+    const card = el('div', 'status-card');
+    card.append(
+      el('strong', undefined, this.session.collimationActive ? '当前状态：校准良好' : '当前状态：可以校准'),
+      el('span', 'status-meta', `累计校准 ${this.session.collimationRuns} 次，完美 ${this.session.collimationPerfect} 次`),
+      el(
+        'span',
+        'status-meta',
+        this.session.collimationActive
+          ? '主镜极限星等 +0.15，加成还在有效期内'
+          : '完成后主镜极限星等 +0.15，持续 6 小时',
+      ),
+    );
+    this.content.append(card);
+
+    const start = el('button', 'chip buy', '开始校准');
+    start.type = 'button';
+    start.addEventListener('click', () => {
+      this.handlers.onOpenCollimation();
+    });
+    this.content.append(start);
   }
 
   private renderShop(): void {

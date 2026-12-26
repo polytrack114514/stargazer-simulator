@@ -99,6 +99,16 @@ interface SavedState {
   codexRewards?: string[];
   /** 寻星挑战的最好成绩 */
   starHops?: Record<string, { grade: string; score: number; seconds: number; date: string }>;
+  /** 已经领取的观测成就 id */
+  achievements?: string[];
+  /** 考核通过次数与最好成绩 */
+  quizPasses?: number;
+  quizBest?: number;
+  /** 光轴校准次数与完美校准次数 */
+  collimationRuns?: number;
+  collimationPerfect?: number;
+  /** 校准加成到期时间（毫秒时间戳） */
+  collimationUntil?: number;
 }
 
 /** 社团给的启动资金 */
@@ -131,6 +141,18 @@ export class Session {
   readonly claimedCodex = new Set<string>();
   /** 寻星挑战最好成绩 */
   readonly starHops = new Map<string, { grade: string; score: number; seconds: number; date: string }>();
+  /** 已经领取奖励的观测成就 id */
+  readonly claimedAchievements = new Set<string>();
+  /** 观测员考核通过次数 */
+  quizPasses = 0;
+  /** 考核最好成绩（答对题数） */
+  quizBest = 0;
+  /** 光轴校准次数 */
+  collimationRuns = 0;
+  /** 完美校准次数 */
+  collimationPerfect = 0;
+  /** 校准加成到期时间 */
+  collimationUntil = 0;
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
 
@@ -164,6 +186,12 @@ export class Session {
           date: String(record.date ?? ''),
         });
       }
+      for (const id of parsed.achievements ?? []) this.claimedAchievements.add(id);
+      this.quizPasses = Math.max(0, Number(parsed.quizPasses) || 0);
+      this.quizBest = Math.max(0, Number(parsed.quizBest) || 0);
+      this.collimationRuns = Math.max(0, Number(parsed.collimationRuns) || 0);
+      this.collimationPerfect = Math.max(0, Number(parsed.collimationPerfect) || 0);
+      this.collimationUntil = Number(parsed.collimationUntil) || 0;
       if (Array.isArray(parsed.discovered)) {
         for (const id of parsed.discovered) this.discovered.add(id);
       } else {
@@ -212,6 +240,12 @@ export class Session {
       commissions: [...this.claimedCommissions],
       codexRewards: [...this.claimedCodex],
       starHops: Object.fromEntries(this.starHops),
+      achievements: [...this.claimedAchievements],
+      quizPasses: this.quizPasses,
+      quizBest: this.quizBest,
+      collimationRuns: this.collimationRuns,
+      collimationPerfect: this.collimationPerfect,
+      collimationUntil: this.collimationUntil,
     };
     try {
       this.storage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -362,6 +396,40 @@ export class Session {
       this.save();
     }
     return { best, previousScore: previous?.score ?? 0 };
+  }
+
+  isAchievementClaimed(id: string): boolean {
+    return this.claimedAchievements.has(id);
+  }
+
+  claimAchievement(id: string): boolean {
+    if (this.claimedAchievements.has(id)) return false;
+    this.claimedAchievements.add(id);
+    this.save();
+    return true;
+  }
+
+  /** 记录一次考核成绩，返回最好成绩是否被刷新 */
+  recordQuiz(correct: number, total: number): { passed: boolean; newBest: boolean } {
+    const passed = correct >= Math.ceil(total * 0.8);
+    const newBest = correct > this.quizBest;
+    if (newBest) this.quizBest = correct;
+    if (passed) this.quizPasses += 1;
+    this.save();
+    return { passed, newBest };
+  }
+
+  /** 记录一次光轴校准；perfect 表示星点几乎完全居中 */
+  recordCollimation(perfect: boolean): void {
+    this.collimationRuns += 1;
+    if (perfect) this.collimationPerfect += 1;
+    // 校准好之后的 6 小时内，主镜的极限星等有轻微提升
+    this.collimationUntil = Date.now() + 6 * 3_600_000;
+    this.save();
+  }
+
+  get collimationActive(): boolean {
+    return Date.now() < this.collimationUntil;
   }
 
   get discoveredCount(): number {

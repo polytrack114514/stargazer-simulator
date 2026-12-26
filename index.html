@@ -543,6 +543,7 @@
         flex-direction: column;
         gap: 6px;
         padding: 12px 10px;
+        overflow-y: auto;
         background: #0c121b;
         border-right: 1px solid rgba(255, 255, 255, 0.07);
       }
@@ -920,6 +921,107 @@
       }
 
       .nasa-link:hover { text-decoration: underline; }
+
+      /* ------------------------------------------- 成就 / 考核 / 光轴校准 */
+
+      .achv-bar {
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.09);
+        overflow: hidden;
+      }
+
+      .achv-fill {
+        height: 100%;
+        border-radius: inherit;
+        background: linear-gradient(90deg, #5f9dff, #8fe3b4);
+        transition: width 0.3s ease;
+      }
+
+      .quiz-question {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.6;
+        color: #dfe9f7;
+      }
+
+      .quiz-options { display: grid; gap: 6px; }
+
+      .quiz-option {
+        text-align: left;
+        font-size: 12px;
+      }
+
+      .quiz-option.correct {
+        border-color: rgba(143, 227, 180, 0.65);
+        color: #b8f5d0;
+        background: rgba(40, 90, 66, 0.35);
+      }
+
+      .quiz-option.wrong {
+        border-color: rgba(255, 150, 140, 0.6);
+        color: #ffc3bb;
+        background: rgba(96, 36, 32, 0.35);
+      }
+
+      .quiz-explain {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+
+      .collim-stage {
+        position: relative;
+        width: 260px;
+        height: 260px;
+        margin: 0 auto;
+        border-radius: 50%;
+        background: radial-gradient(circle at 50% 50%, #0b1320 0%, #050a12 70%);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        overflow: hidden;
+      }
+
+      .collim-ring {
+        position: absolute;
+        inset: 18px;
+        border-radius: 50%;
+        border: 1px dashed rgba(140, 180, 255, 0.25);
+      }
+
+      .collim-line { position: absolute; background: rgba(140, 180, 255, 0.28); }
+      .collim-line.horizontal { left: 0; right: 0; top: 50%; height: 1px; }
+      .collim-line.vertical { top: 0; bottom: 0; left: 50%; width: 1px; }
+
+      .collim-star {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 26px;
+        height: 26px;
+        margin: -13px 0 0 -13px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          rgba(255, 255, 255, 0.95) 0%,
+          rgba(190, 215, 255, 0.7) 30%,
+          rgba(120, 160, 255, 0.16) 62%,
+          rgba(120, 160, 255, 0) 72%
+        );
+        box-shadow: 0 0 18px rgba(150, 190, 255, 0.45);
+        will-change: transform;
+      }
+
+      .collim-readout {
+        margin: 0;
+        text-align: center;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .collim-readout.good { color: #9fe8bd; }
+
+      .collim-screws { display: grid; gap: 6px; }
 
       /* ---------------------------------------------------------- 模态 */
 

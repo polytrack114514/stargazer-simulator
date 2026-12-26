@@ -22,7 +22,7 @@ export interface SkyEvent {
   meteorRate: number;
 }
 
-interface ShowerInfo {
+export interface ShowerInfo {
   id: string;
   name: string;
   month: number;
@@ -31,7 +31,7 @@ interface ShowerInfo {
   detail: string;
 }
 
-const METEOR_SHOWERS: readonly ShowerInfo[] = [
+export const METEOR_SHOWERS: readonly ShowerInfo[] = [
   {
     id: 'quadrantids',
     name: '象限仪座流星雨',

@@ -47,6 +47,9 @@ import {
   type StarHopChallenge,
 } from './game/starhop';
 import { loadIssTle, nextIssPass, predictIssPasses, type IssPass } from './game/issPasses';
+import { ACHIEVEMENTS, type AchievementStats } from './game/achievements';
+import { formatCountdown, nearestEvent } from './game/countdown';
+import { openCollimation } from './ui/collimation';
 import {
   fetchLiveWeather,
   simulatedWeatherAt,
@@ -558,9 +561,15 @@ function binocularLimit(): number {
 function scopeLimit(): number {
   const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT);
   const filterBonus = filterMode === 'oiii' ? 0.7 : filterMode === 'uhc' ? 0.4 : 0;
+  const calibrated = session.collimationActive ? 0.15 : 0;
   return Math.max(
     -3,
-    base - glare * 2.2 - weather.cloud * 2.0 - (filterActive() ? filterBonus : 0) - daylight * 16,
+    base +
+      calibrated -
+      glare * 2.2 -
+      weather.cloud * 2.0 -
+      (filterActive() ? filterBonus : 0) -
+      daylight * 16,
   );
 }
 
@@ -691,6 +700,89 @@ function refreshSkyInfo(): void {
   }
 }
 
+/** 从存档里现算成就进度 */
+function achievementStats(): AchievementStats {
+  const kinds: Record<string, number> = {};
+  for (const id of session.discovered) {
+    const target = findTarget(id);
+    if (target) kinds[target.kind] = (kinds[target.kind] ?? 0) + 1;
+  }
+  let goodPhotos = 0;
+  let meteors = 0;
+  let fireballs = 0;
+  const sites = new Set<string>();
+  for (const entry of session.entries) {
+    if (entry.grade === 'A' || entry.grade === 'S') goodPhotos += 1;
+    meteors += entry.meteors ?? 0;
+    fireballs += entry.fireballs ?? 0;
+    if (entry.site) sites.add(entry.site);
+  }
+  let starHopS = 0;
+  for (const record of session.starHops.values()) {
+    if (record.grade === 'S') starHopS += 1;
+  }
+  return {
+    observations: session.entries.length,
+    galaxies: kinds.galaxy ?? 0,
+    nebulae: (kinds.nebula ?? 0) + (kinds.planetary ?? 0),
+    clusters: kinds.cluster ?? 0,
+    planets: kinds.planet ?? 0,
+    moons: kinds.moon ?? 0,
+    stars: kinds.star ?? 0,
+    goodPhotos,
+    published: session.published.size,
+    starHops: session.starHops.size,
+    starHopS,
+    commissions: session.claimedCommissions.size,
+    bounties: session.claimedBounties.size,
+    quizPasses: session.quizPasses,
+    quizBest: session.quizBest,
+    collimationPerfect: session.collimationPerfect,
+    locations: sites.size,
+    meteors,
+    fireballs,
+  };
+}
+
+/** 已经提醒过的成就，避免同一条反复弹提示 */
+const notifiedAchievements = new Set<string>();
+let achievementBaselineReady = false;
+
+/** 刚达成的成就弹一次提示；首次调用只记录已有进度，不刷屏 */
+function notifyNewAchievements(): void {
+  const stats = achievementStats();
+  if (!achievementBaselineReady) {
+    for (const achievement of ACHIEVEMENTS) {
+      if (achievement.progress(stats) >= achievement.goal) notifiedAchievements.add(achievement.id);
+    }
+    achievementBaselineReady = true;
+    return;
+  }
+  for (const achievement of ACHIEVEMENTS) {
+    if (session.isAchievementClaimed(achievement.id)) continue;
+    if (notifiedAchievements.has(achievement.id)) continue;
+    if (achievement.progress(stats) >= achievement.goal) {
+      notifiedAchievements.add(achievement.id);
+      toast(`成就达成：「${achievement.title}」，打开电脑的「成就」领取奖励`, true);
+    }
+  }
+}
+
+const EVENT_REMINDER_KEY = 'stargazer.eventReminder.v1';
+
+/** 最近的天象在 10 天内时提醒一次，同一条只提醒一遍 */
+function maybeRemindEvent(): void {
+  const next = nearestEvent(state.time, 10);
+  if (!next) return;
+  try {
+    if (window.localStorage.getItem(EVENT_REMINDER_KEY) === next.id) return;
+    window.localStorage.setItem(EVENT_REMINDER_KEY, next.id);
+  } catch {
+    // 隐私模式下不记忆提醒，仍然弹这一次
+  }
+  toast(`天象提醒：${next.title}将在${formatCountdown(next.daysAway)}到来，记得提前看天气`, true);
+}
+
 /** 记录或照片触发的委托与图鉴奖励，返回要提示的文字 */
 function checkRewards(entry: LogEntry): string[] {
   const messages: string[] = [];
@@ -707,6 +799,7 @@ function checkRewards(entry: LogEntry): string[] {
     }
   }
   if (messages.length > 0) refreshWallet();
+  notifyNewAchievements();
   return messages;
 }
 
@@ -897,6 +990,47 @@ const laptop = new Laptop(session, {
     closeLaptop();
     toast(`接受寻星挑战：${challenge.title}。走到望远镜前按 E 进入目镜开始计时`, true);
   },
+  getAchievementStats(): AchievementStats {
+    return achievementStats();
+  },
+  onClaimAchievement(id: string): number | null {
+    const achievement = ACHIEVEMENTS.find((item) => item.id === id);
+    if (!achievement) return null;
+    const stats = achievementStats();
+    if (achievement.progress(stats) < achievement.goal) return null;
+    if (!session.claimAchievement(id)) return null;
+    session.addMoney(achievement.reward);
+    refreshWallet();
+    toast(`领取成就「${achievement.title}」奖励 ¥${achievement.reward}`, true);
+    return achievement.reward;
+  },
+  onQuizFinish(correct, total) {
+    const { passed, newBest } = session.recordQuiz(correct, total);
+    const reward = passed ? 80 + correct * 20 : 0;
+    if (reward > 0) session.addMoney(reward);
+    refreshWallet();
+    toast(
+      passed
+        ? `观测员考核通过：${correct}/${total} 题，赏金 ¥${reward}${newBest ? '，刷新个人最好成绩' : ''}`
+        : `考核未通过：${correct}/${total} 题，答对 4 题才能拿到赏金`,
+      passed,
+    );
+    notifyNewAchievements();
+    return { passed, newBest, reward };
+  },
+  onOpenCollimation(): void {
+    openCollimation(({ offsetPx, perfect }) => {
+      session.recordCollimation(perfect);
+      const reward = perfect ? 220 : 140;
+      session.addMoney(reward);
+      refreshWallet();
+      toast(
+        `光轴校准完成：偏差 ${(offsetPx / 10).toFixed(2)}′，${perfect ? '完美对中' : '校准良好'}，+¥${reward}；主镜极限星等 +0.15（6 小时）`,
+        true,
+      );
+      notifyNewAchievements();
+    });
+  },
   onTravel(id): boolean {
     return travelTo(id);
   },
@@ -914,6 +1048,7 @@ const laptop = new Laptop(session, {
     }
     const daily = claimDailyPick(entry);
     refreshWallet();
+    notifyNewAchievements();
     toast(
       `《${entry.targetName}》${daily ? '入选今日每日一图！' : ''}` +
         `打赏 ${tips} 元` +
@@ -949,6 +1084,7 @@ const laptop = new Laptop(session, {
 
     if (count === 0) return null;
     refreshWallet();
+    notifyNewAchievements();
     const bountyTotal = bounties.reduce((sum, item) => sum + item.reward, 0);
     toast(
       `一键上传 ${count} 张草图：收到 ${likes} 个赞，打赏 ${tips} 元` +
@@ -1428,6 +1564,7 @@ function switchWorld(id: LocationId): void {
   void refreshLiveWeather();
   void refreshBlackMarble();
   void refreshIssForecast();
+  maybeRemindEvent();
 }
 
 function updateStartSubtitle(): void {
@@ -2013,6 +2150,7 @@ function recordObservation(): void {
     starHop = null;
     pendingStarHop = null;
     syncTouchUi();
+    notifyNewAchievements();
   }
   if (best.target.kind === 'star' && session.complete('star')) messages.push('任务完成：把一颗亮星放进主镜');
   if (best.target.kind === 'moon' && session.complete('moon')) messages.push('任务完成：记录一次月球');
@@ -2877,6 +3015,10 @@ async function init(): Promise<void> {
     loaderEl.classList.add('done');
     window.setTimeout(() => loaderEl.remove(), 700);
   });
+
+  // 先记录成就基线，再在开局几秒后提醒最近的天象
+  notifyNewAchievements();
+  window.setTimeout(maybeRemindEvent, 6000);
 
   toast(
     isTouchDevice
