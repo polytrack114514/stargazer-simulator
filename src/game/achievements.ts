@@ -20,7 +20,6 @@ export interface AchievementStats {
   bounties: number;
   quizPasses: number;
   quizBest: number;
-  collimationPerfect: number;
   locations: number;
   meteors: number;
   fireballs: number;
@@ -148,14 +147,6 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
     goal: 3,
     reward: 400,
     progress: (stats) => stats.quizPasses,
-  },
-  {
-    id: 'collimation-master',
-    title: '光轴大师',
-    detail: '完成 3 次完美光轴校准。',
-    goal: 3,
-    reward: 340,
-    progress: (stats) => stats.collimationPerfect,
   },
   {
     id: 'meteor-catcher',

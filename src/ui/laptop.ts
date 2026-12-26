@@ -23,7 +23,6 @@ export type LaptopApp =
   | 'challenges'
   | 'exam'
   | 'achievements'
-  | 'calibrate'
   | 'community'
   | 'locations'
   | 'commissions'
@@ -71,8 +70,6 @@ export interface LaptopHandlers {
   onClaimAchievement(id: string): number | null;
   /** 考核成绩结算，返回是否通过、是否新纪录与赏金 */
   onQuizFinish(correct: number, total: number): { passed: boolean; newBest: boolean; reward: number };
-  /** 打开光轴校准小游戏 */
-  onOpenCollimation(): void;
   /** 返回是否旅行成功（余额不足 / 已在该地则失败） */
   onTravel(id: LocationId): boolean;
   onPublish(entry: LogEntry): PublishResult | null;
@@ -220,7 +217,6 @@ export class Laptop {
       ['challenges', '寻星挑战'],
       ['exam', '观测考核'],
       ['achievements', '成就'],
-      ['calibrate', '光轴校准'],
       ['community', '天文社区'],
       ['locations', '地点'],
       ['commissions', '委托'],
@@ -274,7 +270,6 @@ export class Laptop {
     else if (this.app === 'challenges') this.renderChallenges();
     else if (this.app === 'exam') this.renderExam();
     else if (this.app === 'achievements') this.renderAchievements();
-    else if (this.app === 'calibrate') this.renderCalibrate();
     else if (this.app === 'community') this.renderCommunity();
     else if (this.app === 'locations') this.renderLocations();
     else if (this.app === 'commissions') this.renderCommissions();
@@ -571,38 +566,6 @@ export class Laptop {
       list.append(card);
     }
     this.content.append(list);
-  }
-
-  /** 光轴校准入口 */
-  private renderCalibrate(): void {
-    this.content.append(
-      el('h3', 'laptop-title', '光轴校准'),
-      el(
-        'p',
-        'laptop-note',
-        '镜筒搬动之后光轴可能轻微偏移，星点会被拉成偏离中心的光斑。拧三个螺丝把星点拉回十字中心，校准好之后的 6 小时内主镜极限星等会略微提升。',
-      ),
-    );
-    const card = el('div', 'status-card');
-    card.append(
-      el('strong', undefined, this.session.collimationActive ? '当前状态：校准良好' : '当前状态：可以校准'),
-      el('span', 'status-meta', `累计校准 ${this.session.collimationRuns} 次，完美 ${this.session.collimationPerfect} 次`),
-      el(
-        'span',
-        'status-meta',
-        this.session.collimationActive
-          ? '主镜极限星等 +0.15，加成还在有效期内'
-          : '完成后主镜极限星等 +0.15，持续 6 小时',
-      ),
-    );
-    this.content.append(card);
-
-    const start = el('button', 'chip buy', '开始校准');
-    start.type = 'button';
-    start.addEventListener('click', () => {
-      this.handlers.onOpenCollimation();
-    });
-    this.content.append(start);
   }
 
   private renderShop(): void {

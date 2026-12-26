@@ -49,7 +49,6 @@ import {
 import { loadIssTle, nextIssPass, predictIssPasses, type IssPass } from './game/issPasses';
 import { ACHIEVEMENTS, type AchievementStats } from './game/achievements';
 import { formatCountdown, nearestEvent } from './game/countdown';
-import { openCollimation } from './ui/collimation';
 import {
   fetchLiveWeather,
   simulatedWeatherAt,
@@ -561,15 +560,9 @@ function binocularLimit(): number {
 function scopeLimit(): number {
   const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT);
   const filterBonus = filterMode === 'oiii' ? 0.7 : filterMode === 'uhc' ? 0.4 : 0;
-  const calibrated = session.collimationActive ? 0.15 : 0;
   return Math.max(
     -3,
-    base +
-      calibrated -
-      glare * 2.2 -
-      weather.cloud * 2.0 -
-      (filterActive() ? filterBonus : 0) -
-      daylight * 16,
+    base - glare * 2.2 - weather.cloud * 2.0 - (filterActive() ? filterBonus : 0) - daylight * 16,
   );
 }
 
@@ -737,7 +730,6 @@ function achievementStats(): AchievementStats {
     bounties: session.claimedBounties.size,
     quizPasses: session.quizPasses,
     quizBest: session.quizBest,
-    collimationPerfect: session.collimationPerfect,
     locations: sites.size,
     meteors,
     fireballs,
@@ -1017,19 +1009,6 @@ const laptop = new Laptop(session, {
     );
     notifyNewAchievements();
     return { passed, newBest, reward };
-  },
-  onOpenCollimation(): void {
-    openCollimation(({ offsetPx, perfect }) => {
-      session.recordCollimation(perfect);
-      const reward = perfect ? 220 : 140;
-      session.addMoney(reward);
-      refreshWallet();
-      toast(
-        `光轴校准完成：偏差 ${(offsetPx / 10).toFixed(2)}′，${perfect ? '完美对中' : '校准良好'}，+¥${reward}；主镜极限星等 +0.15（6 小时）`,
-        true,
-      );
-      notifyNewAchievements();
-    });
   },
   onTravel(id): boolean {
     return travelTo(id);

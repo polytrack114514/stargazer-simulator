@@ -922,7 +922,7 @@
 
       .nasa-link:hover { text-decoration: underline; }
 
-      /* ------------------------------------------- 成就 / 考核 / 光轴校准 */
+      /* ------------------------------------------------------ 成就 / 考核 */
 
       .achv-bar {
         height: 6px;
@@ -970,58 +970,6 @@
         line-height: 1.6;
         color: var(--muted);
       }
-
-      .collim-stage {
-        position: relative;
-        width: 260px;
-        height: 260px;
-        margin: 0 auto;
-        border-radius: 50%;
-        background: radial-gradient(circle at 50% 50%, #0b1320 0%, #050a12 70%);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        overflow: hidden;
-      }
-
-      .collim-ring {
-        position: absolute;
-        inset: 18px;
-        border-radius: 50%;
-        border: 1px dashed rgba(140, 180, 255, 0.25);
-      }
-
-      .collim-line { position: absolute; background: rgba(140, 180, 255, 0.28); }
-      .collim-line.horizontal { left: 0; right: 0; top: 50%; height: 1px; }
-      .collim-line.vertical { top: 0; bottom: 0; left: 50%; width: 1px; }
-
-      .collim-star {
-        position: absolute;
-        left: 50%;
-        top: 50%;
-        width: 26px;
-        height: 26px;
-        margin: -13px 0 0 -13px;
-        border-radius: 50%;
-        background: radial-gradient(
-          circle,
-          rgba(255, 255, 255, 0.95) 0%,
-          rgba(190, 215, 255, 0.7) 30%,
-          rgba(120, 160, 255, 0.16) 62%,
-          rgba(120, 160, 255, 0) 72%
-        );
-        box-shadow: 0 0 18px rgba(150, 190, 255, 0.45);
-        will-change: transform;
-      }
-
-      .collim-readout {
-        margin: 0;
-        text-align: center;
-        font-size: 12px;
-        color: var(--muted);
-      }
-
-      .collim-readout.good { color: #9fe8bd; }
-
-      .collim-screws { display: grid; gap: 6px; }
 
       /* ---------------------------------------------------------- 模态 */
 
