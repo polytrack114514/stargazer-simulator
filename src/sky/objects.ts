@@ -762,8 +762,11 @@ export class PlanetRenderer {
     jd: number,
     latitude: number,
     longitude: number,
-    /** 肉眼 / 广角取景时给小星体一个可见的最小尺寸；目镜里传 0，用真实视直径 */
-    minWorldSize: number,
+    /**
+     * 肉眼 / 双筒 / 相机广角下的最小视直径（角分）。真实视直径在广角里不足 1 像素，
+     * 给一个下限让它作为亮点可见；目镜里传 0，严格按真实视直径绘制并显示伽利略卫星。
+     */
+    minAngularArcmin: number,
     /** 白昼程度，白天行星被天光冲淡 */
     daylight: number,
   ): void {
@@ -782,7 +785,11 @@ export class PlanetRenderer {
         0.01,
         SKY_RADIUS * Math.tan((state.angularDiameterArcsec / 3600) * DEG) / discFraction,
       );
-      const worldSize = Math.max(realSize, minWorldSize / discFraction);
+      const minSize =
+        minAngularArcmin > 0
+          ? (SKY_RADIUS * Math.tan((minAngularArcmin / 60) * DEG)) / discFraction
+          : 0;
+      const worldSize = Math.max(realSize, minSize);
       body.sprite.position.set(x * SKY_RADIUS, y * SKY_RADIUS, z * SKY_RADIUS);
       body.sprite.scale.setScalar(worldSize);
       body.sprite.material.opacity = opacity;
@@ -811,9 +818,9 @@ export class PlanetRenderer {
         moon.material.opacity = opacity;
         const occulted =
           moonState.behind && moonState.separationArcsec < state.angularDiameterArcsec * 0.5;
-        // 木星的卫星要进目镜才看得到，肉眼和相机广角里不画
+        // 木星的卫星要进目镜才看得到，肉眼、双筒和相机广角里不画
         moon.visible =
-          visible && minWorldSize === 0 && moonPosition.altitude > -1 && !occulted;
+          visible && minAngularArcmin <= 0 && moonPosition.altitude > -1 && !occulted;
       }
     }
   }

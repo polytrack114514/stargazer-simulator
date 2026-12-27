@@ -84,6 +84,7 @@ const guideCloseButton = must<HTMLButtonElement>('guide-close');
 const toastEl = must<HTMLDivElement>('toast');
 const missionText = must<HTMLSpanElement>('mission-text');
 const walletValue = must<HTMLSpanElement>('wallet-value');
+const clockValue = must<HTMLSpanElement>('clock-value');
 const crosshair = must<HTMLDivElement>('crosshair');
 const scopeEl = must<HTMLDivElement>('scope');
 const scopeModeEl = must<HTMLSpanElement>('scope-mode');
@@ -2791,6 +2792,19 @@ window.addEventListener('resize', resize);
 
 const clock = new THREE.Clock();
 
+let lastHudClock = '';
+/** 顶部 HUD 当前时间（跟随系统时钟） */
+function updateHudClock(): void {
+  const time = state.time;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const text =
+    `${pad(time.getMonth() + 1)}.${pad(time.getDate())} ` +
+    `${pad(time.getHours())}:${pad(time.getMinutes())}:${pad(time.getSeconds())}`;
+  if (text === lastHudClock) return;
+  lastHudClock = text;
+  clockValue.textContent = text;
+}
+
 function animate(): void {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -2834,6 +2848,7 @@ function animate(): void {
 
   // 直接对齐系统时间：低帧率或标签页切走后也能保持真实时刻，与 ISS / 天气一致
   state.time = new Date();
+  updateHudClock();
 
   const jd = toJulianDate(state.time);
   if (sceneMode === 'field') {
@@ -2863,7 +2878,18 @@ function animate(): void {
     }
     sky?.update(jd, state.latitude, state.longitude);
     moon?.update(jd, state.latitude, state.longitude);
-    planetView?.update(jd, state.latitude, state.longitude, mode === 'scope' ? 0 : 0.6, daylight);
+    // 广角（肉眼 / 双筒 / 相机）里行星保持约 2.5 像素的亮点，目镜里严格按真实视直径
+    const wideFov =
+      mode === 'scope'
+        ? 0
+        : binocularOn
+          ? BINOCULAR_FOV
+          : mode === 'camera'
+            ? LENSES[photo.lens].fov
+            : 62;
+    const planetMinArcmin =
+      wideFov > 0 ? (2.5 * wideFov * 60) / Math.max(1, window.innerHeight) : 0;
+    planetView?.update(jd, state.latitude, state.longitude, planetMinArcmin, daylight);
     deepSky?.update(jd, state.latitude, state.longitude);
     if (meteors) {
       meteors.group.visible = daylight < 0.45;
