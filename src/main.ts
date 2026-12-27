@@ -9,6 +9,30 @@ import { SkyRenderer } from './sky/sky';
 import { DeepSkyRenderer, MoonRenderer, PlanetRenderer, SunRenderer } from './sky/objects';
 import { MeteorField } from './sky/meteors';
 import { AuroraRenderer } from './sky/aurora';
+import { CloudRenderer } from './sky/clouds';
+import { DEW_HEATER, DewMonitor, dewLabel } from './game/dew';
+import {
+  auroraMultiplier,
+  fetchKpIndex,
+  kpLabel,
+  simulatedKp,
+  type KpSample,
+} from './game/kpIndex';
+import {
+  estimatedSunspotNumber,
+  fetchSunspotNumber,
+  filterLabel,
+  nextFilterMode,
+  solarNote,
+  sunViewAt,
+  type SunFilterMode,
+} from './game/solar';
+import {
+  applyTouchLayout,
+  loadTouchSettings,
+  saveTouchSettings,
+  type TouchSettings,
+} from './game/touchSettings';
 import { SatelliteField } from './sky/satellites';
 import { Soundscape } from './audio/soundscape';
 import { Player, EYE_HEIGHT } from './game/player';
@@ -24,6 +48,7 @@ import {
   angleBetween,
   directionFromAltAz,
   directionToYawPitch,
+  yawPitchToDirection,
 } from './game/telescope';
 import {
   TELESCOPES,
@@ -104,6 +129,8 @@ const fadeEl = must<HTMLDivElement>('fade');
 const loaderEl = must<HTMLDivElement>('loader');
 const weatherChip = must<HTMLSpanElement>('weather-chip');
 const eventChip = must<HTMLSpanElement>('event-chip');
+const dewChip = must<HTMLSpanElement>('dew-chip');
+const dewOverlay = must<HTMLDivElement>('dew-overlay');
 const binocularEl = must<HTMLDivElement>('binocular');
 const binocularTitleEl = must<HTMLSpanElement>('binocular-title');
 const binocularCoordEl = must<HTMLSpanElement>('binocular-coord');
@@ -354,6 +381,22 @@ let blackMarble: BlackMarbleSample | null = null;
 let blackMarbleRequestId = 0;
 let blackMarbleRefreshTimer = 6 * 3600;
 
+/** 动态云层、结露、地磁活动与太阳观测 */
+let clouds: CloudRenderer | null = null;
+const dew = new DewMonitor();
+let dewWarned = false;
+let lastOcclusion = 0;
+let lastCloudGapToast = -120;
+let lastSunWarning = 0;
+let kp: KpSample = simulatedKp();
+let kpRefreshTimer = 900;
+let sunFilter: SunFilterMode = 'none';
+let sunspots = estimatedSunspotNumber();
+let sunspotsLive = false;
+let sunspotRefreshTimer = 6 * 3600;
+const touchSettings: TouchSettings = loadTouchSettings();
+applyTouchLayout(touchSettings);
+
 /** 真实 ISS 过境预报 */
 let issPasses: IssPass[] = [];
 let issPassStartedAt = 0;
@@ -495,6 +538,47 @@ function currentFov(): number {
   return currentOptics().trueFovDeg;
 }
 
+/** 当前视场中心的单位方向：目镜、相机、双筒与步行各自取自己的指向。 */
+function pointingDirection(): [number, number, number] {
+  if (mode === 'scope') return aimingMount().pointing();
+  if (mode === 'camera' && activeCameraUnit) {
+    return yawPitchToDirection(activeCameraUnit.yaw, activeCameraUnit.pitch);
+  }
+  const cosPitch = Math.cos(player.pitch);
+  return [-Math.sin(player.yaw) * cosPitch, Math.sin(player.pitch), -Math.cos(player.yaw) * cosPitch];
+}
+
+/**
+ * 当前方向上的有效云量：一半来自逐小时预报的平均云量，一半来自飘过的云团。
+ * 于是多云的夜里也会出现几十秒到几分钟的云隙，等一等就能拍到目标。
+ */
+function cloudOcclusion(): number {
+  const local = clouds?.occlusionAt(pointingDirection()) ?? weather.cloud * 0.6;
+  return Math.max(0, Math.min(1, weather.cloud * 0.55 + local * 0.45));
+}
+
+/** 成片质量损失：云挡住一半、结露毁掉另一半 */
+function conditionPenalty(): number {
+  return Math.max(0, Math.min(1, cloudOcclusion() * 0.6 + dew.amount() * 0.55));
+}
+
+/** 结露的视觉与 HUD：目镜/相机里按结露程度糊掉画面 */
+function applyDewVisual(): void {
+  const level = dew.amount();
+  const inOptics = mode !== 'walk' || binocularOn;
+  const strength = inOptics ? level : level * 0.35;
+  dewOverlay.style.opacity = strength > 0.02 ? String(Math.min(0.85, strength * 0.8)) : '0';
+  dewOverlay.style.backdropFilter = `blur(${(strength * 6).toFixed(1)}px)`;
+  dewOverlay.style.setProperty('-webkit-backdrop-filter', `blur(${(strength * 6).toFixed(1)}px)`);
+  dewChip.hidden = level < 0.08;
+  if (!dewChip.hidden) {
+    dewChip.textContent =
+      `${dew.label()} ${Math.round(level * 100)}%` +
+      (dew.isHeaterOn() ? ' · 除露带工作中' : dew.currentRisk() > 0.45 ? ' · 建议开启除露带' : '');
+    dewChip.classList.toggle('warn', level > 0.45 && !dew.isHeaterOn());
+  }
+}
+
 /** 月光有多亮：满月当空最亮，落山后归零。 */
 function computeGlare(): number {
   const jd = toJulianDate(state.time);
@@ -524,25 +608,25 @@ function lightPollutionGlow(): number {
 /** 肉眼能看到的极限星等，满月、白天、云量和光污染都会把它压下去。 */
 function nakedLimit(): number {
   const base = NAKED_EYE_LIMIT + lightPollutionBoost();
-  return Math.max(-3, base - glare * 2.8 - weather.cloud * 2.6 - daylight * 16);
+  return Math.max(-3, base - glare * 2.8 - cloudOcclusion() * 2.6 - daylight * 16 - dew.penalty() * 0.35);
 }
 
 /** 7×50 双筒镜的极限星等，比肉眼多一截，但远不如望远镜。 */
 function binocularLimit(): number {
   const base = Math.min(10.4, 2.7 + 5 * Math.log10(50)) + lightPollutionBoost() * 0.6;
-  return Math.max(-3, base - glare * 2.2 - weather.cloud * 2.0 - daylight * 16);
+  return Math.max(-3, base - glare * 2.2 - cloudOcclusion() * 2.0 - daylight * 16 - dew.penalty() * 0.6);
 }
 
-/** 目镜里的极限星等由口径决定，再被月光、日光和云量修正。 */
+/** 目镜里的极限星等由口径决定，再被月光、日光、云团和镜面结露修正。 */
 function scopeLimit(): number {
   const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT);
-  return Math.max(-3, base - glare * 2.2 - weather.cloud * 2.0 - daylight * 16);
+  return Math.max(-3, base - glare * 2.2 - cloudOcclusion() * 2.0 - daylight * 16 - dew.penalty());
 }
 
-/** 银河的显示强度：云量、月光和光污染都会冲淡它。 */
+/** 银河的显示强度：云量、月光、结露和光污染都会冲淡它。 */
 function milkyWayOpacity(): number {
   const base = 0.8 + lightPollutionBoost() * 0.25;
-  return Math.max(0.05, base * (1 - weather.cloud * 0.7) * (1 - glare * 0.3));
+  return Math.max(0.05, base * (1 - cloudOcclusion() * 0.7) * (1 - glare * 0.3) * (1 - dew.amount() * 0.55));
 }
 
 /** 把当下该看到的星等交给画面。 */
@@ -564,7 +648,7 @@ function applySkyLimit(): void {
 function updateDeepSkyContrast(): void {
   deepSky?.setContrast({
     apertureMm: binocularOn ? 50 : currentTelescope().apertureMm,
-    skyBrightness: clamp(glare + weather.cloud * 0.4 + lightPollutionGlow(), 0, 1),
+    skyBrightness: clamp(glare + cloudOcclusion() * 0.4 + lightPollutionGlow(), 0, 1),
     daylight,
   });
 }
@@ -627,6 +711,22 @@ async function refreshIssForecast(): Promise<void> {
   issPasses = passes;
 }
 
+/** 拉取 NOAA SWPC 实时 Kp，失败时退回离线估计 */
+async function refreshKp(): Promise<void> {
+  const sample = await fetchKpIndex(AbortSignal.timeout(8000));
+  kp = sample ?? simulatedKp();
+  refreshSkyInfo();
+}
+
+/** 拉取 NOAA SWPC 实测太阳黑子数，失败时继续用 11 年周期近似 */
+async function refreshSunspots(): Promise<void> {
+  const value = await fetchSunspotNumber(AbortSignal.timeout(8000));
+  if (value === null) return;
+  sunspots = value;
+  sunspotsLive = true;
+  refreshSkyInfo();
+}
+
 /** 刷新天气、天象与对应的画面参数 */
 function refreshSkyInfo(): void {
   const live =
@@ -638,7 +738,12 @@ function refreshSkyInfo(): void {
   eventBonus = eventBonusOf(skyEvents);
   meteorRate = meteorRateOf(skyEvents);
   meteors?.setActivity(meteorRate);
-  aurora?.setStorm(skyEvents.some((event) => event.kind === 'aurora-storm') ? 1.7 : 1);
+  // 极光强度由实时 Kp 决定，天象里的"极光爆发"再兜一个下限
+  const kpStorm = auroraMultiplier(kp.kp, state.latitude);
+  const eventStorm = skyEvents.some((event) => event.kind === 'aurora-storm') ? 1.5 : 1;
+  aurora?.setStorm(Math.max(kpStorm, eventStorm));
+  clouds?.setCover(weather.cloud);
+  clouds?.setWind(weather.windKmh ?? 8);
 
   const locationInfo = LOCATIONS[currentLocation];
   const liveTag = weather.live ? '实时' : '模拟';
@@ -646,15 +751,18 @@ function refreshSkyInfo(): void {
     weather.temperatureC !== undefined ? ` · ${Math.round(weather.temperatureC)}°C` : '';
   weatherChip.textContent =
     `${liveTag} · Bortle ${locationInfo.bortle} · 云量 ${Math.round(weather.cloud * 100)}%` +
-    ` · 视宁度 ${weather.seeingLabel}${tempText}`;
+    ` · 视宁度 ${weather.seeingLabel} · Kp ${kp.kp.toFixed(1)}${tempText}`;
   weatherChip.title = [
     weather.live
       ? `实时天气：${weather.source ?? 'Open-Meteo'}`
       : '实时天气暂不可用，当前为离线模拟',
     `天空亮度 ${locationInfo.sqm.toFixed(2)} mag/arcsec²（Bortle ${locationInfo.bortle}）`,
-    weather.windKmh !== undefined ? `风速 ${Math.round(weather.windKmh)} km/h` : '',
+    weather.windKmh !== undefined ? `风速 ${Math.round(weather.windKmh)} km/h：云团随风飘动，等云隙再拍` : '',
     weather.humidity !== undefined ? `湿度 ${Math.round(weather.humidity)}%` : '',
+    weather.dewPointC !== undefined ? `露点 ${weather.dewPointC.toFixed(1)}°C · 结露风险 ${Math.round(dew.currentRisk() * 100)}%` : '',
     weather.visibilityKm !== undefined ? `能见度 ${weather.visibilityKm.toFixed(0)} km` : '',
+    `地磁 Kp ${kp.kp.toFixed(1)}（${kpLabel(kp.kp)}）· ${kp.live ? kp.source : '离线估计'}`,
+    `太阳黑子数 ${sunspots}${sunspotsLive ? '（NOAA SWPC 实测）' : '（周期近似）'}`,
     blackMarble && blackMarble.location === currentLocation
       ? `NASA GIBS VIIRS 夜光：${blackMarble.label}（${blackMarble.index}/100）`
       : '',
@@ -856,6 +964,34 @@ function toggleMute(): void {
   toast(sound.toggleMute() ? '环境音已静音' : '恢复环境音');
 }
 
+/** H：除露带通电 / 断电 */
+function toggleDewHeater(): void {
+  if (!session.isOwned(DEW_HEATER.id)) {
+    toast('还没有除露带，去电脑「商店 → 配件」买一条');
+    return;
+  }
+  const on = !dew.isHeaterOn();
+  dew.setHeater(on);
+  toast(on ? '除露带通电，镜面上的露水会慢慢退去' : '除露带断电，注意露点差');
+}
+
+/** J：在目镜里循环切换太阳滤镜（none → 白光 → Hα） */
+function cycleSunFilter(): void {
+  const next = nextFilterMode(sunFilter, (id) => session.isOwned(id));
+  if (next === sunFilter) {
+    toast('还没有太阳滤镜，去电脑「商店 → 配件」购买巴德膜或 Hα 太阳镜');
+    return;
+  }
+  sunFilter = next;
+  sunView?.setFilter(sunFilter, sunspots);
+  toast(
+    sunFilter === 'none'
+      ? '已取下太阳滤镜'
+      : `装上${filterLabel(sunFilter)}：白天把镜筒对准太阳，按 R 记录观测`,
+  );
+  syncTouchUi();
+}
+
 /** A / S 级星空照片当天第一张上传，入选社区「每日一图」 */
 function claimDailyPick(entry: LogEntry): boolean {
   if (entry.kind !== '星空照片') return false;
@@ -891,11 +1027,15 @@ const laptop = new Laptop(session, {
     session.own(id);
     refreshWallet();
     const name = ACCESSORIES.find((item) => item.id === id)?.name ?? '配件';
-    const hint =
-      id === 'barlow'
-        ? '，进目镜后按 B 开关'
-        : '，在星图选好目标后进目镜按 T 自动寻星';
-    toast(`买下 ${name}${hint}`, true);
+    const hints: Record<string, string> = {
+      barlow: '，进目镜后按 B 开关',
+      goto: '，在星图选好目标后进目镜按 T 自动寻星',
+      dewHeater: '，起雾时按 H 通电除露',
+      solarWhite: '，白天进目镜按 J 装上白光滤镜看黑子',
+      solarHalpha: '，白天进目镜按 J 切到 Hα 看日珥',
+    };
+    if (id === DEW_HEATER.id) dew.setHeater(false);
+    toast(`买下 ${name}${hints[id] ?? ''}`, true);
     return true;
   },
   getLocation(): LocationId {
@@ -1390,6 +1530,7 @@ function leaveRoom(): void {
     if (meteors) meteors.group.visible = true;
     if (satellites) satellites.group.visible = true;
     if (aurora) aurora.group.visible = LOCATIONS[currentLocation].aurora;
+    if (clouds) clouds.group.visible = true;
     player.position.set(-5.3, 0, 8.2);
     player.yaw = -Math.PI / 2;
     player.pitch = 0.12;
@@ -1423,6 +1564,7 @@ function enterRoomNow(): void {
   if (meteors) meteors.group.visible = false;
   if (satellites) satellites.group.visible = false;
   if (aurora) aurora.group.visible = false;
+  if (clouds) clouds.group.visible = false;
   room.openCase();
   player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
   player.yaw = Math.PI;
@@ -1709,14 +1851,21 @@ function completeExposure(): void {
     fireballs: fireballsTotal,
     eventBonus,
     seeing: weather.seeing,
+    conditionPenalty: conditionPenalty(),
   });
   const totalSeconds = seconds * frames;
   const photoId =
     existing?.photoId ?? `shot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const eventTitle = skyEvents[0]?.title;
+  const penalty = conditionPenalty();
+  const conditionText =
+    penalty > 0.35
+      ? ` 云层遮挡与${dew.amount() > 0.15 ? '镜面结露' : '天气'}让成片反差打了折扣。`
+      : '';
   const note =
     `长曝光 ${totalSeconds} 秒（${frames} 帧堆栈），记录到 ${meteorsTotal} 条流星轨迹` +
-    (fireballsTotal > 0 ? `，其中 ${fireballsTotal} 颗火流星。` : '。');
+    (fireballsTotal > 0 ? `，其中 ${fireballsTotal} 颗火流星。` : '。') +
+    conditionText;
 
   let record: LogEntry;
   if (existing) {
@@ -2112,6 +2261,32 @@ function recordObservation(): void {
     if (!best || distance < best.distance) best = { target, distance };
   }
 
+  // 装了太阳滤镜的白天：对准太阳时记录太阳观测，而不是去找夜空目标
+  if (!binocularOn && sunFilter !== 'none' && !finderMode) {
+    const sun = sunViewAt(toJulianDate(state.time), state.latitude, state.longitude);
+    const sunDistance = angleBetween(pointing, sun.direction);
+    if (sun.altitude > 0 && sunDistance <= tolerance) {
+      const opticsNow = currentOptics();
+      const telescopeNow = currentTelescope();
+      session.addEntry({
+        targetId: sunFilter === 'halpha' ? 'sun-halpha' : 'sun-white',
+        targetName: sunFilter === 'halpha' ? '太阳（Hα 色球）' : '太阳（白光光球）',
+        catalog: sunFilter === 'halpha' ? 'Sol · Hα 656.3 nm' : 'Sol · White Light',
+        kind: sunFilter === 'halpha' ? '太阳（Hα）' : '太阳（白光）',
+        isoTime: state.time.toISOString(),
+        site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
+        gear: `${telescopeNow.apertureMm} mm ${typeLabel(telescopeNow.type)} · ${state.eyepieceMm} mm 目镜 · ${opticsNow.magnification.toFixed(0)}× · ${filterLabel(sunFilter)}`,
+        magnitude: -26.7,
+        note: `${solarNote(sunFilter, sunspots)} 太阳高度 ${sun.altitude.toFixed(1)}°，与视场中心角距 ${sunDistance.toFixed(2)}°。`,
+        valueBonus: Math.round(eventBonus * 100) / 100,
+        event: skyEvents[0]?.title,
+      });
+      toast(`已记录${sunFilter === 'halpha' ? ' Hα 色球' : '白光'}太阳观测 · 黑子数 ${sunspots}`, true);
+      refreshMissionBanner();
+      return;
+    }
+  }
+
   if (!best) {
     toast('视场里没有可记录的目标，先把天体调到中心再按 R');
     return;
@@ -2168,14 +2343,27 @@ function updateScopeHud(dt: number): void {
   scopeModeEl.textContent = finderMode
     ? '寻星镜'
     : `主镜 ${state.eyepieceMm} mm${barlowOn ? ' · 2× 巴洛' : ''}`;
-  scopeMetaEl.textContent = finderMode
-    ? '视场 6.00° · 粗对准用'
-    : `${optics.magnification.toFixed(0)}× · 视场 ${optics.trueFovDeg.toFixed(2)}°`;
+  scopeMetaEl.textContent =
+    (finderMode
+      ? '视场 6.00° · 粗对准用'
+      : `${optics.magnification.toFixed(0)}× · 视场 ${optics.trueFovDeg.toFixed(2)}°`) +
+    (sunFilter !== 'none' ? ` · ${filterLabel(sunFilter)}` : '');
   updateDeepSkyContrast();
 
   const pointing = aimingMount().pointing();
-  const altAz = altAzFromDirection(pointing[0], pointing[1], pointing[2]);
   const jd = toJulianDate(state.time);
+  const sun = sunViewAt(jd, state.latitude, state.longitude);
+  if (
+    !finderMode &&
+    sunFilter === 'none' &&
+    sun.altitude > 0 &&
+    angleBetween(pointing, sun.direction) < Math.max(0.5, currentFov() * 0.4) &&
+    Date.now() - lastSunWarning > 30_000
+  ) {
+    lastSunWarning = Date.now();
+    toast('危险：不能用未加滤镜的望远镜对准太阳！按 J 装上巴德膜或 Hα 太阳镜');
+  }
+  const altAz = altAzFromDirection(pointing[0], pointing[1], pointing[2]);
   const lst = localSiderealTime(jd, state.longitude);
   const equatorial = horizontalToEquatorial(altAz.altitude, altAz.azimuth, lst, state.latitude);
   scopeCoordEl.textContent = `${formatRa(equatorial.ra)} · ${formatDec(equatorial.dec)}`;
@@ -2189,7 +2377,9 @@ function updateScopeHud(dt: number): void {
   }
   if (!target) {
     scopeTitleEl.textContent = '自由观测';
-    scopeGuideEl.textContent = '在星图里选一个目标';
+    const cloudText = `当前方向云量 ${Math.round(cloudOcclusion() * 100)}%`;
+    const dewText = dew.amount() > 0.1 ? ` · ${dewLabel(dew.amount())}` : '';
+    scopeGuideEl.textContent = `在星图里选一个目标 · ${cloudText}${dewText}`;
     return;
   }
 
@@ -2395,29 +2585,30 @@ document.addEventListener('pointerlockchange', () => {
 
 /** 把一次"转视角/转镜筒"的位移应用到当前模式 */
 function applyLook(dx: number, dy: number, touch = false): void {
+  const touchGain = touch ? touchSettings.sensitivity : 1;
   if (mode === 'walk' && binocularOn) {
     // 双筒镜视场窄，按每像素对应的视场角换算，拖动手感接近目镜
     const perPixel = (BINOCULAR_FOV / Math.max(window.innerHeight, 1)) * 2;
-    const gain = touch ? 6 : 1;
+    const gain = (touch ? 6 : 1) * touchGain;
     player.yaw -= dx * perPixel * DEG * gain;
     player.pitch = clamp(player.pitch - dy * perPixel * DEG * gain, -1.15, 1.15);
     return;
   }
   if (mode === 'walk') {
-    player.look(dx * (touch ? 1.6 : 1), dy * (touch ? 1.6 : 1));
+    player.look(dx * (touch ? 1.6 : 1) * touchGain, dy * (touch ? 1.6 : 1) * touchGain);
   } else if (mode === 'scope') {
     if (gotoTween) return;
     const fov = currentFov();
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
     // 手指一次只能拖过半个屏幕，给一个较大的倍率，不然小视场里根本转不动
-    const gain = touch ? 12 : 1;
+    const gain = (touch ? 12 : 1) * touchGain;
     activeRig?.mount.slew(-dx * perPixel * gain, -dy * perPixel * gain);
   } else {
     if (photo.state === 'exposing') return;
     if (!activeCameraUnit) return;
     const fov = LENSES[photo.lens].fov;
     const perPixel = (fov / Math.max(window.innerHeight, 1)) * 2;
-    const gain = touch ? 2.5 : 1;
+    const gain = (touch ? 2.5 : 1) * touchGain;
     activeCameraUnit.yaw -= dx * perPixel * gain;
     activeCameraUnit.pitch = clamp(
       activeCameraUnit.pitch - dy * perPixel * gain,
@@ -2432,10 +2623,21 @@ window.addEventListener('mousemove', (event) => {
   applyLook(event.movementX, event.movementY);
 });
 
-// 触屏：一根手指拖动屏幕转视角，摇杆那根手指不会触发
+// 触屏：一根手指拖动屏幕转视角，双指捏合切寻星镜 / 镜头，轻点等于互动
+interface TouchPoint {
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  time: number;
+}
+const touchPoints = new Map<number, TouchPoint>();
 let lookPointer: number | null = null;
 let lookX = 0;
 let lookY = 0;
+let pinchStartDistance = 0;
+let pinchConsumed = false;
+let multiGesture = false;
 
 function isUiTarget(target: EventTarget | null): boolean {
   return (
@@ -2444,14 +2646,43 @@ function isUiTarget(target: EventTarget | null): boolean {
   );
 }
 
+function pinchDistance(): number {
+  const points = [...touchPoints.values()];
+  if (points.length < 2) return 0;
+  return Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+}
+
+/** 捏合一次触发一个动作，之后直到手指全部抬起都不再重复触发 */
+function triggerPinch(shrink: boolean): void {
+  if (mode === 'scope') {
+    toggleFinder();
+  } else if (mode === 'camera') {
+    applyLens((photo.lens + (shrink ? 1 : 3)) % LENSES.length);
+  }
+}
+
 document.addEventListener(
   'pointerdown',
   (event) => {
     if (!isTouchDevice || event.pointerType === 'mouse') return;
-    if (!isLocked() || isUiTarget(event.target) || lookPointer !== null) return;
-    lookPointer = event.pointerId;
-    lookX = event.clientX;
-    lookY = event.clientY;
+    if (!isLocked() || isUiTarget(event.target)) return;
+    touchPoints.set(event.pointerId, {
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      time: performance.now(),
+    });
+    if (touchPoints.size === 1) {
+      lookPointer = event.pointerId;
+      lookX = event.clientX;
+      lookY = event.clientY;
+    } else {
+      lookPointer = null;
+      multiGesture = true;
+      pinchStartDistance = pinchDistance();
+      pinchConsumed = false;
+    }
   },
   { passive: true },
 );
@@ -2459,6 +2690,19 @@ document.addEventListener(
 document.addEventListener(
   'pointermove',
   (event) => {
+    const point = touchPoints.get(event.pointerId);
+    if (!point) return;
+    point.x = event.clientX;
+    point.y = event.clientY;
+
+    if (touchPoints.size >= 2 && !pinchConsumed) {
+      const distance = pinchDistance();
+      if (Math.abs(distance - pinchStartDistance) > 55) {
+        pinchConsumed = true;
+        triggerPinch(distance < pinchStartDistance);
+      }
+      return;
+    }
     if (event.pointerId !== lookPointer) return;
     const dx = event.clientX - lookX;
     const dy = event.clientY - lookY;
@@ -2471,7 +2715,25 @@ document.addEventListener(
 );
 
 const endLook = (event: PointerEvent): void => {
+  const point = touchPoints.get(event.pointerId);
+  const count = touchPoints.size;
+  const quick = point ? performance.now() - point.time < 400 : false;
+  const still = point ? Math.hypot(point.x - point.startX, point.y - point.startY) < 12 : false;
+
+  // 双指轻点：开关笔记本电脑
+  if (count === 2 && multiGesture && !pinchConsumed && quick && still && event.type === 'pointerup') {
+    const points = [...touchPoints.values()];
+    if (points.every((p) => Math.hypot(p.x - p.startX, p.y - p.startY) < 12)) toggleLaptop();
+  }
+  // 单指轻点：等同于「互动 / 退出目镜」
+  if (count === 1 && !multiGesture && quick && still && event.type === 'pointerup') primaryAction();
+
+  touchPoints.delete(event.pointerId);
   if (event.pointerId === lookPointer) lookPointer = null;
+  if (touchPoints.size === 0) {
+    multiGesture = false;
+    pinchConsumed = false;
+  }
 };
 document.addEventListener('pointerup', endLook);
 document.addEventListener('pointercancel', endLook);
@@ -2527,6 +2789,10 @@ window.addEventListener('keydown', (event) => {
     toggleBinocular();
   } else if (event.code === 'KeyM') {
     toggleMute();
+  } else if (event.code === 'KeyH') {
+    toggleDewHeater();
+  } else if (event.code === 'KeyJ' && mode === 'scope') {
+    cycleSunFilter();
   } else if (event.code === 'Space' && mode === 'camera') {
     if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
     else startExposure();
@@ -2640,6 +2906,24 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
       case 'binocular':
         toggleBinocular();
         break;
+      case 'heater':
+        toggleDewHeater();
+        break;
+      case 'solar':
+        if (mode === 'scope') cycleSunFilter();
+        else toast('进目镜后才能切换太阳滤镜');
+        break;
+      case 'stats':
+        if (mode === 'walk') {
+          laptop.openWith('stats');
+          if (!isTouchDevice && isLocked()) document.exitPointerLock();
+          promptEl.hidden = true;
+          nearby = null;
+        }
+        break;
+      case 'mute':
+        toggleMute();
+        break;
       case 'lens':
         applyLens(Number(button.dataset.lens ?? 0));
         break;
@@ -2695,6 +2979,13 @@ function syncTouchUi(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-touch="case"]').forEach((button) => {
     button.classList.toggle('active', fieldCase.visible);
   });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="heater"]').forEach((button) => {
+    button.classList.toggle('active', dew.isHeaterOn());
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="solar"]').forEach((button) => {
+    button.classList.toggle('active', sunFilter !== 'none');
+    button.textContent = sunFilter === 'none' ? '太阳镜' : filterLabel(sunFilter).split('（')[0];
+  });
 }
 
 canvas.addEventListener('click', () => {
@@ -2740,8 +3031,17 @@ function openSettings(): void {
       apertureMm: telescope.apertureMm,
       focalLengthMm: telescope.focalLengthMm,
       quality: qualityLevel,
+      touchSensitivity: touchSettings.sensitivity,
+      touchLeftHanded: touchSettings.leftHanded,
+      isTouchDevice,
     },
     {
+      onTouchChange(sensitivity, leftHanded): void {
+        touchSettings.sensitivity = sensitivity;
+        touchSettings.leftHanded = leftHanded;
+        saveTouchSettings(touchSettings);
+        applyTouchLayout(touchSettings);
+      },
       onEyepieceChange(focalLengthMm): void {
         state.eyepieceMm = focalLengthMm;
       },
@@ -2846,6 +3146,31 @@ function animate(): void {
     void refreshBlackMarble();
   }
 
+  // Kp 每 15 分钟刷新一次（NOAA 一分钟一个点），太阳黑子数每 6 小时一次
+  kpRefreshTimer -= dt;
+  if (kpRefreshTimer <= 0) {
+    kpRefreshTimer = 900;
+    void refreshKp();
+  }
+  sunspotRefreshTimer -= dt;
+  if (sunspotRefreshTimer <= 0) {
+    sunspotRefreshTimer = 6 * 3600;
+    void refreshSunspots();
+  }
+
+  // 结露、云隙与除露带：按真实帧时间推进，不受模式切换影响
+  dew.update(dt, weather, sceneMode === 'field' ? daylight : 1);
+  applyDewVisual();
+  if (dew.amount() > 0.32 && !dewWarned) {
+    dewWarned = true;
+    toast(
+      session.isOwned(DEW_HEATER.id)
+        ? '镜面开始结露，按 H 给除露带通电'
+        : '镜面开始结露：星点变糊、极限星等下降，可以在商店买除露带',
+    );
+  }
+  if (dew.amount() < 0.08) dewWarned = false;
+
   // 直接对齐系统时间：低帧率或标签页切走后也能保持真实时刻，与 ISS / 天气一致
   state.time = new Date();
   updateHudClock();
@@ -2870,12 +3195,27 @@ function animate(): void {
       glare = computeGlare();
       sky?.setDaylight(daylight);
       sky?.setMoonlight(glare);
+      clouds?.setDaylight(daylight);
+      sunView?.setFilter(sunFilter, sunspots);
       sunView?.update(jd, state.latitude, state.longitude);
       moon?.setDaylight(daylight);
       world.setDaylight(daylight, sunAltitude, sunAzimuth);
       applySkyLimit();
       sky?.setMilkyWayOpacity(milkyWayOpacity());
     }
+    clouds?.update(dt);
+    const occlusion = cloudOcclusion();
+    if (
+      lastOcclusion > 0.45 &&
+      occlusion < Math.min(0.4, lastOcclusion * 0.55) &&
+      weather.cloud > 0.3 &&
+      daylight < 0.45 &&
+      elapsed - lastCloudGapToast > 90
+    ) {
+      lastCloudGapToast = elapsed;
+      toast('云隙出现了：当前方向云量骤降，抓紧这一会儿记录目标或开始曝光', true);
+    }
+    lastOcclusion = occlusion;
     sky?.update(jd, state.latitude, state.longitude);
     moon?.update(jd, state.latitude, state.longitude);
     // 广角（肉眼 / 双筒 / 相机）里行星保持约 2.5 像素的亮点，目镜里严格按真实视直径
@@ -2896,9 +3236,11 @@ function animate(): void {
       if (daylight < 0.45) meteors.update(dt);
     }
     if (aurora) {
-      const baseStorm = skyEvents.some((event) => event.kind === 'aurora-storm') ? 1.7 : 1;
+      // 实时 Kp 决定常态亮度，天象里的极光爆发与偶发事件再叠加短期增强
+      const kpStorm = auroraMultiplier(kp.kp, state.latitude);
+      const eventStorm = skyEvents.some((event) => event.kind === 'aurora-storm') ? 1.5 : 1;
       const boost = elapsed < auroraBoostUntil && LOCATIONS[currentLocation].aurora ? 2.0 : 1;
-      aurora.setStorm(Math.max(baseStorm, boost));
+      aurora.setStorm(Math.max(kpStorm, eventStorm, boost));
       aurora.update(elapsed, daylight);
     }
     satellites?.update(dt, daylight);
@@ -3031,6 +3373,7 @@ function animate(): void {
     meteors?.group,
     satellites?.group,
     aurora?.group,
+    clouds?.group,
   ]) {
     if (celestial) celestial.position.set(anchorX, camera.position.y, anchorZ);
   }
@@ -3052,7 +3395,9 @@ function animate(): void {
   camera.layers.set(0);
   camera.layers.enable(1);
 
-  const touchKey = `${mode}|${photo.state}|${photo.lens}|${barlowOn}|${finderMode}|${binocularOn}|${flashlightOn}|${fieldCase.visible}`;
+  const touchKey =
+    `${mode}|${photo.state}|${photo.lens}|${barlowOn}|${finderMode}|${binocularOn}|` +
+    `${flashlightOn}|${fieldCase.visible}|${sunFilter}|${dew.isHeaterOn()}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();
@@ -3096,6 +3441,9 @@ async function init(): Promise<void> {
   aurora.setEnabled(LOCATIONS[currentLocation].aurora);
   scene.add(aurora.group);
 
+  clouds = new CloudRenderer();
+  scene.add(clouds.group);
+
   planetView = new PlanetRenderer(TARGETS);
   scene.add(planetView.group);
 
@@ -3113,8 +3461,11 @@ async function init(): Promise<void> {
   void refreshLiveWeather();
   void refreshBlackMarble();
   void refreshIssForecast();
+  void refreshKp();
+  void refreshSunspots();
 
   // 开局在装备间里，星空先藏起来
+  clouds.group.visible = false;
   sky.group.visible = false;
   moon.group.visible = false;
   sunView.group.visible = false;
@@ -3144,6 +3495,15 @@ async function init(): Promise<void> {
       ? '开局在装备间：点「互动」推门出去，再用「铝箱」和「互动」架望远镜'
       : '开局在装备间：推门出去，按 3 放下铝箱，再按 E 取出三脚架',
   );
+
+  if (isTouchDevice && touchSettings.showGestureHint) {
+    touchSettings.showGestureHint = false;
+    saveTouchSettings(touchSettings);
+    window.setTimeout(
+      () => toast('触屏：双指捏合切寻星镜 / 换镜头，单指轻点画面等于「互动」'),
+      2600,
+    );
+  }
 }
 
 void init();

@@ -17,6 +17,8 @@ export interface PhotoQualityInput {
   eventBonus: number;
   /** 视宁度 1–5 */
   seeing: number;
+  /** 云层遮挡与结露带来的成片损失 0–1 */
+  conditionPenalty?: number;
 }
 
 const LENS_SCORE: Record<number, number> = {
@@ -48,11 +50,14 @@ export function evaluatePhoto(input: PhotoQualityInput): {
     Math.min(6, input.meteors) * 0.28 +
     input.fireballs * 0.9 +
     (input.eventBonus - 1) * 1.6 +
-    (input.seeing - 3) * 0.08;
+    (input.seeing - 3) * 0.08 -
+    Math.max(0, Math.min(1, input.conditionPenalty ?? 0)) * 1.9;
 
   const grade: PhotoGrade = score >= 4.2 ? 'S' : score >= 3.2 ? 'A' : score >= 2.1 ? 'B' : 'C';
   const stackBonus = 1 + (frames - 1) * 0.12;
-  const valueBonus = input.cameraBonus * stackBonus * input.eventBonus * GRADE_BONUS[grade];
+  const valueBonus =
+    input.cameraBonus * stackBonus * input.eventBonus * GRADE_BONUS[grade] *
+    (1 - Math.max(0, Math.min(1, input.conditionPenalty ?? 0)) * 0.3);
   return {
     grade,
     valueBonus: Math.round(valueBonus * 100) / 100,

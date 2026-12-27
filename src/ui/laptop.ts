@@ -21,6 +21,9 @@ import {
   readSaveSlot,
   storeCurrentSlot,
 } from '../game/session';
+import { DEW_HEATER } from '../game/dew';
+import { SOLAR_FILTERS } from '../game/solar';
+import { buildStatistics } from '../game/statistics';
 import { closeDialog, drawSketchCard, openDialog } from './panels';
 import {
   deleteAlbumPhoto,
@@ -41,6 +44,7 @@ export type LaptopApp =
   | 'codex'
   | 'review'
   | 'album'
+  | 'stats'
   | 'saves';
 
 export interface PublishResult {
@@ -107,7 +111,7 @@ export const GOTO_MODULE = {
     '装在赤道仪上的电动寻星组件：先在星图里选好目标，进目镜后按 T 自动转到目标位置，不用再手动一点点对。',
 } as const;
 
-export const ACCESSORIES = [BARLOW, GOTO_MODULE] as const;
+export const ACCESSORIES = [BARLOW, GOTO_MODULE, DEW_HEATER, ...SOLAR_FILTERS] as const;
 
 const TIP_BASE: Record<string, number> = {
   星系: 340,
@@ -202,6 +206,7 @@ export class Laptop {
       ['plan', '观测计划'],
       ['review', '今晚回顾'],
       ['album', '相册'],
+      ['stats', '观测统计'],
       ['achievements', '成就'],
       ['community', '天文社区'],
       ['locations', '地点'],
@@ -261,6 +266,7 @@ export class Laptop {
     else if (this.app === 'locations') this.renderLocations();
     else if (this.app === 'commissions') this.renderCommissions();
     else if (this.app === 'saves') this.renderSaves();
+    else if (this.app === 'stats') this.renderStats();
     else this.renderCodex();
   }
 
@@ -620,6 +626,83 @@ export class Laptop {
   }
 
   /** 存档槽位：载入会重新载入页面，导出 / 导入用于备份和换设备 */
+  /** 长期观测统计：从日志现算，含近 12 个月柱状图与分布 */
+  private renderStats(): void {
+    const stats = buildStatistics(this.session.entries, this.handlers.getTime());
+    this.content.append(
+      el('h3', 'laptop-title', '观测统计'),
+      el(
+        'p',
+        'laptop-note',
+        '按观测日志实时汇总：每晚首末一条记录的时间差估算当晚观测时长（10 分钟 – 6 小时）。日志只保留最近 60 条，旧记录会自动退出统计。',
+      ),
+    );
+
+    const grid = el('div', 'stat-grid');
+    const card = (label: string, value: string, sub = ''): HTMLElement => {
+      const item = el('div', 'stat-card');
+      item.append(el('span', 'stat-label', label), el('strong', 'stat-value', value));
+      if (sub) item.append(el('span', 'stat-sub', sub));
+      grid.append(item);
+      return item;
+    };
+    card('观测记录', `${stats.totalEntries} 条`, `覆盖 ${stats.nightCount} 个夜晚`);
+    card('累计观测时长', `${stats.estimatedHours.toFixed(1)} 小时`, '按每晚首末记录估算');
+    card('星空照片', `${stats.photoCount} 张`, `叠加 ${stats.totalFrames} 帧`);
+    card('不同目标', `${stats.uniqueTargets} 个`, `流星 ${stats.meteors} · 火流星 ${stats.fireballs}`);
+    card('连续观测', `${stats.streakDays} 天`, '从今天或昨天向前计');
+    card(
+      '最佳夜晚',
+      stats.bestNight ? stats.bestNight.date.slice(5) : '—',
+      stats.bestNight ? `${stats.bestNight.entries} 条 · ${stats.bestNight.hours.toFixed(1)} 小时` : '还没有记录',
+    );
+    this.content.append(grid);
+
+    // 近 12 个月：柱高按记录条数，悬停显示照片数与时长
+    this.content.append(el('h4', 'stat-heading', '近 12 个月'));
+    const chart = el('div', 'stat-chart');
+    const maxEntries = Math.max(1, ...stats.months.map((month) => month.entries));
+    for (const month of stats.months) {
+      const col = el('div', 'stat-bar-col');
+      const bar = el('div', 'stat-bar');
+      bar.style.height = `${Math.max(3, (month.entries / maxEntries) * 100)}%`;
+      if (month.entries > 0) bar.classList.add('filled');
+      col.append(bar, el('span', 'stat-bar-label', month.label));
+      col.title = `${month.year} 年 ${month.month} 月：${month.entries} 条记录 · ${month.photos} 张照片 · ${month.hours.toFixed(1)} 小时 · ${month.nights} 个夜晚`;
+      chart.append(col);
+    }
+    this.content.append(chart);
+
+    const rows = el('div', 'stat-rows');
+    const section = (title: string, items: Array<{ label: string; count: number }>): void => {
+      rows.append(el('h4', 'stat-heading', title));
+      const list = el('div', 'stat-list');
+      if (items.length === 0) {
+        list.append(el('p', 'laptop-empty', '还没有数据'));
+      } else {
+        const max = Math.max(...items.map((item) => item.count), 1);
+        for (const item of items.slice(0, 8)) {
+          const row = el('div', 'stat-row');
+          const fill = el('div', 'stat-row-fill');
+          fill.style.width = `${(item.count / max) * 100}%`;
+          const bar = el('span', 'stat-row-bar');
+          bar.append(fill);
+          row.append(
+            el('span', 'stat-row-name', item.label),
+            bar,
+            el('span', 'stat-row-value', String(item.count)),
+          );
+          list.append(row);
+        }
+      }
+      rows.append(list);
+    };
+    section('目标类型', stats.kinds);
+    section('观测地点', stats.sites);
+    section('照片评级', stats.grades);
+    this.content.append(rows);
+  }
+
   private renderSaves(): void {
     this.content.append(
       el('h3', 'laptop-title', '存档'),
@@ -899,9 +982,24 @@ export class Laptop {
       el(
         'p',
         'laptop-note',
-        '巴洛镜按 B 开关；GoTo 在星图里选好目标后进目镜按 T 自动转过去。',
+        '巴洛镜按 B、GoTo 按 T、除露带按 H、太阳滤镜按 J 切换；白天装好滤镜才能安全观测太阳。',
       ),
     );
+
+    const specsById: Record<string, Array<[string, string]>> = {
+      barlow: [['倍率', '有效焦距 ×2'], ['代价', '视场减半']],
+      goto: [['操作', '目镜里按 T'], ['前提', '先在星图选中目标']],
+      dewHeater: [['操作', '按 H 通电'], ['作用', '消除镜面结露']],
+      solarWhite: [['操作', '目镜里按 J'], ['波段', '白光全波段减光']],
+      solarHalpha: [['操作', '目镜里按 J'], ['波段', '656.28 nm 窄带']],
+    };
+    const ownedHint: Record<string, string> = {
+      barlow: '已拥有 · 目镜里按 B 开关',
+      goto: '已拥有 · 目镜里按 T 自动寻星',
+      dewHeater: '已拥有 · 按 H 开关除露带',
+      solarWhite: '已拥有 · 按 J 切换白光滤镜',
+      solarHalpha: '已拥有 · 按 J 切换到 Hα',
+    };
 
     const grid = el('div', 'shop-grid');
 
@@ -913,16 +1011,7 @@ export class Laptop {
       head.append(el('strong', 'scope-name', item.name), el('span', 'scope-type', '器材升级'));
 
       const specs = el('div', 'scope-specs');
-      const rows: Array<[string, string]> =
-        item.id === 'barlow'
-          ? [
-              ['倍率', '有效焦距 ×2'],
-              ['代价', '视场减半'],
-            ]
-          : [
-              ['操作', '目镜里按 T'],
-              ['前提', '先在星图选中目标'],
-            ];
+      const rows: Array<[string, string]> = specsById[item.id] ?? [['操作', '见说明']];
       for (const [key, value] of rows) {
         const row = el('div', 'scope-row');
         row.append(el('span', undefined, key), el('span', undefined, value));
@@ -934,10 +1023,7 @@ export class Laptop {
       action.type = 'button';
 
       if (owned) {
-        action.textContent =
-          item.id === 'barlow'
-            ? '已拥有 · 目镜里按 B 开关'
-            : '已拥有 · 目镜里按 T 自动寻星';
+        action.textContent = ownedHint[item.id] ?? '已拥有';
         action.disabled = true;
         action.classList.add('done');
       } else {

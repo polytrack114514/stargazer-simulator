@@ -13,6 +13,8 @@ export interface WeatherInfo {
   live?: boolean;
   temperatureC?: number;
   humidity?: number;
+  /** 露点温度（℃），与气温之差决定镜面结露速度 */
+  dewPointC?: number;
   windKmh?: number;
   visibilityKm?: number;
   /** 数据拉取时间（毫秒时间戳） */
@@ -76,6 +78,15 @@ export function simulatedWeatherAt(location: LocationId, time: Date): WeatherInf
   // 荒漠大气干燥稳定，视宁度至少是「一般」
   const seeing = location === 'desert' ? Math.min(5, Math.max(3, baseSeeing)) : baseSeeing;
 
+  // 离线时也给出温湿度与露点，结露系统不需要实时数据就能工作
+  const season = Math.cos(((time.getMonth() + 0.5) / 12) * Math.PI * 2);
+  const temperatureC = (location === 'greenland' ? -6 : location === 'desert' ? 12 : 7) - season * 7;
+  const humidity = Math.max(
+    28,
+    Math.min(96, (location === 'desert' ? 38 : 68) + (hourSeed - 0.5) * 26 + cloud * 12),
+  );
+  const dewPointC = temperatureC - (1 + (13 * (100 - humidity)) / 100);
+
   return {
     cloud,
     seeing,
@@ -83,6 +94,11 @@ export function simulatedWeatherAt(location: LocationId, time: Date): WeatherInf
     cloudLabel: cloudText(cloud),
     seeingLabel: SEEING_LABELS[seeing],
     live: false,
+    temperatureC,
+    humidity,
+    dewPointC,
+    windKmh: 6 + ((seed % 17) + Math.floor(hour)) % 11,
+    visibilityKm: Math.max(4, 24 - cloud * 16),
     source: '离线模拟',
   };
 }
@@ -209,6 +225,7 @@ export function weatherFromForecast(
     live: true,
     temperatureC: best.temperatureC,
     humidity: best.humidity,
+    dewPointC: best.dewPointC,
     windKmh: best.windKmh,
     visibilityKm: best.visibilityKm,
     updatedAt: forecast.fetchedAt,

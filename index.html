@@ -99,6 +99,17 @@
         z-index: 5;
       }
 
+      /* 镜面结露：盖在 3D 画面上、HUD 之下，模糊程度由结露量实时决定 */
+      #dew-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 4;
+        pointer-events: none;
+        opacity: 0;
+        background: radial-gradient(circle at 50% 45%, rgba(226, 238, 255, 0.05), rgba(190, 212, 235, 0.2));
+        transition: opacity 0.35s ease;
+      }
+
       #mission-banner {
         margin-top: 18px;
         padding: 7px 14px;
@@ -1353,6 +1364,83 @@
         background: rgba(40, 28, 10, 0.72);
       }
 
+      .sky-chip.dew {
+        color: #b8e4ff;
+        border-color: rgba(127, 200, 255, 0.4);
+      }
+
+      .sky-chip.dew.warn {
+        color: #ffd0a8;
+        border-color: rgba(255, 170, 110, 0.55);
+        background: rgba(52, 28, 14, 0.75);
+      }
+
+      /* ------------------------------------------------------- 观测统计 */
+      .stat-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 8px;
+      }
+      .stat-card {
+        display: grid;
+        gap: 4px;
+        padding: 10px 12px;
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.04);
+      }
+      .stat-label { font-size: 10px; color: var(--muted); }
+      .stat-value { font-size: 18px; }
+      .stat-sub { font-size: 10px; color: var(--muted); }
+      .stat-heading { margin: 16px 0 8px; font-size: 12px; }
+      .stat-chart {
+        display: flex;
+        align-items: flex-end;
+        gap: 6px;
+        height: 108px;
+        padding: 8px 6px 0;
+        border: 1px solid var(--panel-border);
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.03);
+      }
+      .stat-bar-col {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        height: 100%;
+        gap: 4px;
+      }
+      .stat-bar {
+        width: 100%;
+        max-width: 28px;
+        min-height: 3px;
+        border-radius: 4px 4px 0 0;
+        background: rgba(127, 178, 255, 0.14);
+      }
+      .stat-bar.filled { background: linear-gradient(180deg, #9dc4ff, rgba(127, 178, 255, 0.35)); }
+      .stat-bar-label { font-size: 9px; color: var(--muted); }
+      .stat-rows { display: grid; gap: 2px; }
+      .stat-list { display: grid; gap: 6px; }
+      .stat-row {
+        display: grid;
+        grid-template-columns: 96px 1fr 30px;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+      }
+      .stat-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .stat-row-bar {
+        position: relative;
+        height: 8px;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.06);
+        overflow: hidden;
+      }
+      .stat-row-fill { height: 100%; border-radius: 4px; background: rgba(127, 178, 255, 0.65); }
+      .stat-row-value { text-align: right; color: var(--muted); }
+
       /* ------------------------------------------------------- 装配 */
 
       .steps { display: grid; gap: 8px; }
@@ -1710,6 +1798,18 @@
 
       #touch-interact { min-width: 92px; font-size: 13px; }
 
+      /* 惯用手布局：摇杆与按钮整体左右互换 */
+      body[data-touch-layout="left"] #joystick {
+        left: auto;
+        right: max(16px, env(safe-area-inset-right));
+      }
+      body[data-touch-layout="left"] #touch-actions {
+        right: auto;
+        left: max(14px, env(safe-area-inset-left));
+        justify-items: start;
+      }
+      body[data-touch-layout="left"] .touch-row { justify-content: flex-start; }
+
       body[data-mode="walk"] .touch-scope,
       body[data-mode="walk"] .touch-camera,
       body[data-mode="walk"] .touch-binocular { display: none; }
@@ -1831,6 +1931,7 @@
       </div>
       <div id="sky-info">
         <span id="weather-chip" class="sky-chip">云量 — · 视宁度 —</span>
+        <span id="dew-chip" class="sky-chip dew" hidden></span>
         <span id="event-chip" class="sky-chip event" hidden></span>
       </div>
       <div id="crosshair"></div>
@@ -1901,12 +2002,17 @@
           <button type="button" data-touch="light">手电</button>
           <button type="button" data-touch="case">铝箱</button>
           <button type="button" data-touch="binocular">双筒</button>
+          <button type="button" data-touch="stats">统计</button>
+          <button type="button" data-touch="heater">除露</button>
+          <button type="button" data-touch="mute">静音</button>
         </div>
         <div class="touch-row touch-scope">
           <button type="button" data-touch="finder">寻星镜</button>
           <button type="button" data-touch="barlow">巴洛</button>
           <button type="button" data-touch="goto">寻星</button>
           <button type="button" data-touch="record">记录</button>
+          <button type="button" data-touch="solar">太阳镜</button>
+          <button type="button" data-touch="heater">除露</button>
         </div>
         <div class="touch-row touch-camera">
           <button type="button" data-touch="lens" data-lens="0">8mm</button>
@@ -1956,7 +2062,7 @@
           <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
           <li><kbd>B</kbd> 巴洛镜　<kbd>T</kbd> 自动寻星　<kbd>M</kbd> 静音</li>
           <li><kbd>V</kbd> 举起 / 放下 7×50 双筒镜</li>
-          <li><kbd>M</kbd> 环境音静音</li>
+          <li><kbd>M</kbd> 环境音静音　<kbd>H</kbd> 除露带　<kbd>J</kbd> 太阳滤镜（目镜内）</li>
           <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 手电筒</li>
           <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>
           <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
@@ -1965,10 +2071,14 @@
           <li>左下摇杆走动，拖动屏幕转头 / 转镜筒</li>
           <li>右下「互动」：装配、取三脚架、进出目镜</li>
           <li>「铝箱」「手电」「电脑」在步行时使用</li>
-          <li>目镜里用「寻星镜」「巴洛」「寻星」「记录」，相机里用快门和镜头</li>
+          <li>目镜里用「寻星镜」「巴洛」「寻星」「记录」「太阳镜」，相机里用快门和镜头</li>
+          <li>双指捏合：目镜里切寻星镜 / 主镜，相机里换镜头；双指轻点开关电脑</li>
+          <li>单指轻点画面等于「互动」；设置里可调拖动灵敏度与左右手布局</li>
         </ul>
       </div>
     </div>
+
+    <div id="dew-overlay"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

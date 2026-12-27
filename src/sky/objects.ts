@@ -4,6 +4,7 @@ import { moonNorthPole, moonState, sunEquatorial } from '../core/moon';
 import { galileanMoonStates, planetState, type PlanetId } from '../core/planets';
 import { QUALITY_PROFILES, type QualityLevel } from '../game/quality';
 import type { SkyTarget } from '../game/targets';
+import type { SunFilterMode } from '../game/solar';
 import { directionFromAltAz } from '../game/telescope';
 
 /** 天体都放在半径 100 的天球上，和星空点云同一层。 */
@@ -422,7 +423,17 @@ function makeDeepSkyTexture(
 
 /* ------------------------------------------------------------------ 太阳 */
 
-function makeSunTexture(): THREE.CanvasTexture {
+/** 确定性的小随机数，保证同一黑子数下贴图不闪动 */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0 || 1;
+  return () => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return state / 4_294_967_296;
+  };
+}
+
+/** 未装滤镜时只是一团带光晕的亮光 */
+function makeSunGlowTexture(): THREE.CanvasTexture {
   return makeTexture(256, (ctx, size) => {
     const center = size / 2;
     const gradient = ctx.createRadialGradient(center, center, 0, center, center, center);
@@ -437,15 +448,137 @@ function makeSunTexture(): THREE.CanvasTexture {
   });
 }
 
+/**
+ * 白光 / Hα 滤镜下的太阳圆面。
+ * 白光：暖白光球 + 临边昏暗 + 按黑子数生成的黑子群与米粒组织。
+ * Hα：氢线色球的红色圆盘，带亮谱斑、暗条和边缘日珥。
+ */
+function makeFilteredSunTexture(mode: 'white' | 'halpha', spots: number): THREE.CanvasTexture {
+  return makeTexture(512, (ctx, size) => {
+    const center = size / 2;
+    const radius = size * 0.47;
+    const random = seededRandom(mode === 'white' ? 4021 : 9137);
+
+    // 日珥画在圆盘外侧，先画再盖圆盘，只露出边缘的一圈
+    if (mode === 'halpha') {
+      for (let i = 0; i < 22; i += 1) {
+        const angle = random() * Math.PI * 2;
+        const height = radius * (0.03 + random() * 0.11);
+        const x = center + Math.cos(angle) * radius;
+        const y = center + Math.sin(angle) * radius;
+        ctx.beginPath();
+        ctx.moveTo(x - 5, y - 5);
+        ctx.lineTo(x + Math.cos(angle) * height, y + Math.sin(angle) * height);
+        ctx.strokeStyle = `rgba(255, 96, 72, ${0.45 + random() * 0.4})`;
+        ctx.lineWidth = 2 + random() * 4;
+        ctx.stroke();
+      }
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(center, center, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    const disc = ctx.createRadialGradient(center, center, radius * 0.1, center, center, radius);
+    if (mode === 'white') {
+      disc.addColorStop(0, '#fffdf3');
+      disc.addColorStop(0.72, '#fff4d6');
+      disc.addColorStop(1, '#e8c48c');
+    } else {
+      disc.addColorStop(0, '#ff8a63');
+      disc.addColorStop(0.7, '#e24a3a');
+      disc.addColorStop(1, '#8d241c');
+    }
+    ctx.fillStyle = disc;
+    ctx.fillRect(0, 0, size, size);
+
+    // 米粒组织 / 色球网络
+    const cells = mode === 'white' ? 900 : 420;
+    for (let i = 0; i < cells; i += 1) {
+      const angle = random() * Math.PI * 2;
+      const distance = Math.sqrt(random()) * radius;
+      const x = center + Math.cos(angle) * distance;
+      const y = center + Math.sin(angle) * distance;
+      ctx.fillStyle =
+        mode === 'white'
+          ? `rgba(214, 178, 122, ${0.03 + random() * 0.09})`
+          : `rgba(255, 160, 120, ${0.05 + random() * 0.16})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 1 + random() * (mode === 'white' ? 3 : 5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 黑子群：本影 + 半影，数量跟着太阳活动水平走
+    const groups = Math.min(10, Math.max(0, Math.round(spots / 14)));
+    if (groups > 0 && mode === 'white') {
+      for (let g = 0; g < groups; g += 1) {
+        const band = (random() - 0.5) * radius * 1.1;
+        const gx = center + (random() - 0.5) * radius * 1.4;
+        const gy = center + band * 0.8;
+        const count = 2 + Math.floor(random() * 4);
+        for (let i = 0; i < count; i += 1) {
+          const x = gx + (random() - 0.5) * radius * 0.16;
+          const y = gy + (random() - 0.5) * radius * 0.1;
+          const r = radius * (0.012 + random() * 0.024);
+          const penumbra = ctx.createRadialGradient(x, y, 0, x, y, r * 1.8);
+          penumbra.addColorStop(0, 'rgba(38, 28, 20, 0.95)');
+          penumbra.addColorStop(0.55, 'rgba(86, 62, 40, 0.72)');
+          penumbra.addColorStop(1, 'rgba(120, 90, 60, 0)');
+          ctx.fillStyle = penumbra;
+          ctx.beginPath();
+          ctx.arc(x, y, r * 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Hα 的亮谱斑与暗条
+    if (mode === 'halpha') {
+      for (let i = 0; i < 14; i += 1) {
+        const angle = random() * Math.PI * 2;
+        const distance = Math.sqrt(random()) * radius * 0.85;
+        const x = center + Math.cos(angle) * distance;
+        const y = center + Math.sin(angle) * distance;
+        const r = radius * (0.03 + random() * 0.09);
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, r);
+        glow.addColorStop(0, 'rgba(255, 214, 168, 0.72)');
+        glow.addColorStop(1, 'rgba(255, 120, 90, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      ctx.strokeStyle = 'rgba(90, 20, 18, 0.62)';
+      for (let i = 0; i < 5; i += 1) {
+        const y = center + (random() - 0.5) * radius * 1.2;
+        ctx.lineWidth = 1 + random() * 2;
+        ctx.beginPath();
+        ctx.moveTo(center - radius * 0.7, y);
+        ctx.bezierCurveTo(
+          center - radius * 0.2, y + (random() - 0.5) * 24,
+          center + radius * 0.2, y + (random() - 0.5) * 24,
+          center + radius * 0.7, y + (random() - 0.5) * 12,
+        );
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  });
+}
+
 /** 太阳：白昼挂在天空，接近地平线时变橙红。 */
 export class SunRenderer {
   readonly group = new THREE.Group();
   private readonly material: THREE.SpriteMaterial;
   private readonly sprite: THREE.Sprite;
+  private readonly glowTexture = makeSunGlowTexture();
+  private filter: SunFilterMode = 'none';
+  private spots = 0;
+  private filteredTextures: Partial<Record<'white' | 'halpha', THREE.CanvasTexture>> = {};
+  private textureSpots: Partial<Record<'white' | 'halpha', number>> = {};
 
   constructor() {
     this.material = new THREE.SpriteMaterial({
-      map: makeSunTexture(),
+      map: this.glowTexture,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -455,6 +588,36 @@ export class SunRenderer {
     this.sprite.scale.setScalar(9);
     this.group.add(this.sprite);
     this.group.visible = false;
+  }
+
+  /** 切换太阳观测滤镜；spots 是当前黑子数，决定白光贴图上的黑子群数量 */
+  setFilter(mode: SunFilterMode, spots = this.spots): void {
+    if (mode === this.filter && (mode === 'none' || spots === this.textureSpots[mode])) return;
+    this.filter = mode;
+    this.spots = spots;
+    if (mode === 'none') {
+      this.material.map = this.glowTexture;
+      this.material.blending = THREE.AdditiveBlending;
+      this.material.color.setRGB(1, 1, 1);
+      this.sprite.scale.setScalar(9);
+    } else {
+      if (!this.filteredTextures[mode] || this.textureSpots[mode] !== spots) {
+        this.filteredTextures[mode]?.dispose();
+        this.filteredTextures[mode] = makeFilteredSunTexture(mode, spots);
+        this.textureSpots[mode] = spots;
+      }
+      this.material.map = this.filteredTextures[mode] ?? null;
+      // 滤镜下太阳是真实圆面而不是发光光晕：用正常混合，黑子与日珥才看得清
+      this.material.blending = THREE.NormalBlending;
+      this.material.color.setRGB(1, 1, 1);
+      // 0.53° 视直径换算到半径 100 的天球约 0.93 个单位
+      this.sprite.scale.setScalar(1.05);
+    }
+    this.material.needsUpdate = true;
+  }
+
+  currentFilter(): SunFilterMode {
+    return this.filter;
   }
 
   update(jd: number, latitude: number, longitude: number): void {
@@ -467,12 +630,16 @@ export class SunRenderer {
     this.sprite.position.set(x * radius, y * radius, z * radius);
 
     const visibility = Math.max(0, Math.min(1, (position.altitude + 5) / 6));
-    this.material.opacity = visibility;
+    this.material.opacity = this.filter === 'none' ? visibility : Math.min(1, visibility * 1.4);
     this.group.visible = visibility > 0.01;
 
-    // 低空偏橙红，升高后接近暖白
+    // 低空偏橙红，升高后接近暖白；装了滤镜则由贴图本身决定颜色
     const warmth = Math.max(0, Math.min(1, 1 - position.altitude / 20));
-    this.material.color.setRGB(1, 0.95 - warmth * 0.35, 0.82 - warmth * 0.55);
+    this.material.color.setRGB(
+      1,
+      this.filter === 'none' ? 0.95 - warmth * 0.35 : 1,
+      this.filter === 'none' ? 0.82 - warmth * 0.55 : 1,
+    );
   }
 }
 
@@ -506,6 +673,20 @@ export class DeepSkyRenderer {
   }> = [];
 
   constructor(targets: readonly SkyTarget[]) {
+    // 目标表扩充到上百个后，给每个目标生成两张 512 贴图会吃掉大量显存；
+    // 这里按「类型 + 模糊/清晰 + 4 个形态变体」共享程序化贴图。
+    const textureCache = new Map<string, THREE.CanvasTexture>();
+    const textureFor = (kind: SkyTarget['kind'], index: number, sharp: boolean): THREE.CanvasTexture => {
+      const variant = index % 4;
+      const key = `${kind}-${sharp ? 'sharp' : 'blur'}-${variant}`;
+      let texture = textureCache.get(key);
+      if (!texture) {
+        texture = makeDeepSkyTexture(kind, 1013 + variant * 37, sharp);
+        textureCache.set(key, texture);
+      }
+      return texture;
+    };
+
     targets
       .filter(
         (target) =>
@@ -520,7 +701,7 @@ export class DeepSkyRenderer {
 
         const blur = new THREE.Sprite(
           new THREE.SpriteMaterial({
-            map: makeDeepSkyTexture(target.kind, 1013 + index * 37, false),
+            map: textureFor(target.kind, index, false),
             transparent: true,
             opacity: 0,
             depthWrite: false,
@@ -532,7 +713,7 @@ export class DeepSkyRenderer {
 
         const sharp = new THREE.Sprite(
           new THREE.SpriteMaterial({
-            map: makeDeepSkyTexture(target.kind, 1013 + index * 37, true),
+            map: textureFor(target.kind, index, true),
             transparent: true,
             opacity: 0,
             depthWrite: false,

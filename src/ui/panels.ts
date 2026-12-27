@@ -79,12 +79,17 @@ export interface SettingsState {
   apertureMm: number;
   focalLengthMm: number;
   quality: QualityLevel;
+  /** 触屏拖动灵敏度 0.5–2.0 */
+  touchSensitivity?: number;
+  touchLeftHanded?: boolean;
+  isTouchDevice?: boolean;
 }
 
 export interface SettingsHandlers {
   onEyepieceChange(focalLengthMm: number): void;
   onResetLog(): void;
   onQualityChange(level: QualityLevel): void;
+  onTouchChange?(sensitivity: number, leftHanded: boolean): void;
 }
 
 export function openSettingsPanel(state: SettingsState, handlers: SettingsHandlers): void {
@@ -185,6 +190,41 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     });
     quality.append(qualityRow, qualityNote);
     syncQuality();
+
+    if (state.isTouchDevice) {
+      const touch = element('section', 'field-group');
+      touch.append(element('h3', undefined, '触屏操作'));
+      const sliderRow = element('div', 'field-row');
+      const sliderLabel = element('label', undefined, '拖动灵敏度');
+      const slider = element('input');
+      slider.type = 'range';
+      slider.min = '0.5';
+      slider.max = '2';
+      slider.step = '0.1';
+      slider.value = String(state.touchSensitivity ?? 1);
+      sliderLabel.append(slider);
+      const valueLabel = element('span', 'readout-line', `${(state.touchSensitivity ?? 1).toFixed(1)}×`);
+      sliderRow.append(sliderLabel, valueLabel);
+      const hand = element('button', 'chip', (state.touchLeftHanded ? '左手' : '右手') + '布局');
+      hand.type = 'button';
+      let leftHanded = state.touchLeftHanded ?? false;
+      slider.addEventListener('input', () => {
+        const sensitivity = Number(slider.value);
+        valueLabel.textContent = `${sensitivity.toFixed(1)}×`;
+        handlers.onTouchChange?.(sensitivity, leftHanded);
+      });
+      hand.addEventListener('click', () => {
+        leftHanded = !leftHanded;
+        hand.textContent = (leftHanded ? '左手' : '右手') + '布局';
+        handlers.onTouchChange?.(Number(slider.value), leftHanded);
+      });
+      touch.append(
+        sliderRow,
+        hand,
+        element('p', 'muted', '双指捏合：目镜里切换寻星镜 / 主镜，相机里换镜头；单指轻点画面等于「互动」。'),
+      );
+      body.append(touch);
+    }
 
     const data = element('section', 'field-group');
     data.append(element('h3', undefined, '观测数据'));
