@@ -118,6 +118,8 @@ const scopeTitleEl = must<HTMLSpanElement>('scope-title');
 const scopeCoordEl = must<HTMLSpanElement>('scope-distance');
 const scopeMetaEl = must<HTMLSpanElement>('scope-meta');
 const scopeGuideEl = must<HTMLSpanElement>('scope-guide');
+const scopeImageRow = must<HTMLDivElement>('scope-image-row');
+const scopeImageSource = must<HTMLAnchorElement>('scope-image-source');
 const photoEl = must<HTMLDivElement>('photo');
 const photoLensEl = must<HTMLSpanElement>('photo-lens');
 const photoExifEl = must<HTMLSpanElement>('photo-exif');
@@ -347,6 +349,10 @@ let moon: MoonRenderer | null = null;
 let sunView: SunRenderer | null = null;
 let planetView: PlanetRenderer | null = null;
 let deepSky: DeepSkyRenderer | null = null;
+const REAL_IMAGE_SETTING = 'stargazer-real-deep-sky-images';
+let realDeepSkyImages = window.localStorage.getItem(REAL_IMAGE_SETTING) !== 'off';
+let scopeImageTargetId: string | null = null;
+let scopeImageUrl: string | null = null;
 let meteors: MeteorField | null = null;
 let aurora: AuroraRenderer | null = null;
 let satellites: SatelliteField | null = null;
@@ -2375,10 +2381,24 @@ function recordObservation(): void {
 
 let scopeHudTimer = 0;
 
+function updateScopeImageSource(targetId: string | null, url?: string | null): void {
+  if (scopeImageTargetId !== targetId) {
+    scopeImageTargetId = targetId;
+    scopeImageUrl = url ?? null;
+  } else if (url !== undefined) {
+    scopeImageUrl = url;
+  }
+  const visible = Boolean(targetId && targetId === selectedTargetId && scopeImageUrl);
+  scopeImageRow.hidden = !visible;
+  if (scopeImageUrl) scopeImageSource.href = scopeImageUrl;
+  else scopeImageSource.removeAttribute('href');
+}
+
 function updateScopeHud(dt: number): void {
   scopeHudTimer -= dt;
   if (scopeHudTimer > 0) return;
   scopeHudTimer = 0.1;
+  updateScopeImageSource(selectedTargetId);
 
   const optics = currentOptics();
   scopeModeEl.textContent = finderMode
@@ -2452,7 +2472,11 @@ function updateScopeHud(dt: number): void {
   const altitudeDelta = info.altitude - altAz.altitude;
 
   if (distance < Math.max(0.1, currentFov() * 0.25)) {
-    scopeGuideEl.textContent = '目标已在视场中心 · 按 R 记录';
+    const isDeepSky = target.kind === 'galaxy' || target.kind === 'nebula' || target.kind === 'cluster' || target.kind === 'planetary';
+    if (!finderMode && isDeepSky && realDeepSkyImages) deepSky?.requestRealImage(target);
+    const imageText = !finderMode && isDeepSky && realDeepSkyImages
+      ? (scopeImageUrl ? ' · NASA 实拍图' : ' · 实拍图按需加载') : '';
+    scopeGuideEl.textContent = `目标已在视场中心 · 按 R 记录${imageText}`;
     return;
   }
 
@@ -3075,8 +3099,16 @@ function openSettings(): void {
       touchSensitivity: touchSettings.sensitivity,
       touchLeftHanded: touchSettings.leftHanded,
       isTouchDevice,
+      realDeepSkyImages,
     },
     {
+      onRealDeepSkyImagesChange(enabled): void {
+        realDeepSkyImages = enabled;
+        window.localStorage.setItem(REAL_IMAGE_SETTING, enabled ? 'on' : 'off');
+        deepSky?.setRealImagesEnabled(enabled);
+        if (!enabled) updateScopeImageSource(selectedTargetId, null);
+        toast(enabled ? '深空 NASA 实拍图已开启（仅对准时加载）' : '已切换为程序化深空贴图');
+      },
       onTouchChange(sensitivity, leftHanded): void {
         touchSettings.sensitivity = sensitivity;
         touchSettings.leftHanded = leftHanded;
@@ -3488,7 +3520,8 @@ async function init(): Promise<void> {
   planetView = new PlanetRenderer(TARGETS);
   scene.add(planetView.group);
 
-  deepSky = new DeepSkyRenderer(TARGETS);
+  deepSky = new DeepSkyRenderer(TARGETS, (target, url) => updateScopeImageSource(target.id, url));
+  deepSky.setRealImagesEnabled(realDeepSkyImages);
   deepSky.setVisible(false);
   scene.add(deepSky.group);
 

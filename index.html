@@ -421,6 +421,7 @@
       #scope-title { font-weight: 600; }
       #scope-mode { color: var(--accent); }
       .scope-guide { color: var(--warn); }
+      #scope-image-row[hidden] { display: none; }
 
       .scope-help {
         position: absolute;
@@ -1984,6 +1985,7 @@
         <div class="scope-line"><span id="scope-mode">主镜</span><span id="scope-title">自由观测</span></div>
         <div class="scope-line muted"><span id="scope-distance">—</span><span id="scope-meta">—</span></div>
         <div class="scope-line"><span id="scope-guide" class="scope-guide">—</span></div>
+        <div class="scope-line" id="scope-image-row" hidden><a id="scope-image-source" class="nasa-link" target="_blank" rel="noopener noreferrer">NASA 实拍图 · 查看来源 ↗</a></div>
       </div>
       <div class="scope-help">拖动鼠标转动镜筒 · F 寻星镜 · B 巴洛 · T 自动寻星 · R 记录 · E 退出目镜</div>
     </div>

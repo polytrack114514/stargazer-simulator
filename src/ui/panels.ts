@@ -83,6 +83,8 @@ export interface SettingsState {
   touchSensitivity?: number;
   touchLeftHanded?: boolean;
   isTouchDevice?: boolean;
+  /** 是否在目镜中按需显示 NASA 深空实拍图 */
+  realDeepSkyImages?: boolean;
 }
 
 export interface SettingsHandlers {
@@ -90,6 +92,7 @@ export interface SettingsHandlers {
   onResetLog(): void;
   onQualityChange(level: QualityLevel): void;
   onTouchChange?(sensitivity: number, leftHanded: boolean): void;
+  onRealDeepSkyImagesChange?(enabled: boolean): void;
 }
 
 export function openSettingsPanel(state: SettingsState, handlers: SettingsHandlers): void {
@@ -190,6 +193,22 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     });
     quality.append(qualityRow, qualityNote);
     syncQuality();
+
+    const images = element('section', 'field-group');
+    images.append(element('h3', undefined, '深空实拍图'));
+    const imageButton = element('button', 'chip', state.realDeepSkyImages === false ? '已关闭 · 点击开启' : '已开启 · 点击关闭');
+    imageButton.type = 'button';
+    imageButton.classList.toggle('active', state.realDeepSkyImages !== false);
+    imageButton.addEventListener('click', () => {
+      state.realDeepSkyImages = state.realDeepSkyImages === false;
+      imageButton.textContent = state.realDeepSkyImages ? '已开启 · 点击关闭' : '已关闭 · 点击开启';
+      imageButton.classList.toggle('active', state.realDeepSkyImages);
+      handlers.onRealDeepSkyImagesChange?.(state.realDeepSkyImages);
+    });
+    images.append(
+      imageButton,
+      element('p', 'muted', '仅在主镜对准深空目标时从 NASA Image Library 按需加载 640px 图像，并缓存到本机；首次启动不预下载，离线或加载失败时保留程序化贴图。'),
+    );
 
     if (state.isTouchDevice) {
       const touch = element('section', 'field-group');

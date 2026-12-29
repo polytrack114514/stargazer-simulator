@@ -6,6 +6,7 @@ import { QUALITY_PROFILES, type QualityLevel } from '../game/quality';
 import type { SkyTarget } from '../game/targets';
 import type { SunFilterMode } from '../game/solar';
 import { directionFromAltAz } from '../game/telescope';
+import { fetchDeepSkyImage, loadDeepSkyBlob } from '../game/deepSkyImages';
 
 /** 天体都放在半径 100 的天球上，和星空点云同一层。 */
 const SKY_RADIUS = 100;
@@ -670,9 +671,15 @@ export class DeepSkyRenderer {
     blur: THREE.Sprite;
     sharp: THREE.Sprite;
     brightness: number;
+    proceduralMap: THREE.Texture;
+    realMap: THREE.Texture | null;
+    worldSize: number;
   }> = [];
+  private realImagesEnabled = true;
+  private readonly requested = new Set<string>();
 
-  constructor(targets: readonly SkyTarget[]) {
+  constructor(targets: readonly SkyTarget[], onImageSource?: (target: SkyTarget, url: string | null) => void) {
+    this.onImageSource = onImageSource;
     // 目标表扩充到上百个后，给每个目标生成两张 512 贴图会吃掉大量显存；
     // 这里按「类型 + 模糊/清晰 + 4 个形态变体」共享程序化贴图。
     const textureCache = new Map<string, THREE.CanvasTexture>();
@@ -724,8 +731,67 @@ export class DeepSkyRenderer {
         sharp.visible = false;
 
         this.group.add(blur, sharp);
-        this.sprites.push({ target, blur, sharp, brightness: surfaceBrightness(target) });
+        this.sprites.push({
+          target, blur, sharp, brightness: surfaceBrightness(target),
+          proceduralMap: sharp.material.map!, realMap: null, worldSize,
+        });
       });
+  }
+
+  private readonly onImageSource?: (target: SkyTarget, url: string | null) => void;
+
+  setRealImagesEnabled(enabled: boolean): void {
+    this.realImagesEnabled = enabled;
+    for (const item of this.sprites) {
+      item.sharp.material.map = enabled && item.realMap ? item.realMap : item.proceduralMap;
+      item.sharp.material.needsUpdate = true;
+      item.sharp.scale.setScalar(item.worldSize);
+      this.onImageSource?.(item.target, enabled && item.realMap ? this.realSources.get(item.target.id) ?? null : null);
+    }
+  }
+
+  private readonly realSources = new Map<string, string>();
+
+  /** 仅在目镜对准目标时调用；程序化贴图始终保留，加载失败或离线不影响观测。 */
+  requestRealImage(target: SkyTarget): void {
+    if (!this.realImagesEnabled || this.requested.has(target.id)) return;
+    const item = this.sprites.find((entry) => entry.target.id === target.id);
+    if (!item) return;
+    this.requested.add(target.id);
+    void (async () => {
+      const image = await fetchDeepSkyImage(target);
+      if (!image || !this.realImagesEnabled) return;
+      const blob = await loadDeepSkyBlob(target);
+      let bitmap: ImageBitmap | HTMLImageElement | null = null;
+      if (blob) {
+        try {
+          bitmap = await createImageBitmap(blob);
+        } catch {
+          bitmap = null;
+        }
+      }
+      if (!bitmap) {
+        bitmap = await new Promise<HTMLImageElement | null>((resolve) => {
+          const element = new Image();
+          element.crossOrigin = 'anonymous';
+          element.onload = () => resolve(element);
+          element.onerror = () => resolve(null);
+          element.src = image.url;
+        });
+      }
+      if (!bitmap) return;
+      const texture = new THREE.Texture(bitmap);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.needsUpdate = true;
+      item.realMap = texture;
+      this.realSources.set(target.id, image.pageUrl);
+      if (!this.realImagesEnabled) return;
+      item.sharp.material.map = texture;
+      item.sharp.material.needsUpdate = true;
+      const aspect = bitmap.width / Math.max(1, bitmap.height);
+      item.sharp.scale.set(item.worldSize * Math.max(1, aspect), item.worldSize * Math.max(1, 1 / aspect), 1);
+      this.onImageSource?.(target, image.pageUrl);
+    })().catch(() => undefined);
   }
 
   setVisible(visible: boolean): void {
