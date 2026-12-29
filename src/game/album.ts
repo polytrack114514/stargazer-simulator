@@ -3,6 +3,8 @@
  * 并在 2D 画布上做曝光增益、噪点、暗角与信息水印。
  */
 
+import { jpegWithExif, type PhotoExifData } from './exif';
+
 export interface AlbumPhoto {
   id: string;
   entryId: string;
@@ -14,6 +16,8 @@ export interface AlbumPhoto {
   grade: string;
   site: string;
   event?: string;
+  /** 拍摄时的完整设备、天气、位置与天象元数据 */
+  exif?: PhotoExifData;
   dataUrl: string;
 }
 
@@ -27,6 +31,7 @@ export interface PhotoMeta {
   site: string;
   event?: string;
   capturedAt: number;
+  exif?: PhotoExifData;
 }
 
 const DB_NAME = 'stargazer-album';
@@ -348,4 +353,43 @@ export function downloadDataUrl(dataUrl: string, filename: string): void {
   link.href = dataUrl;
   link.download = filename;
   link.click();
+}
+
+/** 旧版本照片没有 EXIF 时，用相册里已有字段补一份基础元数据。 */
+export function albumPhotoExif(photo: AlbumPhoto): PhotoExifData {
+  return photo.exif ?? basicPhotoExif(photo);
+}
+
+function basicPhotoExif(photo: AlbumPhoto): PhotoExifData {
+  return {
+    capturedAt: photo.createdAt,
+    targetName: photo.targetName,
+    camera: '未知相机',
+    lens: `${photo.lensMm} mm`,
+    focalLengthMm: photo.lensMm,
+    iso: 1600,
+    fNumber: 2.8,
+    exposureSeconds: photo.frames > 0 ? photo.seconds / photo.frames : photo.seconds,
+    totalExposureSeconds: photo.seconds,
+    frames: photo.frames,
+    site: photo.site,
+    grade: photo.grade,
+    event: photo.event,
+    software: 'Stargazer Simulator',
+  };
+}
+
+/**
+ * 下载带 EXIF 的 JPG。浏览器或图片格式异常时退回原始 data URL，
+ * 保证旧照片与 Safari 等环境仍能下载。
+ */
+export async function downloadAlbumPhoto(photo: AlbumPhoto, filename: string): Promise<boolean> {
+  try {
+    const blob = await jpegWithExif(photo.dataUrl, albumPhotoExif(photo));
+    downloadBlob(blob, filename);
+    return true;
+  } catch {
+    downloadDataUrl(photo.dataUrl, filename);
+    return false;
+  }
 }

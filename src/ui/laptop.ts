@@ -26,13 +26,15 @@ import { SOLAR_FILTERS } from '../game/solar';
 import { buildStatistics } from '../game/statistics';
 import { closeDialog, drawSketchCard, openDialog } from './panels';
 import {
+  albumPhotoExif,
   deleteAlbumPhoto,
+  downloadAlbumPhoto,
   downloadBlob,
-  downloadDataUrl,
   exportTimelapse,
   listAlbumPhotos,
   type AlbumPhoto,
 } from '../game/album';
+import { exifSummary } from '../game/exif';
 
 export type LaptopApp =
   | 'shop'
@@ -605,12 +607,28 @@ export class Laptop {
           `${photo.site} · ${photo.lensMm} mm · ISO 1600 · ${photo.seconds} s × ${photo.frames} 帧${photo.event ? ` · ${photo.event}` : ''}`,
         ),
       );
+      const details = el('details', 'exif-details');
+      details.append(el('summary', undefined, 'EXIF 观测信息'));
+      const exifList = el('dl', 'exif-list');
+      for (const [label, value] of exifSummary(albumPhotoExif(photo))) {
+        const row = el('div', 'exif-row');
+        row.append(el('dt', undefined, label), el('dd', undefined, value));
+        exifList.append(row);
+      }
+      details.append(exifList);
+      body.append(details);
       const row = el('div', 'save-actions');
-      const download = el('button', 'chip', '下载照片');
+      const download = el('button', 'chip', '下载 JPG（含 EXIF）');
       download.type = 'button';
-      download.addEventListener('click', () =>
-        downloadDataUrl(photo.dataUrl, `stargazer-${photo.id}.jpg`),
-      );
+      download.addEventListener('click', () => {
+        const label = download.textContent ?? '下载 JPG（含 EXIF）';
+        download.disabled = true;
+        download.textContent = '正在写入 EXIF…';
+        void downloadAlbumPhoto(photo, `stargazer-${photo.id}.jpg`).finally(() => {
+          download.disabled = false;
+          download.textContent = label;
+        });
+      });
       const remove = el('button', 'chip danger', '删除');
       remove.type = 'button';
       remove.addEventListener('click', () => {

@@ -986,6 +986,32 @@
         margin-bottom: 8px;
       }
 
+      .exif-details {
+        margin: 8px 0 10px;
+        padding: 8px 10px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.035);
+        font-size: 11px;
+      }
+
+      .exif-details summary {
+        cursor: pointer;
+        color: rgba(226, 236, 252, 0.86);
+        font-weight: 600;
+      }
+
+      .exif-list { display: grid; gap: 4px; margin: 8px 0 0; }
+
+      .exif-row {
+        display: grid;
+        grid-template-columns: 64px 1fr;
+        gap: 8px;
+      }
+
+      .exif-row dt { color: rgba(255, 255, 255, 0.46); }
+      .exif-row dd { margin: 0; color: rgba(255, 255, 255, 0.78); word-break: break-word; }
+
       .codex-progress {
         display: flex;
         align-items: center;

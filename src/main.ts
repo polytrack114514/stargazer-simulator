@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DEG, clamp, equatorialToHorizontal, horizontalToEquatorial, localSiderealTime, toJulianDate } from './core/astro';
 import { loadCatalog, type Star } from './core/catalog';
 import { resolveOptics, type Eyepiece } from './core/optics';
-import { moonState, sunEquatorial } from './core/moon';
+import { moonPhaseName, moonState, sunEquatorial } from './core/moon';
 import { formatLunarCoordinates, lunarFeatureAt } from './core/lunar';
 import { planetState, type PlanetId } from './core/planets';
 import { SkyRenderer } from './sky/sky';
@@ -63,6 +63,7 @@ import { CODEX_MILESTONES, commissionForEntry, commissionsForDate, localDateKey 
 import { eventBonusOf, getTonightEvents, meteorRateOf, type SkyEvent } from './game/events';
 import { DAILY_PICK_REWARD, evaluatePhoto } from './game/photography';
 import { decoratePhoto, listAlbumPhotos, saveAlbumPhoto, type PhotoMeta } from './game/album';
+import type { PhotoExifData } from './game/exif';
 import { buildTonightPlan } from './game/planning';
 import { QUALITY_PROFILES, loadQuality, saveQuality, type QualityLevel } from './game/quality';
 import { loadIssTle, nextIssPass, predictIssPasses, type IssPass } from './game/issPasses';
@@ -1854,8 +1855,9 @@ function completeExposure(): void {
     conditionPenalty: conditionPenalty(),
   });
   const totalSeconds = seconds * frames;
+  const capturedAt = Date.now();
   const photoId =
-    existing?.photoId ?? `shot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    existing?.photoId ?? `shot-${capturedAt.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const eventTitle = skyEvents[0]?.title;
   const penalty = conditionPenalty();
   const conditionText =
@@ -1905,6 +1907,43 @@ function completeExposure(): void {
   }
 
   if (capturedFrame) {
+    const locationInfo = LOCATIONS[currentLocation];
+    const lunar = moonState(toJulianDate(state.time));
+    const exif: PhotoExifData = {
+      capturedAt,
+      targetName: record.targetName,
+      camera: camera.name,
+      lens: lens.label,
+      focalLengthMm: lens.mm,
+      iso: 1600,
+      fNumber: 2.8,
+      exposureSeconds: seconds,
+      totalExposureSeconds: totalSeconds,
+      frames,
+      latitude: state.latitude,
+      longitude: state.longitude,
+      altitudeM: locationInfo.altitudeM,
+      site: locationInfo.name,
+      grade: quality.grade,
+      event: eventTitle,
+      cloudCover: weather.cloud,
+      seeing: weather.seeing,
+      seeingLabel: weather.seeingLabel,
+      transparency: weather.transparency,
+      temperatureC: weather.temperatureC,
+      humidity: weather.humidity,
+      windKmh: weather.windKmh,
+      dewPointC: weather.dewPointC,
+      dewAmount: dew.amount(),
+      kp: kp.kp,
+      kpLive: kp.live,
+      kpSource: kp.source,
+      bortle: locationInfo.bortle,
+      sqm: locationInfo.sqm,
+      moonPhase: lunar.phase,
+      moonPhaseName: moonPhaseName(lunar.phase),
+      software: 'Stargazer Simulator',
+    };
     void persistAlbumPhoto(capturedFrame, {
       targetName: record.targetName,
       lensMm: lens.mm,
@@ -1914,7 +1953,8 @@ function completeExposure(): void {
       grade: quality.grade,
       site: record.site,
       event: eventTitle,
-      capturedAt: Date.now(),
+      capturedAt,
+      exif,
     }, record);
   }
 
@@ -2018,6 +2058,7 @@ async function persistAlbumPhoto(
       grade: meta.grade,
       site: meta.site,
       event: meta.event,
+      exif: meta.exif,
       dataUrl,
     });
     if (saved) toast('照片已存进相册，按 1 打开电脑查看', true);
