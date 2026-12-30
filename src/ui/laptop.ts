@@ -587,6 +587,7 @@ export class Laptop {
         `${clock} · ${photo.lensMm} mm · ${photo.seconds} s · ${photo.frames} 帧`,
       ),
       el('span', 'album-grade', photo.grade),
+      el('span', 'album-exif-badge', 'EXIF'),
     );
     card.append(image, caption);
     return card;
@@ -608,6 +609,7 @@ export class Laptop {
         ),
       );
       const details = el('details', 'exif-details');
+      details.open = true;
       details.append(el('summary', undefined, 'EXIF 观测信息'));
       const exifList = el('dl', 'exif-list');
       for (const [label, value] of exifSummary(albumPhotoExif(photo))) {

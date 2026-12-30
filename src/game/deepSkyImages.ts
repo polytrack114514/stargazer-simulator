@@ -88,8 +88,12 @@ function pickImage(items: SearchItem[]): DeepSkyImage | null {
     if (!data?.nasa_id || !href) continue;
     const title = data.title ?? 'NASA';
     if (/logo|insignia|emblem|poster|illustration|artist/i.test(title)) continue;
+    // images-assets.nasa.gov 不返回 Access-Control-Allow-Origin，<img> 能显示，
+    // 但浏览器禁止把像素上传成 WebGL 纹理。wsrv 仅转发图片并补充 CORS 头，
+    // 页面来源仍指向 NASA 原图；请求失败时上层保留程序化贴图。
+    const transportUrl = `https://images.weserv.nl/?url=${encodeURIComponent(href.replace(/^https?:\/\//, ''))}&w=640&output=jpg`;
     return {
-      url: href,
+      url: transportUrl,
       pageUrl: `https://images.nasa.gov/details/${data.nasa_id}`,
       title,
       credit: [data.center, data.secondary_creator].filter(Boolean).join(' · ') || 'NASA',
