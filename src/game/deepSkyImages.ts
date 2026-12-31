@@ -2,7 +2,7 @@ import type { SkyTarget } from './targets';
 import { nasaQueryFor } from './nasaImages';
 import { BUNDLED_DEEP_SKY_IMAGES } from './deepSkyManifest';
 
-/** NASA 实拍深空图像：只请求 640px 缩略图，按需加载并持久缓存，失败静默回退。 */
+/** 实拍深空图像：内置图从同源目录读取，在线图只请求 640px 缩略图并按需持久缓存。 */
 export interface DeepSkyImage {
   url: string;
   pageUrl: string;

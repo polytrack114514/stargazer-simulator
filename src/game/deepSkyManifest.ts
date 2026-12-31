@@ -1,4 +1,4 @@
-// 常用深空目标的内置 NASA 实拍图；按需从同源静态目录读取，避免外部接口或跨域代理失败。
+// 常用深空目标的内置实拍图；按需从同源静态目录读取，避免外部接口或跨域代理失败。
 export interface BundledDeepSkyImage {
   file: string;
   pageUrl: string;
@@ -126,5 +126,71 @@ export const BUNDLED_DEEP_SKY_IMAGES: Record<string, BundledDeepSkyImage> = {
     "pageUrl": "https://images.nasa.gov/details/PIA23122",
     "title": "Spitzer Captures Messier 87",
     "credit": "JPL"
+  },
+  "m3": {
+    "file": "./deep-sky/m3.jpg",
+    "pageUrl": "https://www.spacetelescope.org/images/potw1914a/",
+    "title": "Blue rejuvenation",
+    "credit": "ESA/Hubble & NASA, G. Piotto et al."
+  },
+  "m7": {
+    "file": "./deep-sky/m7.jpg",
+    "pageUrl": "https://www.eso.org/public/images/eso1406a/",
+    "title": "The star cluster Messier 7",
+    "credit": "ESO"
+  },
+  "m10": {
+    "file": "./deep-sky/m10.jpg",
+    "pageUrl": "https://science.nasa.gov/missions/hubble/hubble-views-the-globular-cluster-m10/",
+    "title": "Hubble Views the Globular Cluster M10",
+    "credit": "ESA/Hubble & NASA"
+  },
+  "m13": {
+    "file": "./deep-sky/m13.jpg",
+    "pageUrl": "https://www.spacetelescope.org/images/potw1011a/",
+    "title": "The crowded heart of the Hercules globular cluster",
+    "credit": "ESA/Hubble and NASA"
+  },
+  "m15": {
+    "file": "./deep-sky/m15.jpg",
+    "pageUrl": "https://esahubble.org/images/heic1321a/",
+    "title": "New Hubble image of star cluster Messier 15",
+    "credit": "NASA, ESA"
+  },
+  "m20": {
+    "file": "./deep-sky/m20.jpg",
+    "pageUrl": "https://images.nasa.gov/details/PIA17834",
+    "title": "Storm of Stars in the Trifid Nebula",
+    "credit": "JPL"
+  },
+  "m22": {
+    "file": "./deep-sky/m22.jpg",
+    "pageUrl": "https://www.spacetelescope.org/images/potw1514a/",
+    "title": "The crammed centre of Messier 22",
+    "credit": "ESA/Hubble & NASA"
+  },
+  "m35": {
+    "file": "./deep-sky/m35.jpg",
+    "pageUrl": "https://www.eso.org/public/images/b10/",
+    "title": "Messier 35 – A cluster of stars",
+    "credit": "ESO/S. Brunier"
+  },
+  "m78": {
+    "file": "./deep-sky/m78.jpg",
+    "pageUrl": "https://www.eso.org/public/images/eso1105a/",
+    "title": "Messier 78: a reflection nebula in Orion",
+    "credit": "ESO/Igor Chekalin"
+  },
+  "m81": {
+    "file": "./deep-sky/m81.jpg",
+    "pageUrl": "https://images.nasa.gov/details/PIA09579",
+    "title": "M81 Galaxy is Pretty in Pink",
+    "credit": "JPL"
+  },
+  "m92": {
+    "file": "./deep-sky/m92.jpg",
+    "pageUrl": "https://esahubble.org/images/potw1449a/",
+    "title": "All that glitters",
+    "credit": "ESA/Hubble & NASA; Acknowledgement: Gilles Chapdelaine"
   }
 };
