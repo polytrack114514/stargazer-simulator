@@ -421,7 +421,9 @@
       #scope-title { font-weight: 600; }
       #scope-mode { color: var(--accent); }
       .scope-guide { color: var(--warn); }
-      #scope-image-row[hidden] { display: none; }
+      #scope-image-row[hidden], #photo-image-row[hidden] { display: none; }
+      #scope-image-row, #photo-image-row { gap: 8px; align-items: center; flex-wrap: wrap; }
+      #scope-image-retry { padding: 2px 8px; font-size: 11px; }
 
       .scope-help {
         position: absolute;
@@ -1998,7 +2000,7 @@
         <div class="scope-line"><span id="scope-mode">主镜</span><span id="scope-title">自由观测</span></div>
         <div class="scope-line muted"><span id="scope-distance">—</span><span id="scope-meta">—</span></div>
         <div class="scope-line"><span id="scope-guide" class="scope-guide">—</span></div>
-        <div class="scope-line" id="scope-image-row" hidden><a id="scope-image-source" class="nasa-link" target="_blank" rel="noopener noreferrer">NASA 实拍图 · 查看来源 ↗</a></div>
+        <div class="scope-line" id="scope-image-row" hidden><a id="scope-image-source" class="nasa-link" target="_blank" rel="noopener noreferrer">NASA 实拍图 · 查看来源 ↗</a><span id="scope-image-status" class="muted"></span><button id="scope-image-retry" type="button" class="chip" hidden>重试</button></div>
       </div>
       <div class="scope-help">拖动鼠标转动镜筒 · F 寻星镜 · B 巴洛 · T 自动寻星 · R 记录 · E 退出目镜</div>
     </div>
@@ -2030,6 +2032,7 @@
           <span id="photo-status">按 空格 开始曝光</span>
           <span id="photo-trails" class="muted"></span>
         </div>
+        <div class="photo-line" id="photo-image-row" hidden><a id="photo-image-source" class="nasa-link" target="_blank" rel="noopener noreferrer">NASA 实拍图 · 查看来源 ↗</a></div>
         <div class="photo-progress"><div id="photo-fill"></div></div>
       </div>
       <div class="photo-help">拖动鼠标取景 · 1–4 换镜头 · 空格 开始曝光 / 叠加一帧 · E 收起并取照片</div>

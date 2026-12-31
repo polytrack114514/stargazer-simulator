@@ -678,8 +678,13 @@ export class DeepSkyRenderer {
   private realImagesEnabled = true;
   private readonly requested = new Set<string>();
 
-  constructor(targets: readonly SkyTarget[], onImageSource?: (target: SkyTarget, url: string | null) => void) {
+  constructor(
+    targets: readonly SkyTarget[],
+    onImageSource?: (target: SkyTarget, url: string | null) => void,
+    onImageStatus?: (target: SkyTarget, status: 'loading' | 'loaded' | 'error') => void,
+  ) {
     this.onImageSource = onImageSource;
+    this.onImageStatus = onImageStatus;
     // 目标表扩充到上百个后，给每个目标生成两张 512 贴图会吃掉大量显存；
     // 这里按「类型 + 模糊/清晰 + 4 个形态变体」共享程序化贴图。
     const textureCache = new Map<string, THREE.CanvasTexture>();
@@ -739,6 +744,7 @@ export class DeepSkyRenderer {
   }
 
   private readonly onImageSource?: (target: SkyTarget, url: string | null) => void;
+  private readonly onImageStatus?: (target: SkyTarget, status: 'loading' | 'loaded' | 'error') => void;
 
   setRealImagesEnabled(enabled: boolean): void {
     this.realImagesEnabled = enabled;
@@ -752,15 +758,16 @@ export class DeepSkyRenderer {
 
   private readonly realSources = new Map<string, string>();
 
-  /** 仅在目镜对准目标时调用；程序化贴图始终保留，加载失败或离线不影响观测。 */
+  /** 对准深空目标时调用；程序化贴图始终保留，加载失败可明确重试。 */
   requestRealImage(target: SkyTarget): void {
     if (!this.realImagesEnabled || this.requested.has(target.id)) return;
     const item = this.sprites.find((entry) => entry.target.id === target.id);
     if (!item) return;
     this.requested.add(target.id);
+    this.onImageStatus?.(target, 'loading');
     void (async () => {
       const image = await fetchDeepSkyImage(target);
-      if (!image || !this.realImagesEnabled) return;
+      if (!image || !this.realImagesEnabled) throw new Error('NASA 图像暂不可用');
       const blob = await loadDeepSkyBlob(target);
       let bitmap: ImageBitmap | HTMLImageElement | null = null;
       if (blob) {
@@ -779,7 +786,7 @@ export class DeepSkyRenderer {
           element.src = image.url;
         });
       }
-      if (!bitmap) return;
+      if (!bitmap) throw new Error('图像解码失败');
       const texture = new THREE.Texture(bitmap);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.needsUpdate = true;
@@ -791,7 +798,16 @@ export class DeepSkyRenderer {
       const aspect = bitmap.width / Math.max(1, bitmap.height);
       item.sharp.scale.set(item.worldSize * Math.max(1, aspect), item.worldSize * Math.max(1, 1 / aspect), 1);
       this.onImageSource?.(target, image.pageUrl);
-    })().catch(() => undefined);
+      this.onImageStatus?.(target, 'loaded');
+    })().catch(() => {
+      this.requested.delete(target.id);
+      this.onImageStatus?.(target, 'error');
+    });
+  }
+
+  retryRealImage(target: SkyTarget): void {
+    this.requested.delete(target.id);
+    this.requestRealImage(target);
   }
 
   setVisible(visible: boolean): void {

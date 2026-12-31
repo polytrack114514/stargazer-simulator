@@ -120,6 +120,10 @@ const scopeMetaEl = must<HTMLSpanElement>('scope-meta');
 const scopeGuideEl = must<HTMLSpanElement>('scope-guide');
 const scopeImageRow = must<HTMLDivElement>('scope-image-row');
 const scopeImageSource = must<HTMLAnchorElement>('scope-image-source');
+const scopeImageStatus = must<HTMLSpanElement>('scope-image-status');
+const scopeImageRetry = must<HTMLButtonElement>('scope-image-retry');
+const photoImageRow = must<HTMLDivElement>('photo-image-row');
+const photoImageSource = must<HTMLAnchorElement>('photo-image-source');
 const photoEl = must<HTMLDivElement>('photo');
 const photoLensEl = must<HTMLSpanElement>('photo-lens');
 const photoExifEl = must<HTMLSpanElement>('photo-exif');
@@ -353,6 +357,7 @@ const REAL_IMAGE_SETTING = 'stargazer-real-deep-sky-images';
 let realDeepSkyImages = window.localStorage.getItem(REAL_IMAGE_SETTING) !== 'off';
 let scopeImageTargetId: string | null = null;
 let scopeImageUrl: string | null = null;
+const imageStatuses = new Map<string, 'loading' | 'loaded' | 'error'>();
 let meteors: MeteorField | null = null;
 let aurora: AuroraRenderer | null = null;
 let satellites: SatelliteField | null = null;
@@ -1773,6 +1778,7 @@ function enterCamera(unit: CameraUnit): void {
   state.cameraId = unit.id;
   unit.view.group.visible = false;
   photoEl.hidden = false;
+  deepSky?.setVisible(true);
   photoEl.classList.toggle('fisheye', LENSES[photo.lens].mm === 8);
   crosshair.hidden = true;
   promptEl.hidden = true;
@@ -1788,6 +1794,8 @@ function exitCamera(): void {
   if (activeCameraUnit) activeCameraUnit.view.group.visible = true;
   activeCameraUnit = null;
   photoEl.hidden = true;
+  photoImageRow.hidden = true;
+  deepSky?.setVisible(false);
   crosshair.hidden = false;
   applySkyLimit();
   sky?.setMilkyWayOpacity(milkyWayOpacity());
@@ -2080,6 +2088,15 @@ function updatePhotoHud(dt: number): void {
   photoHudTimer -= dt;
   if (photoHudTimer > 0) return;
   photoHudTimer = 0.08;
+
+  const selected = selectedTargetId ? findTarget(selectedTargetId) : null;
+  if (selected && realDeepSkyImages && (selected.kind === 'galaxy' || selected.kind === 'nebula' || selected.kind === 'cluster' || selected.kind === 'planetary')) {
+    const info = targetDirection(selected);
+    if (info && angleBetween(pointingDirection(), info.direction) < Math.max(0.1, LENSES[photo.lens].fov * DEG * 0.25)) {
+      deepSky?.requestRealImage(selected);
+    }
+  }
+  updateScopeImageSource(selectedTargetId);
 
   const lens = LENSES[photo.lens];
   photoLensEl.textContent = lens.label;
@@ -2388,11 +2405,44 @@ function updateScopeImageSource(targetId: string | null, url?: string | null): v
   } else if (url !== undefined) {
     scopeImageUrl = url;
   }
-  const visible = Boolean(targetId && targetId === selectedTargetId && scopeImageUrl);
+  const status = targetId ? imageStatuses.get(targetId) : undefined;
+  const visible = Boolean(targetId && targetId === selectedTargetId && realDeepSkyImages && (scopeImageUrl || status));
   scopeImageRow.hidden = !visible;
+  scopeImageSource.hidden = !scopeImageUrl;
+  scopeImageStatus.hidden = scopeImageUrl !== null;
+  scopeImageRetry.hidden = status !== 'error';
   if (scopeImageUrl) scopeImageSource.href = scopeImageUrl;
   else scopeImageSource.removeAttribute('href');
+  if (status === 'loading') scopeImageStatus.textContent = 'NASA 实拍图加载中…';
+  if (status === 'error') scopeImageStatus.textContent = '实拍图加载失败（仍使用程序化贴图）';
+  const photoStatus = targetId ? imageStatuses.get(targetId) : undefined;
+  photoImageRow.hidden = !(targetId === selectedTargetId && realDeepSkyImages && (photoStatus || (url && mode === 'camera')));
+  if (url) {
+    photoImageSource.href = url;
+    photoImageSource.textContent = 'NASA 实拍图 · 查看来源 ↗';
+  } else {
+    photoImageSource.removeAttribute('href');
+    photoImageSource.textContent = status === 'error'
+      ? 'NASA 实拍图加载失败 · 可回目镜重试'
+      : 'NASA 实拍图加载中…';
+  }
 }
+
+function updateRealImageStatus(target: SkyTarget, status: 'loading' | 'loaded' | 'error'): void {
+  imageStatuses.set(target.id, status);
+  updateScopeImageSource(target.id);
+  if (target.id === selectedTargetId) {
+    photoImageRow.hidden = !realDeepSkyImages;
+    photoImageSource.textContent = status === 'error'
+      ? 'NASA 实拍图加载失败 · 可回目镜重试'
+      : 'NASA 实拍图 · 查看来源 ↗';
+  }
+}
+
+scopeImageRetry.addEventListener('click', () => {
+  const target = selectedTargetId ? findTarget(selectedTargetId) : null;
+  if (target) deepSky?.retryRealImage(target);
+});
 
 function updateScopeHud(dt: number): void {
   scopeHudTimer -= dt;
@@ -3520,7 +3570,13 @@ async function init(): Promise<void> {
   planetView = new PlanetRenderer(TARGETS);
   scene.add(planetView.group);
 
-  deepSky = new DeepSkyRenderer(TARGETS, (target, url) => updateScopeImageSource(target.id, url));
+  deepSky = new DeepSkyRenderer(
+    TARGETS,
+    (target, url) => {
+      if (target.id === selectedTargetId) updateScopeImageSource(target.id, url);
+    },
+    updateRealImageStatus,
+  );
   deepSky.setRealImagesEnabled(realDeepSkyImages);
   deepSky.setVisible(false);
   scene.add(deepSky.group);
