@@ -3172,7 +3172,9 @@ function openSettings(): void {
         window.localStorage.setItem(REAL_IMAGE_SETTING, enabled ? 'on' : 'off');
         deepSky?.setRealImagesEnabled(enabled);
         if (!enabled) updateScopeImageSource(selectedTargetId, null);
-        toast(enabled ? '深空 NASA 实拍图已开启（仅对准时加载）' : '已切换为程序化深空贴图');
+        const selected = selectedTargetId ? findTarget(selectedTargetId) : null;
+        if (enabled && selected) deepSky?.requestRealImage(selected);
+        toast(enabled ? '深空 NASA 实拍图已开启，常用目标使用内置实拍图' : '已切换为程序化深空贴图');
       },
       onTouchChange(sensitivity, leftHanded): void {
         touchSettings.sensitivity = sensitivity;

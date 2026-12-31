@@ -1,5 +1,5 @@
 /* 离线缓存：应用外壳、星表与大贴图走缓存优先，页面与其余资源走网络优先 */
-const CACHE = 'stargazer-v3';
+const CACHE = 'stargazer-v4';
 const PRECACHE = [
   './',
   './index.html',

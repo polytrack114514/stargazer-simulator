@@ -256,7 +256,7 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     });
     data.append(reset);
 
-    body.append(site, time, optics, quality, data);
+    body.append(site, time, optics, quality, images, data);
   });
 }
 

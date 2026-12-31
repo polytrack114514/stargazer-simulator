@@ -174,7 +174,8 @@ src/
 │  ├─ touchSettings.ts  触屏灵敏度与惯用手布局
 │  ├─ blackMarble.ts    NASA GIBS VIIRS 夜光采样
 │  ├─ nasaImages.ts     NASA Image Library 图鉴参考照片检索
-│  ├─ deepSkyImages.ts  深空 NASA 实拍图按需检索与 IndexedDB 缓存
+│  ├─ deepSkyImages.ts  深空实拍图加载（内置优先、在线检索与 IndexedDB 缓存）
+│  ├─ deepSkyManifest.ts 20 个常用深空目标的内置 NASA 实拍图清单
 │  ├─ achievements.ts   观测成就
 │  ├─ commissions.ts    每日委托与图鉴里程碑
 │  ├─ bounties.ts       社区悬赏
@@ -225,7 +226,7 @@ public/
 - 星表：`stars.deep.bin` 由 [d3-celestial](https://github.com/ofrohn/d3-celestial) 的 `stars.14.json` 转换而来（BSD-3-Clause），原始数据派生自 [HYG Database](https://github.com/astronexus/HYG-Database)（CC BY-SA 4.0）。
 - 月面贴图与高程：NASA SVS CGI Moon Kit / LRO LROC / LOLA（公有领域）。
 - 日月食历表：NASA GSFC Eclipse Web Site。
-- 参考照片：NASA Image and Video Library API。
+- 参考照片：NASA Image and Video Library API；20 个常用深空目标的 640px 实拍图随应用内置在 `public/deep-sky/`，按需从同源加载，其余目标使用在线检索与缓存。
 - 夜光采样：NASA GIBS VIIRS Black Marble。
 - 光污染参考：World Atlas of Artificial Night Sky Brightness、Light Pollution Atlas 2020。
 - 实时天气：Open-Meteo。

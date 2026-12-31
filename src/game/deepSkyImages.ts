@@ -1,5 +1,6 @@
 import type { SkyTarget } from './targets';
 import { nasaQueryFor } from './nasaImages';
+import { BUNDLED_DEEP_SKY_IMAGES } from './deepSkyManifest';
 
 /** NASA 实拍深空图像：只请求 640px 缩略图，按需加载并持久缓存，失败静默回退。 */
 export interface DeepSkyImage {
@@ -113,8 +114,10 @@ async function searchNasa(target: SkyTarget): Promise<DeepSkyImage | null> {
   return pickImage(payload.collection?.items ?? []);
 }
 
-/** 返回 null 表示未找到或暂时离线；调用方应保留程序化贴图。 */
+/** 常用目标优先使用随应用发布的内置实拍图，不依赖外网、API 或跨域代理。 */
 export function fetchDeepSkyImage(target: SkyTarget): Promise<DeepSkyImage | null> {
+  const bundled = BUNDLED_DEEP_SKY_IMAGES[target.id];
+  if (bundled) return Promise.resolve({ ...bundled, url: bundled.file });
   const existing = pending.get(target.id);
   if (existing) return existing;
   const request = (async () => {
@@ -144,8 +147,20 @@ export function fetchDeepSkyImage(target: SkyTarget): Promise<DeepSkyImage | nul
   return request;
 }
 
-/** 下载纹理：优先使用本地 Blob，离线也能显示已看过的目标。 */
+/** 下载纹理：内置图从同源静态目录读取，其余目标再查 IndexedDB 缓存。 */
 export async function loadDeepSkyBlob(target: SkyTarget): Promise<Blob | null> {
+  const bundled = BUNDLED_DEEP_SKY_IMAGES[target.id];
+  if (bundled) {
+    try {
+      const response = await fetch(bundled.file, { signal: AbortSignal.timeout(10_000) });
+      if (response.ok) {
+        const blob = await response.blob();
+        if (blob.size > 0) return blob;
+      }
+    } catch {
+      // 静态资源缺失时继续尝试旧缓存
+    }
+  }
   try {
     return (await readStored(target))?.blob ?? null;
   } catch {
