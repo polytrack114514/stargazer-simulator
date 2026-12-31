@@ -207,7 +207,7 @@ export function openSettingsPanel(state: SettingsState, handlers: SettingsHandle
     });
     images.append(
       imageButton,
-      element('p', 'muted', '仅在主镜对准深空目标时从 NASA Image Library 按需加载 640px 图像，并缓存到本机；首次启动不预下载，离线或加载失败时保留程序化贴图。'),
+      element('p', 'muted', '选中深空目标后即从 NASA Image Library 后台加载 640px 图像，成功后直接替代程序化贴图；主镜与相机均可用，离线或失败时保留程序化贴图。'),
     );
 
     if (state.isTouchDevice) {

@@ -896,6 +896,15 @@ function toggleBarlow(): void {
   toast(barlowOn ? '接上 2× 巴洛镜：放大倍率翻倍，视场减半' : '取下巴洛镜');
 }
 
+function selectObservationTarget(id: string): void {
+  selectedTargetId = id;
+  updateScopeImageSource(id);
+  const target = findTarget(id);
+  if (target && realDeepSkyImages && (target.kind === 'galaxy' || target.kind === 'nebula' || target.kind === 'cluster' || target.kind === 'planetary')) {
+    deepSky?.requestRealImage(target);
+  }
+}
+
 function gotoTarget(): void {
   if (!session.isOwned('goto')) {
     toast('还没有 GoTo 自动寻星模块：在商店的「配件」里购买');
@@ -1079,9 +1088,9 @@ const laptop = new Laptop(session, {
     return issPasses.filter((pass) => pass.end >= now);
   },
   onSelectTarget(id: string): void {
-    selectedTargetId = id;
+    selectObservationTarget(id);
     const target = findTarget(id);
-    if (target) toast(`已选中 ${target.name}，按 M 打开星图查看位置`);
+    if (target) toast(`已选中 ${target.name}，正在准备实拍图；按 M 打开星图查看位置`);
   },
   getAchievementStats(): AchievementStats {
     return achievementStats();
@@ -1695,9 +1704,9 @@ function openStarChart(): void {
     aim: { altitude: altAz.altitude, azimuth: altAz.azimuth },
     selectedId: selectedTargetId,
     onSelect(id: string): void {
-      selectedTargetId = id;
+      selectObservationTarget(id);
       const target = findTarget(id);
-      if (target) toast(`已选中 ${target.name}，进目镜后按提示把它对准中心`);
+      if (target) toast(`已选中 ${target.name}，实拍图已在后台准备`);
     },
   });
 }
@@ -1716,6 +1725,9 @@ function enterScope(rig: Rig): void {
   crosshair.hidden = true;
   promptEl.hidden = true;
   deepSky?.setVisible(true);
+  const selected = selectedTargetId ? findTarget(selectedTargetId) : null;
+  if (selected && realDeepSkyImages) deepSky?.requestRealImage(selected);
+  updateScopeImageSource(selectedTargetId);
   applySkyLimit();
   updateDeepSkyContrast();
   applyFlashlight();
@@ -1779,6 +1791,9 @@ function enterCamera(unit: CameraUnit): void {
   unit.view.group.visible = false;
   photoEl.hidden = false;
   deepSky?.setVisible(true);
+  const selected = selectedTargetId ? findTarget(selectedTargetId) : null;
+  if (selected && realDeepSkyImages) deepSky?.requestRealImage(selected);
+  updateScopeImageSource(selectedTargetId);
   photoEl.classList.toggle('fisheye', LENSES[photo.lens].mm === 8);
   crosshair.hidden = true;
   promptEl.hidden = true;

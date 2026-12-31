@@ -664,6 +664,34 @@ export interface ContrastSettings {
  * 每个目标有两层贴图：糊的一层给小口径，带结构的一层给大口径，
  * 亮度则由表面亮度和当下的观测条件决定。
  */
+/** 把实拍图的纯黑背景变成透明，保留星云结构，避免正常混合时出现黑方块。 */
+function makeRealSkyTexture(bitmap: ImageBitmap | HTMLImageElement): THREE.Texture {
+  const width = bitmap.width;
+  const height = bitmap.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) {
+    const fallback = new THREE.Texture(bitmap);
+    fallback.colorSpace = THREE.SRGBColorSpace;
+    fallback.needsUpdate = true;
+    return fallback;
+  }
+  context.drawImage(bitmap, 0, 0);
+  const pixels = context.getImageData(0, 0, width, height);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const light = Math.max(pixels.data[i], pixels.data[i + 1], pixels.data[i + 2]);
+    // JPEG 的纯黑通常不是严格的 0，留一点容差避免整张图带着灰黑底色。
+    pixels.data[i + 3] = light <= 20 ? 0 : Math.min(255, (light - 18) * 1.8);
+  }
+  context.putImageData(pixels, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export class DeepSkyRenderer {
   readonly group = new THREE.Group();
   private readonly sprites: Array<{
@@ -750,6 +778,7 @@ export class DeepSkyRenderer {
     this.realImagesEnabled = enabled;
     for (const item of this.sprites) {
       item.sharp.material.map = enabled && item.realMap ? item.realMap : item.proceduralMap;
+      item.sharp.material.blending = enabled && item.realMap ? THREE.NormalBlending : THREE.AdditiveBlending;
       item.sharp.material.needsUpdate = true;
       item.sharp.scale.setScalar(item.worldSize);
       this.onImageSource?.(item.target, enabled && item.realMap ? this.realSources.get(item.target.id) ?? null : null);
@@ -787,14 +816,15 @@ export class DeepSkyRenderer {
         });
       }
       if (!bitmap) throw new Error('图像解码失败');
-      const texture = new THREE.Texture(bitmap);
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.needsUpdate = true;
+      const texture = makeRealSkyTexture(bitmap);
       item.realMap = texture;
       this.realSources.set(target.id, image.pageUrl);
       if (!this.realImagesEnabled) return;
+      // 实拍图直接替代程序化贴图：关掉模糊层，使用正常混合避免黑底盖住星空。
       item.sharp.material.map = texture;
+      item.sharp.material.blending = THREE.NormalBlending;
       item.sharp.material.needsUpdate = true;
+      item.blur.visible = false;
       const aspect = bitmap.width / Math.max(1, bitmap.height);
       item.sharp.scale.set(item.worldSize * Math.max(1, aspect), item.worldSize * Math.max(1, 1 / aspect), 1);
       this.onImageSource?.(target, image.pageUrl);
@@ -826,19 +856,26 @@ export class DeepSkyRenderer {
       const contrast = Math.max(0, Math.min(1, (threshold - item.brightness) / 2.2));
       const base = 0.1 + 0.82 * contrast;
       (item.blur.material as THREE.SpriteMaterial).opacity = base * (1 - 0.5 * detail);
-      (item.sharp.material as THREE.SpriteMaterial).opacity = base * (0.12 + 0.88 * detail);
+      if (this.realImagesEnabled && item.realMap) {
+        // 云量只降低实拍图亮度，不再按小口径把它压到几乎完全透明。
+        (item.sharp.material as THREE.SpriteMaterial).opacity = 0.5 + 0.5 * contrast;
+        item.blur.visible = false;
+      } else {
+        (item.sharp.material as THREE.SpriteMaterial).opacity = base * (0.12 + 0.88 * detail);
+      }
     }
   }
 
   update(jd: number, latitude: number, longitude: number): void {
     const lst = localSiderealTime(jd, longitude);
-    for (const { target, blur, sharp } of this.sprites) {
+    for (const item of this.sprites) {
+      const { target, blur, sharp } = item;
       const position = equatorialToHorizontal(target.ra, target.dec, lst, latitude);
       const [x, y, z] = directionFromAltAz(position.altitude, position.azimuth);
       const visible = this.group.visible && position.altitude > 0;
       blur.position.set(x * SKY_RADIUS, y * SKY_RADIUS, z * SKY_RADIUS);
       sharp.position.copy(blur.position);
-      blur.visible = visible;
+      blur.visible = visible && !(this.realImagesEnabled && item.realMap);
       sharp.visible = visible;
     }
   }
