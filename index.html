@@ -99,17 +99,6 @@
         z-index: 5;
       }
 
-      /* 镜面结露：盖在 3D 画面上、HUD 之下，模糊程度由结露量实时决定 */
-      #dew-overlay {
-        position: fixed;
-        inset: 0;
-        z-index: 4;
-        pointer-events: none;
-        opacity: 0;
-        background: radial-gradient(circle at 50% 45%, rgba(226, 238, 255, 0.05), rgba(190, 212, 235, 0.2));
-        transition: opacity 0.35s ease;
-      }
-
       #mission-banner {
         margin-top: 18px;
         padding: 7px 14px;
@@ -1406,17 +1395,6 @@
         background: rgba(40, 28, 10, 0.72);
       }
 
-      .sky-chip.dew {
-        color: #b8e4ff;
-        border-color: rgba(127, 200, 255, 0.4);
-      }
-
-      .sky-chip.dew.warn {
-        color: #ffd0a8;
-        border-color: rgba(255, 170, 110, 0.55);
-        background: rgba(52, 28, 14, 0.75);
-      }
-
       /* ------------------------------------------------------- 观测统计 */
       .stat-grid {
         display: grid;
@@ -1973,7 +1951,6 @@
       </div>
       <div id="sky-info">
         <span id="weather-chip" class="sky-chip">云量 — · 视宁度 —</span>
-        <span id="dew-chip" class="sky-chip dew" hidden></span>
         <span id="event-chip" class="sky-chip event" hidden></span>
       </div>
       <div id="crosshair"></div>
@@ -2047,7 +2024,6 @@
           <button type="button" data-touch="case">铝箱</button>
           <button type="button" data-touch="binocular">双筒</button>
           <button type="button" data-touch="stats">统计</button>
-          <button type="button" data-touch="heater">除露</button>
           <button type="button" data-touch="mute">静音</button>
         </div>
         <div class="touch-row touch-scope">
@@ -2056,7 +2032,6 @@
           <button type="button" data-touch="goto">寻星</button>
           <button type="button" data-touch="record">记录</button>
           <button type="button" data-touch="solar">太阳镜</button>
-          <button type="button" data-touch="heater">除露</button>
         </div>
         <div class="touch-row touch-camera">
           <button type="button" data-touch="lens" data-lens="0">8mm</button>
@@ -2106,7 +2081,7 @@
           <li><kbd>F</kbd> 寻星镜　<kbd>R</kbd> 记录目标</li>
           <li><kbd>B</kbd> 巴洛镜　<kbd>T</kbd> 自动寻星　<kbd>M</kbd> 静音</li>
           <li><kbd>V</kbd> 举起 / 放下 7×50 双筒镜</li>
-          <li><kbd>M</kbd> 环境音静音　<kbd>H</kbd> 除露带　<kbd>J</kbd> 太阳滤镜（目镜内）</li>
+          <li><kbd>J</kbd> 太阳滤镜（目镜内）</li>
           <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 手电筒</li>
           <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>
           <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
@@ -2121,8 +2096,6 @@
         </ul>
       </div>
     </div>
-
-    <div id="dew-overlay"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

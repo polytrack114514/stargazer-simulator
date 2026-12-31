@@ -17,7 +17,7 @@ export interface PhotoQualityInput {
   eventBonus: number;
   /** 视宁度 1–5 */
   seeing: number;
-  /** 云层遮挡与结露带来的成片损失 0–1 */
+  /** 云层遮挡带来的成片损失 0–1 */
   conditionPenalty?: number;
 }
 

@@ -21,7 +21,6 @@ import {
   readSaveSlot,
   storeCurrentSlot,
 } from '../game/session';
-import { DEW_HEATER } from '../game/dew';
 import { SOLAR_FILTERS } from '../game/solar';
 import { buildStatistics } from '../game/statistics';
 import { closeDialog, drawSketchCard, openDialog } from './panels';
@@ -113,7 +112,7 @@ export const GOTO_MODULE = {
     '装在赤道仪上的电动寻星组件：先在星图里选好目标，进目镜后按 T 自动转到目标位置，不用再手动一点点对。',
 } as const;
 
-export const ACCESSORIES = [BARLOW, GOTO_MODULE, DEW_HEATER, ...SOLAR_FILTERS] as const;
+export const ACCESSORIES = [BARLOW, GOTO_MODULE, ...SOLAR_FILTERS] as const;
 
 const TIP_BASE: Record<string, number> = {
   星系: 340,
@@ -1002,21 +1001,19 @@ export class Laptop {
       el(
         'p',
         'laptop-note',
-        '巴洛镜按 B、GoTo 按 T、除露带按 H、太阳滤镜按 J 切换；白天装好滤镜才能安全观测太阳。',
+        '巴洛镜按 B、GoTo 按 T、太阳滤镜按 J 切换；白天装好滤镜才能安全观测太阳。',
       ),
     );
 
     const specsById: Record<string, Array<[string, string]>> = {
       barlow: [['倍率', '有效焦距 ×2'], ['代价', '视场减半']],
       goto: [['操作', '目镜里按 T'], ['前提', '先在星图选中目标']],
-      dewHeater: [['操作', '按 H 通电'], ['作用', '消除镜面结露']],
       solarWhite: [['操作', '目镜里按 J'], ['波段', '白光全波段减光']],
       solarHalpha: [['操作', '目镜里按 J'], ['波段', '656.28 nm 窄带']],
     };
     const ownedHint: Record<string, string> = {
       barlow: '已拥有 · 目镜里按 B 开关',
       goto: '已拥有 · 目镜里按 T 自动寻星',
-      dewHeater: '已拥有 · 按 H 开关除露带',
       solarWhite: '已拥有 · 按 J 切换白光滤镜',
       solarHalpha: '已拥有 · 按 J 切换到 Hα',
     };

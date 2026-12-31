@@ -32,8 +32,6 @@ export interface PhotoExifData {
   temperatureC?: number;
   humidity?: number;
   windKmh?: number;
-  dewPointC?: number;
-  dewAmount?: number;
   kp?: number;
   kpLive?: boolean;
   kpSource?: string;
@@ -336,9 +334,6 @@ export function describePhotoExif(data: PhotoExifData): string {
   if (data.humidity !== undefined) parts.push(`湿度 ${optionalNumber(data.humidity, 0)}%`);
   if (data.kp !== undefined) parts.push(`Kp ${data.kp.toFixed(1)}${data.kpLive ? '' : '（离线估计）'}`);
   if (data.moonPhaseName) parts.push(`月相 ${data.moonPhaseName}`);
-  if (data.dewAmount !== undefined && data.dewAmount > 0.02) {
-    parts.push(`结露 ${Math.round(data.dewAmount * 100)}%`);
-  }
   if (data.grade) parts.push(`评级 ${data.grade}`);
   if (data.event) parts.push(`天象 ${data.event}`);
   return parts.join(' · ');
@@ -443,7 +438,6 @@ export function exifSummary(data: PhotoExifData): Array<[string, string]> {
   if (data.humidity !== undefined) rows.push(['湿度', `${Math.round(data.humidity)}%`]);
   if (data.kp !== undefined) rows.push(['Kp', `${data.kp.toFixed(1)} · ${data.kpLive ? '实时' : '离线估计'}`]);
   if (data.moonPhaseName) rows.push(['月相', data.moonPhaseName]);
-  if (data.dewAmount !== undefined) rows.push(['结露', `${Math.round(data.dewAmount * 100)}%`]);
   if (data.grade) rows.push(['评级', data.grade]);
   return rows;
 }

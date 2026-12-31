@@ -13,8 +13,6 @@ export interface WeatherInfo {
   live?: boolean;
   temperatureC?: number;
   humidity?: number;
-  /** 露点温度（℃），与气温之差决定镜面结露速度 */
-  dewPointC?: number;
   windKmh?: number;
   visibilityKm?: number;
   /** 数据拉取时间（毫秒时间戳） */
@@ -30,7 +28,6 @@ export interface WeatherSample {
   temperatureC: number;
   humidity: number;
   windKmh: number;
-  dewPointC: number;
 }
 
 export interface WeatherForecast {
@@ -78,14 +75,13 @@ export function simulatedWeatherAt(location: LocationId, time: Date): WeatherInf
   // 荒漠大气干燥稳定，视宁度至少是「一般」
   const seeing = location === 'desert' ? Math.min(5, Math.max(3, baseSeeing)) : baseSeeing;
 
-  // 离线时也给出温湿度与露点，结露系统不需要实时数据就能工作
+  // 离线时也给出温湿度，供观测条件与照片元数据使用
   const season = Math.cos(((time.getMonth() + 0.5) / 12) * Math.PI * 2);
   const temperatureC = (location === 'greenland' ? -6 : location === 'desert' ? 12 : 7) - season * 7;
   const humidity = Math.max(
     28,
     Math.min(96, (location === 'desert' ? 38 : 68) + (hourSeed - 0.5) * 26 + cloud * 12),
   );
-  const dewPointC = temperatureC - (1 + (13 * (100 - humidity)) / 100);
 
   return {
     cloud,
@@ -96,7 +92,6 @@ export function simulatedWeatherAt(location: LocationId, time: Date): WeatherInf
     live: false,
     temperatureC,
     humidity,
-    dewPointC,
     windKmh: 6 + ((seed % 17) + Math.floor(hour)) % 11,
     visibilityKm: Math.max(4, 24 - cloud * 16),
     source: '离线模拟',
@@ -116,7 +111,7 @@ export async function fetchLiveWeather(
     latitude: info.latitude.toFixed(4),
     longitude: info.longitude.toFixed(4),
     hourly:
-      'cloud_cover,visibility,temperature_2m,relative_humidity_2m,wind_speed_10m,dew_point_2m',
+      'cloud_cover,visibility,temperature_2m,relative_humidity_2m,wind_speed_10m',
     timezone: 'GMT',
     timeformat: 'unixtime',
     past_days: '1',
@@ -136,7 +131,6 @@ export async function fetchLiveWeather(
         temperature_2m?: number[];
         relative_humidity_2m?: number[];
         wind_speed_10m?: number[];
-        dew_point_2m?: number[];
       };
     };
     const hourly = data.hourly;
@@ -147,13 +141,11 @@ export async function fetchLiveWeather(
       const temperature = hourly.temperature_2m?.[i];
       const humidity = hourly.relative_humidity_2m?.[i];
       const wind = hourly.wind_speed_10m?.[i];
-      const dew = hourly.dew_point_2m?.[i];
       if (
         typeof cloud !== 'number' ||
         typeof temperature !== 'number' ||
         typeof humidity !== 'number' ||
-        typeof wind !== 'number' ||
-        typeof dew !== 'number'
+        typeof wind !== 'number'
       ) {
         continue;
       }
@@ -164,7 +156,6 @@ export async function fetchLiveWeather(
         temperatureC: temperature,
         humidity,
         windKmh: wind,
-        dewPointC: dew,
       });
     }
     if (samples.length === 0) return null;
@@ -194,7 +185,7 @@ export function weatherFromForecast(
     Math.min(1, (1 - cloud * 0.75) * (0.55 + 0.45 * visibilityFactor)),
   );
 
-  // 视宁度没有免费的逐小时预报，这里用风速、湿度、露点差和云量做经验估算
+  // 视宁度没有免费的逐小时预报，这里用风速、湿度和云量做经验估算
   let score = 4.1;
   if (best.windKmh > 35) score -= 2;
   else if (best.windKmh > 22) score -= 1.3;
@@ -204,11 +195,6 @@ export function weatherFromForecast(
   if (best.humidity > 90) score -= 1.2;
   else if (best.humidity > 78) score -= 0.7;
   else if (best.humidity < 45) score += 0.3;
-
-  const dewSpread = best.temperatureC - best.dewPointC;
-  if (dewSpread < 1.5) score -= 1;
-  else if (dewSpread < 4) score -= 0.4;
-  else if (dewSpread > 12) score += 0.3;
 
   if (cloud > 0.85) score -= 1.2;
   else if (cloud > 0.6) score -= 0.6;
@@ -225,7 +211,6 @@ export function weatherFromForecast(
     live: true,
     temperatureC: best.temperatureC,
     humidity: best.humidity,
-    dewPointC: best.dewPointC,
     windKmh: best.windKmh,
     visibilityKm: best.visibilityKm,
     updatedAt: forecast.fetchedAt,
