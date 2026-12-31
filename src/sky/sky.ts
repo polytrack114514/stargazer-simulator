@@ -53,33 +53,63 @@ const VERTEX_SHADER = /* glsl */ `
   uniform float uPixelRatio;
   uniform float uLimitMagnitude;
   uniform float uTime;
+  uniform float uSeeing;
+  uniform float uExtinctionScale;
+  uniform float uRefractionScale;
+  uniform float uColorSaturation;
+  uniform float uScotopic;
+  uniform float uExposure;
 
   attribute float aMag;
   attribute float aSize;
+  attribute float aBv;
   attribute vec3 aColor;
 
   varying vec3 vColor;
   varying float vAlpha;
   varying float vHorizon;
+  varying float vSeed;
 
   void main() {
-    float t = clamp((uLimitMagnitude - aMag) / 6.5, 0.0, 1.0);
-    // 曲线压得比线性平，贴近极限星等的星也能看清，而不是一片黑
-    float brightness = pow(t, 0.52);
-    // 整片星空作为一个刚体旋转，地平线以下按高度淡出，不再逐帧重算坐标
-    // 只取旋转分量，天球整体跟随相机平移后高度角仍然准确
-    vec3 skyDir = mat3(modelMatrix) * position;
-    float altitude = asin(clamp(normalize(skyDir).y, -1.0, 1.0));
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    // Bennett 大气折射：每颗星按自身几何高度被抬高，地平附近最多约半度
+    float geomAlt = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
+    float geomAltDeg = degrees(geomAlt);
+    float refRad = geomAltDeg < -1.0 ? 0.0 : clamp(
+      (1.02 / tan(max(0.2, geomAltDeg + 10.3 / (geomAltDeg + 5.11)) * 0.0174533)) * 0.0174533 * uRefractionScale,
+      0.0,
+      0.0102
+    );
+    vec3 skyDir = normalize(world.xyz + vec3(0.0, refRad * 100.0, 0.0));
+    float altitude = asin(clamp(skyDir.y, -1.0, 1.0));
+    float altDeg = degrees(altitude);
     float horizonFade = smoothstep(-0.01, 0.09, altitude);
     vHorizon = 1.0 - smoothstep(0.0, 0.24, altitude);
+    vSeed = position.x * 0.31 + position.z * 0.47;
 
-    // 天顶的星较稳定，靠近地平线时大气更厚、闪烁更明显
+    // 大气消光：低空穿过的大气越厚，有效星等越暗
+    float airmass = altDeg > 0.0
+      ? 1.0 / (sin(altitude) + 0.50572 * pow(altDeg + 6.07995, -1.6364))
+      : 30.0;
+    float extinction = clamp(uExtinctionScale * (airmass - 1.0), 0.0, 2.2);
+    float t = clamp((uLimitMagnitude - (aMag + extinction)) / 6.5, 0.0, 1.0);
+    // 曲线压得比线性平，贴近极限星等的星也能看清，而不是一片黑
+    float brightness = pow(t, 0.52);
+
+    // 视宁度越差、高度越低，闪烁越剧烈；相机长曝光几乎不闪烁
     float lowAlt = 1.0 - smoothstep(0.0, 0.55, altitude);
-    float twinkleAmp = 0.025 + 0.14 * lowAlt;
+    float seeingFactor = clamp((6.0 - uSeeing) / 3.0, 0.3, 1.8);
+    float twinkleAmp = (0.012 + 0.155 * lowAlt) * seeingFactor * (1.0 - 0.45 * uExposure);
+    float phase = uTime * (1.4 + lowAlt * 2.4) + position.x * 0.7 + position.y * 1.1 + position.z * 0.9;
     float twinkle =
-      1.0 - twinkleAmp * (0.5 + 0.5 * sin(uTime * 1.3 + position.x * 0.7 + position.y * 1.1 + position.z * 0.9));
+      1.0 - twinkleAmp * (0.55 + 0.45 * sin(phase)) * (0.75 + 0.25 * sin(uTime * 4.7 + position.z * 2.1));
     vAlpha = brightness * twinkle * horizonFade;
-    vColor = aColor;
+
+    // 目视时颜色偏淡，长曝光才呈现完整星色；暗适应下蓝星相对突出、红星变暗
+    float lum = dot(aColor, vec3(0.2126, 0.7152, 0.0722));
+    vec3 visualColor = mix(vec3(lum), aColor, uColorSaturation);
+    float scotopic = 1.0 - clamp(aBv + 0.1, 0.0, 2.2) * 0.13 * uScotopic;
+    vColor = visualColor * scotopic;
 
     // 暗星保持一个像素左右的锐点，只有真正的亮星才长出光晕和星芒
     float sizeBoost = 1.05 + 2.0 * brightness + 3.2 * pow(brightness, 5.0);
@@ -89,9 +119,13 @@ const VERTEX_SHADER = /* glsl */ `
 `;
 
 const FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uExposure;
+
   varying vec3 vColor;
   varying float vAlpha;
   varying float vHorizon;
+  varying float vSeed;
 
   void main() {
     vec2 offset = gl_PointCoord - 0.5;
@@ -106,9 +140,12 @@ const FRAGMENT_SHADER = /* glsl */ `
     float spikeV = exp(-abs(offset.x) * 26.0) * exp(-abs(offset.y) * 4.0);
     float spikes = (spikeH + spikeV) * pow(vAlpha, 2.5) * 0.6;
 
-    // 靠近地平线的星被更厚的大气消光并偏红
-    vec3 tinted = mix(vColor, vec3(1.0, 0.62, 0.42), vHorizon * 0.55);
-    float alpha = clamp(core + halo * halo * 0.3 + spikes, 0.0, 1.0) * vAlpha * (1.0 - 0.18 * vHorizon);
+    // 靠近地平线的星被更厚的大气消光并偏红，目视时还会出现轻微色闪烁
+    vec3 tinted = mix(vColor, vec3(1.0, 0.58, 0.38), vHorizon * (0.42 + 0.28 * (1.0 - uExposure)));
+    float chroma = vHorizon * (1.0 - uExposure) * 0.12 * sin(uTime * 5.3 + vSeed);
+    tinted.r *= 1.0 + chroma;
+    tinted.b *= 1.0 - chroma;
+    float alpha = clamp(core + halo * halo * 0.3 + spikes, 0.0, 1.0) * vAlpha * (1.0 - 0.24 * vHorizon);
     if (alpha < 0.004) discard;
 
     gl_FragColor = vec4(tinted * alpha, alpha);
@@ -550,6 +587,11 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
   uniform float uPixelRatio;
   uniform float uLimitMagnitude;
   uniform float uTime;
+  uniform float uSeeing;
+  uniform float uExtinctionScale;
+  uniform float uRefractionScale;
+  uniform float uColorSaturation;
+  uniform float uExposure;
 
   attribute float aMag;
   attribute vec3 aColor;
@@ -557,23 +599,33 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
   varying float vHorizon;
+  varying float vSeed;
 
   void main() {
-    // 贴着极限星等的星刚刚能看见，低于极限越多越亮
-    float t = clamp((uLimitMagnitude - aMag) / 2.2, 0.0, 1.0);
-    float brightness = pow(t, 0.65);
-
     vec4 world = modelMatrix * vec4(position, 1.0);
-    float altitude = asin(clamp(normalize(world.xyz).y, -1.0, 1.0));
+    vec3 skyDir = normalize(world.xyz + vec3(0.0, uRefraction * 100.0, 0.0));
+    float altitude = asin(clamp(skyDir.y, -1.0, 1.0));
+    float altDeg = degrees(altitude);
     float horizonFade = smoothstep(-0.04, 0.16, altitude);
     vHorizon = 1.0 - smoothstep(0.0, 0.24, altitude);
+    vSeed = position.x * 0.29 + position.z * 0.43;
 
-    // 暗星闪烁更明显，越靠近地平线抖得越厉害
+    float airmass = altDeg > 0.0
+      ? 1.0 / (sin(altitude) + 0.50572 * pow(altDeg + 6.07995, -1.6364))
+      : 30.0;
+    float extinction = clamp(uExtinctionScale * (airmass - 1.0), 0.0, 2.2);
+    float t = clamp((uLimitMagnitude - (aMag + extinction)) / 2.2, 0.0, 1.0);
+    float brightness = pow(t, 0.65);
+
+    // 暗星闪烁更明显，视宁度差和低空都会放大抖动
     float low = 1.0 - smoothstep(0.02, 0.5, altitude);
-    float twinkle = 1.0 - (0.06 + 0.12 * low) * (0.5 + 0.5 * sin(uTime * 2.3 + position.x * 0.4 + position.y * 0.7 + position.z * 0.5));
+    float seeingFactor = clamp((6.0 - uSeeing) / 3.0, 0.35, 1.7);
+    float twinkle = 1.0 - (0.05 + 0.13 * low) * seeingFactor * (1.0 - 0.4 * uExposure) *
+      (0.5 + 0.5 * sin(uTime * 2.3 + position.x * 0.4 + position.y * 0.7 + position.z * 0.5));
 
+    float lum = dot(aColor, vec3(0.2126, 0.7152, 0.0722));
     vAlpha = brightness * horizonFade * 0.9 * twinkle;
-    vColor = aColor;
+    vColor = mix(vec3(lum), aColor, uColorSaturation);
     gl_PointSize = brightness < 0.01 ? 0.0 : (0.95 + 1.9 * brightness) * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
@@ -651,6 +703,11 @@ function buildFaintStars(count = 380_000): THREE.Points {
       uPixelRatio: { value: 1 },
       uLimitMagnitude: { value: 7 },
       uTime: { value: 0 },
+      uSeeing: { value: 3 },
+      uExtinctionScale: { value: 0.2 },
+      uRefractionScale: { value: 1 },
+      uColorSaturation: { value: 1 },
+      uExposure: { value: 0 },
     },
     vertexShader: FAINT_VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
@@ -699,6 +756,14 @@ export class SkyRenderer {
   /** 白昼程度，0 为深夜，1 为太阳高悬 */
   private daylight = 0;
   private milkyWayOpacity = 0.8;
+  /** 动态光害导致的地平辉光 0–1.15 */
+  private lightPollution = 0;
+  /** 视宁度、消光系数、折射修正系数 */
+  private seeing = 3;
+  private extinctionScale = 0.2;
+  private refractionScale = 1;
+  /** 长曝光程度 0–1，驱动银河与发射星云显色 */
+  private exposure = 0;
 
   private readonly e1 = new THREE.Vector3();
   private readonly e2 = new THREE.Vector3();
@@ -715,9 +780,11 @@ export class SkyRenderer {
     const sizes = new Float32Array(count);
     const colors = new Float32Array(count * 3);
     const magnitudes = new Float32Array(count);
+    const bv = new Float32Array(count);
 
     stars.forEach((star, i) => {
       magnitudes[i] = star.mag;
+      bv[i] = star.bv;
       // 每颗星一点点尺寸差异，避免所有星点一模一样
       sizes[i] = 0.92 + ((i * 37) % 17) / 17 * 0.22;
       const [r, g, b] = colorFromBv(star.bv);
@@ -737,6 +804,7 @@ export class SkyRenderer {
     this.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.geometry.setAttribute('aMag', new THREE.BufferAttribute(magnitudes, 1));
     this.geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    this.geometry.setAttribute('aBv', new THREE.BufferAttribute(bv, 1));
     this.geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
 
     this.material = new THREE.ShaderMaterial({
@@ -744,6 +812,12 @@ export class SkyRenderer {
         uPixelRatio: { value: 1 },
         uLimitMagnitude: { value: 6 },
         uTime: { value: 0 },
+        uSeeing: { value: 3 },
+        uExtinctionScale: { value: 0.2 },
+        uRefraction: { value: 0 },
+        uColorSaturation: { value: 1 },
+        uScotopic: { value: 0 },
+        uExposure: { value: 0 },
       },
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
@@ -893,10 +967,50 @@ export class SkyRenderer {
     this.faintPoints.visible = mag > 8.6;
   }
 
+  /** 大气折射、消光与视宁度：直接驱动星点着色器。 */
+  setAtmosphere(options: {
+    seeing: number;
+    extinctionScale: number;
+    refractionScale: number;
+  }): void {
+    this.seeing = options.seeing;
+    this.extinctionScale = options.extinctionScale;
+    this.refractionScale = options.refractionScale;
+    const shared: Record<string, { value: number }> = {
+      uSeeing: { value: this.seeing },
+      uExtinctionScale: { value: this.extinctionScale },
+      uRefractionScale: { value: this.refractionScale },
+    };
+    Object.assign(this.material.uniforms, shared);
+    Object.assign(this.faintMaterial.uniforms, shared);
+  }
+
+  /** 不同观测设备的色彩与曝光表现：肉眼偏灰暗、相机长曝光恢复真实星色。 */
+  setVisualProfile(options: {
+    saturation: number;
+    scotopic: number;
+    exposure: number;
+  }): void {
+    this.exposure = options.exposure;
+    this.material.uniforms.uColorSaturation.value = options.saturation;
+    this.material.uniforms.uScotopic.value = options.scotopic;
+    this.material.uniforms.uExposure.value = options.exposure;
+    this.faintMaterial.uniforms.uColorSaturation.value = options.saturation;
+    this.faintMaterial.uniforms.uExposure.value = options.exposure;
+    this.setMilkyWayOpacity(this.milkyWayOpacity);
+  }
+
+  /** 动态光害：抬高地平光穹、压淡银河。 */
+  setLightPollution(glow: number): void {
+    this.lightPollution = Math.max(0, Math.min(1.15, glow));
+    this.syncGlow();
+    this.setMilkyWayOpacity(this.milkyWayOpacity);
+  }
+
   /** 月光强度 0–1：把天穹整体提亮，银河被冲淡。 */
   setMoonlight(strength: number): void {
     this.moonlight = Math.max(0, Math.min(1, strength));
-    const lift = 1 + this.moonlight * 2.1;
+    const lift = 1 + this.moonlight * 2.1 + this.lightPollution * 0.75;
     this.domeMaterial.color.setRGB(lift * 0.92, lift * 0.96, lift);
     this.syncGlow();
     this.setMilkyWayOpacity(this.milkyWayOpacity);
@@ -911,18 +1025,26 @@ export class SkyRenderer {
   }
 
   private syncGlow(): void {
-    this.glowMaterial.opacity = (0.55 + this.moonlight * 0.3) * (1 - this.daylight * 0.85);
+    this.glowMaterial.opacity =
+      (0.55 + this.moonlight * 0.3 + this.lightPollution * 0.65) * (1 - this.daylight * 0.85);
+    const lift = 1 + this.moonlight * 2.1 + this.lightPollution * 0.75;
+    this.domeMaterial.color.setRGB(lift * 0.92, lift * 0.96, lift);
   }
 
-  /** 银河的亮度，长曝光时逐渐显现；月光和日光都会把它压暗。 */
+  /** 银河的亮度，长曝光时逐渐显现；月光、光害和日光都会把它压暗。 */
   setMilkyWayOpacity(value: number): void {
     this.milkyWayOpacity = value;
-    const dim = (1 - this.moonlight * 0.78) * (1 - this.daylight * 0.96);
+    const visualGain = 0.72 + this.exposure * 0.28;
+    const dim =
+      (1 - this.moonlight * 0.78) *
+      (1 - this.daylight * 0.96) *
+      (1 - this.lightPollution * 0.32) *
+      visualGain;
     (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75 * dim;
     (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
     (this.milkyWayClouds.material as THREE.PointsMaterial).opacity = value * 0.62 * dim;
     // 肉眼几乎看不出颜色，长时间曝光后粉红色星云逐渐显现
-    const emission = Math.max(0, (value - 0.86) * 3.5);
+    const emission = Math.max(0, (value - 0.86 + this.exposure * 0.22) * 3.5);
     for (const item of this.emissionSprites) {
       (item.sprite.material as THREE.SpriteMaterial).opacity = dim * emission * item.strength;
     }

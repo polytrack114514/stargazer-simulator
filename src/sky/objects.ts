@@ -213,11 +213,11 @@ export class MoonRenderer {
     (this.glow.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - this.daylight * 1.2);
   }
 
-  update(jd: number, latitude: number, longitude: number): void {
+  update(jd: number, latitude: number, longitude: number, refractionDeg = 0): void {
     const lst = localSiderealTime(jd, longitude);
     const moon = moonState(jd);
     const position = equatorialToHorizontal(moon.ra, moon.dec, lst, latitude);
-    const [mx, my, mz] = directionFromAltAz(position.altitude, position.azimuth);
+    const [mx, my, mz] = directionFromAltAz(position.altitude + refractionDeg, position.azimuth);
 
     const radius = SKY_RADIUS * Math.tan(moon.angularRadiusDeg * DEG);
     this.mesh.position.set(mx * SKY_RADIUS, my * SKY_RADIUS, mz * SKY_RADIUS);
@@ -621,11 +621,11 @@ export class SunRenderer {
     return this.filter;
   }
 
-  update(jd: number, latitude: number, longitude: number): void {
+  update(jd: number, latitude: number, longitude: number, refractionDeg = 0): void {
     const lst = localSiderealTime(jd, longitude);
     const sun = sunEquatorial(jd);
     const position = equatorialToHorizontal(sun.ra, sun.dec, lst, latitude);
-    const [x, y, z] = directionFromAltAz(position.altitude, position.azimuth);
+    const [x, y, z] = directionFromAltAz(position.altitude + refractionDeg, position.azimuth);
 
     const radius = SKY_RADIUS - 3;
     this.sprite.position.set(x * radius, y * radius, z * radius);
@@ -650,13 +650,19 @@ export function surfaceBrightness(target: SkyTarget): number {
   return target.magnitude + 2.5 * Math.log10(areaArcsec2);
 }
 
-/** 当前观测条件：口径、月光与白昼程度。 */
+/** 当前观测条件：口径、月光、白昼与观测模式的色彩表现。 */
 export interface ContrastSettings {
   apertureMm: number;
-  /** 月光强度 0–1 */
+  /** 月光、云量与动态光害叠加出的天空亮度 0–1.3 */
   skyBrightness: number;
   /** 白昼程度 0–1 */
   daylight: number;
+  /** 观测模式决定的色彩饱和度：目视偏灰，长曝光接近真实色彩 */
+  colorSaturation?: number;
+  /** 观测模式决定的实拍图亮度倍率 */
+  exposureGain?: number;
+  /** 视线方向的大气消光星等 */
+  extinction?: number;
 }
 
 /**
@@ -847,18 +853,29 @@ export class DeepSkyRenderer {
   /** 口径越大、月光越少，能看到的表面亮度极限越暗。 */
   setContrast(settings: ContrastSettings): void {
     const detail = Math.max(0, Math.min(1, (settings.apertureMm - 55) / 170));
+    const saturation = settings.colorSaturation ?? 1;
+    const exposureGain = settings.exposureGain ?? 1;
+    const extinction = settings.extinction ?? 0;
+    // 目视下实拍图按灰阶/低饱和显示，长曝光才恢复 NASA 图像原本的颜色
+    const gray = 0.2126 + 0.7152 * 0.0722;
+    const tintR = gray + (1 - gray) * saturation;
+    const tintG = gray + (1 - gray) * saturation;
+    const tintB = gray + (1 - gray) * saturation;
     for (const item of this.sprites) {
       const threshold =
         23.4 +
         2.5 * Math.log10(Math.max(settings.apertureMm, 40) / 80) -
         settings.skyBrightness * 2.1 -
+        extinction -
         settings.daylight * 12;
       const contrast = Math.max(0, Math.min(1, (threshold - item.brightness) / 2.2));
       const base = 0.1 + 0.82 * contrast;
       (item.blur.material as THREE.SpriteMaterial).opacity = base * (1 - 0.5 * detail);
       if (this.realImagesEnabled && item.realMap) {
         // 云量只降低实拍图亮度，不再按小口径把它压到几乎完全透明。
-        (item.sharp.material as THREE.SpriteMaterial).opacity = 0.5 + 0.5 * contrast;
+        const sharpMaterial = item.sharp.material as THREE.SpriteMaterial;
+        sharpMaterial.opacity = Math.min(1, (0.5 + 0.5 * contrast) * exposureGain);
+        sharpMaterial.color.setRGB(tintR, tintG, tintB);
         item.blur.visible = false;
       } else {
         (item.sharp.material as THREE.SpriteMaterial).opacity = base * (0.12 + 0.88 * detail);
@@ -866,12 +883,12 @@ export class DeepSkyRenderer {
     }
   }
 
-  update(jd: number, latitude: number, longitude: number): void {
+  update(jd: number, latitude: number, longitude: number, refractionDeg = 0): void {
     const lst = localSiderealTime(jd, longitude);
     for (const item of this.sprites) {
       const { target, blur, sharp } = item;
       const position = equatorialToHorizontal(target.ra, target.dec, lst, latitude);
-      const [x, y, z] = directionFromAltAz(position.altitude, position.azimuth);
+      const [x, y, z] = directionFromAltAz(position.altitude + refractionDeg, position.azimuth);
       const visible = this.group.visible && position.altitude > 0;
       blur.position.set(x * SKY_RADIUS, y * SKY_RADIUS, z * SKY_RADIUS);
       sharp.position.copy(blur.position);
@@ -1069,6 +1086,8 @@ export class PlanetRenderer {
     minAngularArcmin: number,
     /** 白昼程度，白天行星被天光冲淡 */
     daylight: number,
+    /** 大气折射抬升角度（度） */
+    refractionDeg = 0,
   ): void {
     const lst = localSiderealTime(jd, longitude);
     const opacity = Math.max(0, Math.min(1, 1 - daylight * 1.2));
@@ -1077,7 +1096,7 @@ export class PlanetRenderer {
     for (const body of this.bodies) {
       const state = planetState(body.id as PlanetId, jd);
       const position = equatorialToHorizontal(state.ra, state.dec, lst, latitude);
-      const [x, y, z] = directionFromAltAz(position.altitude, position.azimuth);
+      const [x, y, z] = directionFromAltAz(position.altitude + refractionDeg, position.azimuth);
       const visible = this.group.visible && position.altitude > -1;
 
       const discFraction = PLANET_DISC_FRACTION[body.id] ?? 1;

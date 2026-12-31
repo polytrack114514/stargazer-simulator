@@ -543,7 +543,11 @@ function buildTreeLine(): THREE.InstancedMesh {
 }
 
 /** 第一人称手里的手电筒：模型 + 聚光灯，位置相对相机。 */
-export function createFlashlight(): { group: THREE.Group; spot: THREE.SpotLight } {
+export function createFlashlight(): {
+  group: THREE.Group;
+  spot: THREE.SpotLight;
+  lens: THREE.Mesh;
+} {
   const group = new THREE.Group();
 
   const body = new THREE.Mesh(
@@ -576,7 +580,7 @@ export function createFlashlight(): { group: THREE.Group; spot: THREE.SpotLight 
   spot.position.set(0.27, -0.2, -0.44);
   spot.target.position.set(0, -1.1, -6);
 
-  return { group, spot };
+  return { group, spot, lens };
 }
 
 /** 观测点：地面、望远镜、星图桌、社团公告板、观测笔记本。 */

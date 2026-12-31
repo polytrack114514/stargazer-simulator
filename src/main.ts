@@ -75,6 +75,14 @@ import {
   type WeatherForecast,
   type WeatherInfo,
 } from './game/weather';
+import {
+  extinctionCoefficient,
+  extinctionMagnitudes,
+  refractionArcmin,
+  refractionFactor,
+} from './game/atmosphere';
+import { DarkAdaptation, LIGHT_MODE_LABEL } from './game/vision';
+import { LightPollutionModel } from './game/lightPollution';
 import { DEEP_SKY_IDS, TARGETS, findTarget, kindLabel, type SkyTarget } from './game/targets';
 import { MISSIONS, Session, type LogEntry } from './game/session';
 import {
@@ -134,6 +142,7 @@ const cameraStatusText = must<HTMLSpanElement>('camera-status-text');
 const fadeEl = must<HTMLDivElement>('fade');
 const loaderEl = must<HTMLDivElement>('loader');
 const weatherChip = must<HTMLSpanElement>('weather-chip');
+const visionChip = must<HTMLSpanElement>('vision-chip');
 const eventChip = must<HTMLSpanElement>('event-chip');
 const binocularEl = must<HTMLDivElement>('binocular');
 const binocularTitleEl = must<HTMLSpanElement>('binocular-title');
@@ -373,6 +382,25 @@ let sunAzimuth = 0;
 /** 2× 巴洛镜是否接在目镜前 */
 let barlowOn = false;
 
+/** 人眼暗适应与红光 / 白光照明 */
+const vision = new DarkAdaptation();
+/** 随时间与周边灯光渐变的动态光害 */
+const lightPollutionModel = new LightPollutionModel();
+let dynamicPollution = lightPollutionModel.update(
+  0,
+  0,
+  currentLocation,
+  LOCATIONS[currentLocation].sqm,
+  new Date().getHours() + new Date().getMinutes() / 60,
+  0,
+  LOCATIONS[currentLocation].bortle,
+  0,
+);
+/** 当前方向的大气折射（度）与消光系数 */
+let pointingRefractionDeg = 0;
+let pointingExtinction = 0;
+let visionHudTimer = 0;
+
 /** 当前地点的天气与今晚天象 */
 let weather: WeatherInfo = simulatedWeatherAt(currentLocation, new Date());
 let skyEvents: SkyEvent[] = getTonightEvents(new Date(), currentLocation);
@@ -496,20 +524,26 @@ function refreshWallet(): void {
   walletValue.textContent = `¥ ${session.money.toLocaleString('zh-CN')}`;
 }
 
-let flashlightOn = false;
-
-/** 只有在步行状态、且没举着双筒镜时才拿着手电筒 */
+/** 只有在步行状态、且没举着双筒镜时才拿着照明灯 */
 function applyFlashlight(): void {
-  const active = flashlightOn && mode === 'walk' && !binocularOn;
+  const lightMode = vision.lightMode;
+  const active = lightMode !== 'off' && mode === 'walk' && !binocularOn;
+  const red = lightMode === 'red';
   flashlight.group.visible = active;
   flashlight.spot.visible = active;
-  flashlight.spot.intensity = active ? 160 : 0;
+  flashlight.spot.color.setHex(red ? 0xff3b2f : 0xffe8c8);
+  flashlight.spot.intensity = active ? (red ? 95 : 240) : 0;
+  (flashlight.lens.material as THREE.MeshBasicMaterial).color.setHex(red ? 0xff5b48 : 0xfff2d6);
 }
 
-function toggleFlashlight(): void {
-  flashlightOn = !flashlightOn;
+function cycleFlashlight(): void {
+  const lightMode = vision.cycleLight();
   applyFlashlight();
-  toast(flashlightOn ? '打开手电筒' : '关掉手电筒');
+  applySkyLimit();
+  updateDeepSkyContrast();
+  if (lightMode === 'red') toast('切换为观星红光：几乎不破坏暗适应');
+  else if (lightMode === 'white') toast('切换为白光：会迅速破坏暗适应，暗星暂时变少');
+  else toast('关闭照明：眼睛开始重新适应黑暗');
 }
 
 function currentEyepiece(): Eyepiece {
@@ -585,61 +619,143 @@ function viirsPenalty(): number {
   return clamp(Math.log10(1 + blackMarble.warmMean * 10) * 0.16, 0, 0.35);
 }
 
-/** 光污染对肉眼极限星等的影响：由天顶天空亮度（mag/arcsec²）与 VIIRS 夜光共同换算。 */
+/** 光污染对肉眼极限星等的影响：由天顶亮度、VIIRS 夜光与动态灯光共同换算。 */
 function lightPollutionBoost(): number {
-  return clamp((LOCATIONS[currentLocation].sqm - 21.8) * 1.6, -1.2, 0.6) - viirsPenalty();
+  return dynamicPollution.magPenalty;
 }
 
 /** 光污染对深空反差的影响，0 接近无影响，越大越亮。 */
 function lightPollutionGlow(): number {
-  return clamp((21.9 - LOCATIONS[currentLocation].sqm) * 0.5 + viirsPenalty() * 1.2, 0, 0.7);
+  return dynamicPollution.glow;
 }
 
-/** 肉眼能看到的极限星等，满月、白天、云量和光污染都会把它压下去。 */
+/** 各观测模式独立的视觉画像：肉眼偏灰暗、双筒过渡、目镜有色彩、相机长曝光还原真实星色。 */
+function observationProfile(): {
+  saturation: number;
+  scotopic: number;
+  exposure: number;
+  milkyWay: number;
+  colorGain: number;
+  label: string;
+} {
+  const scotopicBase = (1 - vision.level) * 0.9;
+  if (mode === 'camera') {
+    const progress = photo.state === 'exposing'
+      ? Math.min(1, photo.elapsed / exposureSeconds())
+      : photo.state === 'ready' ? 1 : 0;
+    return {
+      saturation: 1.05,
+      scotopic: 0,
+      exposure: progress,
+      milkyWay: 0.9 + progress * 0.35,
+      colorGain: 0.7 + progress * 0.4,
+      label: progress > 0 ? '长曝光 · 真实色彩' : '相机取景',
+    };
+  }
+  if (mode === 'scope') {
+    return {
+      saturation: 0.74,
+      scotopic: scotopicBase * 0.2,
+      exposure: 0,
+      milkyWay: 1.0,
+      colorGain: 0.92,
+      label: '目镜目视 · 色彩偏淡',
+    };
+  }
+  if (binocularOn) {
+    return {
+      saturation: 0.55,
+      scotopic: scotopicBase * 0.45,
+      exposure: 0,
+      milkyWay: 0.9,
+      colorGain: 0.78,
+      label: '双筒目视 · 低反差',
+    };
+  }
+  return {
+    saturation: 0.32,
+    scotopic: scotopicBase,
+    exposure: 0,
+    milkyWay: 0.72,
+    colorGain: 0.56,
+    label: '肉眼 · 灰暗无彩色',
+  };
+}
+
+/** 肉眼能看到的极限星等：暗适应、满月、白天、云量、低空消光和光污染都会压低它。 */
 function nakedLimit(): number {
-  const base = NAKED_EYE_LIMIT + lightPollutionBoost();
-  return Math.max(-3, base - glare * 2.8 - cloudOcclusion() * 2.6 - daylight * 16);
+  const base = NAKED_EYE_LIMIT + lightPollutionBoost() - vision.magnitudePenalty;
+  return Math.max(-3, base - glare * 2.8 - cloudOcclusion() * 2.6 - pointingExtinction - daylight * 16);
 }
 
 /** 7×50 双筒镜的极限星等，比肉眼多一截，但远不如望远镜。 */
 function binocularLimit(): number {
-  const base = Math.min(10.4, 2.7 + 5 * Math.log10(50)) + lightPollutionBoost() * 0.6;
-  return Math.max(-3, base - glare * 2.2 - cloudOcclusion() * 2.0 - daylight * 16);
+  const base = Math.min(10.4, 2.7 + 5 * Math.log10(50)) + lightPollutionBoost() * 0.6 - vision.magnitudePenalty * 0.35;
+  return Math.max(-3, base - glare * 2.2 - cloudOcclusion() * 2.0 - pointingExtinction * 0.8 - daylight * 16);
 }
 
 /** 目镜里的极限星等由口径决定，再被月光、日光与云团修正。 */
 function scopeLimit(): number {
-  const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT);
-  return Math.max(-3, base - glare * 2.2 - cloudOcclusion() * 2.0 - daylight * 16);
+  const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT) - vision.magnitudePenalty * 0.12;
+  return Math.max(-3, base - glare * 2.2 - cloudOcclusion() * 2.0 - pointingExtinction * 0.6 - daylight * 16);
 }
 
-/** 银河的显示强度：云量、月光和光污染都会冲淡它。 */
+/** 银河的显示强度：云量、月光、光污染和观测模式都会影响它。 */
 function milkyWayOpacity(): number {
   const base = 0.8 + lightPollutionBoost() * 0.25;
-  return Math.max(0.05, base * (1 - cloudOcclusion() * 0.7) * (1 - glare * 0.3));
+  return Math.max(
+    0.05,
+    base * observationProfile().milkyWay * (1 - cloudOcclusion() * 0.7) * (1 - glare * 0.3),
+  );
 }
 
-/** 把当下该看到的星等交给画面。 */
+/** 把当下该看到的星等与观测模式色彩交给画面。 */
 function applySkyLimit(): void {
   if (!sky) return;
+  const profile = observationProfile();
+  sky.setVisualProfile({
+    saturation: profile.saturation,
+    scotopic: profile.scotopic,
+    exposure: profile.exposure,
+  });
   if (binocularOn) {
     sky.setLimitMagnitude(binocularLimit());
   } else if (mode === 'scope') {
     sky.setLimitMagnitude(scopeLimit());
   } else if (mode === 'camera' && photo.state === 'exposing') {
     const progress = Math.min(1, photo.elapsed / exposureSeconds());
-    sky.setLimitMagnitude(nakedLimit() + progress * 0.7);
+    // 相机传感器不受人眼暗适应影响，随曝光时间累积暗星
+    sky.setLimitMagnitude(nakedLimit() + vision.magnitudePenalty + progress * 2.0);
   } else {
     sky.setLimitMagnitude(nakedLimit());
   }
+  sky.setMilkyWayOpacity(milkyWayOpacity());
 }
 
-/** 深空天体的可见度跟着口径、月光和云量走；双筒镜按 50 mm 口径算。 */
+/** 刷新当前方向的大气折射、消光与光害，并同步着色器参数。 */
+function updateAtmosphere(): void {
+  const pointing = pointingDirection();
+  const alt = altAzFromDirection(pointing[0], pointing[1], pointing[2]).altitude;
+  pointingRefractionDeg = refractionArcmin(alt, weather.temperatureC ?? 10) / 60;
+  pointingExtinction = extinctionMagnitudes(alt, weather.transparency, cloudOcclusion());
+  sky?.setAtmosphere({
+    seeing: weather.seeing,
+    extinctionScale: extinctionCoefficient(weather.transparency, cloudOcclusion()),
+    refractionScale: refractionFactor(weather.temperatureC ?? 10),
+  });
+  sky?.setLightPollution(lightPollutionGlow());
+}
+
+/** 深空天体的可见度跟着口径、月光、消光和观测模式走；双筒镜按 50 mm 口径算。 */
 function updateDeepSkyContrast(): void {
+  const profile = observationProfile();
   deepSky?.setContrast({
     apertureMm: binocularOn ? 50 : currentTelescope().apertureMm,
-    skyBrightness: clamp(glare + cloudOcclusion() * 0.4 + lightPollutionGlow(), 0, 1),
+    skyBrightness: clamp(glare + cloudOcclusion() * 0.4 + lightPollutionGlow(), 0, 1.3),
     daylight,
+    colorSaturation: profile.saturation,
+    exposureGain: profile.colorGain,
+    extinction: pointingExtinction,
   });
 }
 
@@ -734,6 +850,9 @@ function refreshSkyInfo(): void {
   aurora?.setStorm(Math.max(kpStorm, eventStorm));
   clouds?.setCover(weather.cloud);
   clouds?.setWind(weather.windKmh ?? 8);
+  updateAtmosphere();
+  applySkyLimit();
+  updateDeepSkyContrast();
 
   const locationInfo = LOCATIONS[currentLocation];
   const liveTag = weather.live ? '实时' : '模拟';
@@ -1191,9 +1310,10 @@ function targetDirection(target: SkyTarget): { direction: [number, number, numbe
   }
   const horizontal = equatorialToHorizontal(ra, dec, lst, state.latitude);
   if (horizontal.altitude < -0.5) return null;
+  const refraction = refractionArcmin(horizontal.altitude, weather.temperatureC ?? 10) / 60;
   return {
-    direction: directionFromAltAz(horizontal.altitude, horizontal.azimuth),
-    altitude: horizontal.altitude,
+    direction: directionFromAltAz(horizontal.altitude + refraction, horizontal.azimuth),
+    altitude: horizontal.altitude + refraction,
     azimuth: horizontal.azimuth,
   };
 }
@@ -1505,6 +1625,8 @@ function toggleCase(): void {
 function leaveRoom(): void {
   fadeEl.classList.add('on');
   window.setTimeout(() => {
+    nearby = null;
+    promptEl.hidden = true;
     sceneMode = 'field';
     room.group.visible = false;
     world.group.visible = true;
@@ -2431,11 +2553,18 @@ function updateScopeHud(dt: number): void {
   scopeModeEl.textContent = finderMode
     ? '寻星镜'
     : `主镜 ${state.eyepieceMm} mm${barlowOn ? ' · 2× 巴洛' : ''}`;
+  const refractionNote = pointingRefractionDeg * 60 > 6
+    ? ` · 折射 +${(pointingRefractionDeg * 60).toFixed(0)}′`
+    : '';
+  const extinctionNote = pointingExtinction > 0.3
+    ? ` · 消光 ${pointingExtinction.toFixed(1)} 等`
+    : '';
   scopeMetaEl.textContent =
     (finderMode
       ? '视场 6.00° · 粗对准用'
       : `${optics.magnification.toFixed(0)}× · 视场 ${optics.trueFovDeg.toFixed(2)}°`) +
-    (sunFilter !== 'none' ? ` · ${filterLabel(sunFilter)}` : '');
+    (sunFilter !== 'none' ? ` · ${filterLabel(sunFilter)}` : '') +
+    refractionNote + extinctionNote;
   updateDeepSkyContrast();
 
   const pointing = aimingMount().pointing();
@@ -2891,7 +3020,7 @@ window.addEventListener('keydown', (event) => {
   } else if (event.code === 'Digit1' && mode === 'walk' && !binocularOn) {
     toggleLaptop();
   } else if (event.code === 'Digit2' && mode === 'walk' && !binocularOn) {
-    toggleFlashlight();
+    cycleFlashlight();
   } else if (event.code === 'Digit3' && mode === 'walk' && !binocularOn) {
     toggleCase();
   }
@@ -2975,7 +3104,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
         toggleLaptop();
         break;
       case 'light':
-        toggleFlashlight();
+        cycleFlashlight();
         break;
       case 'case':
         toggleCase();
@@ -3057,7 +3186,9 @@ function syncTouchUi(): void {
     button.classList.toggle('active', barlowOn);
   });
   document.querySelectorAll<HTMLButtonElement>('[data-touch="light"]').forEach((button) => {
-    button.classList.toggle('active', flashlightOn);
+    button.classList.toggle('active', vision.lightMode !== 'off');
+    button.textContent =
+      vision.lightMode === 'off' ? '照明' : LIGHT_MODE_LABEL[vision.lightMode];
   });
   document.querySelectorAll<HTMLButtonElement>('[data-touch="binocular"]').forEach((button) => {
     button.classList.toggle('active', binocularOn);
@@ -3200,16 +3331,16 @@ function updateHudClock(): void {
 
 function animate(): void {
   requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const realDt = clock.getDelta();
+  const dt = Math.min(realDt, 0.05);
   const elapsed = clock.elapsedTime;
 
   // 相机曝光独立于当前模式：人走开它也继续跑
   if (photo.state === 'exposing') {
     photo.elapsed += dt;
     if (mode === 'camera') {
-      const progress = Math.min(1, photo.elapsed / exposureSeconds());
-      sky?.setLimitMagnitude(nakedLimit() + progress * 0.7);
-      sky?.setMilkyWayOpacity(Math.min(1, milkyWayOpacity() + progress * 0.25));
+      applySkyLimit();
+      updateDeepSkyContrast();
     }
     if (photo.elapsed >= exposureSeconds()) completeExposure();
   }
@@ -3255,9 +3386,34 @@ function animate(): void {
   state.time = new Date();
   updateHudClock();
 
+  // 暗适应与光害都按真实经过时间推进，不受低帧率影响
+  vision.update(Math.min(realDt, 0.5), sceneMode === 'room' ? 1 : daylight);
+  dynamicPollution = lightPollutionModel.update(
+    Math.min(realDt, 0.5),
+    elapsed,
+    currentLocation,
+    LOCATIONS[currentLocation].sqm,
+    state.time.getHours() + state.time.getMinutes() / 60,
+    sceneMode === 'room' ? 1 : daylight,
+    LOCATIONS[currentLocation].bortle,
+    viirsPenalty(),
+  );
+  visionHudTimer -= realDt;
+  if (visionHudTimer <= 0) {
+    visionHudTimer = 0.3;
+    const lightText = vision.lightMode === 'off' ? '无照明' : LIGHT_MODE_LABEL[vision.lightMode];
+    visionChip.textContent =
+      `暗适应 ${Math.round(vision.level * 100)}% · ${lightText}` +
+      (dynamicPollution.label === '光害平稳' ? '' : ` · ${dynamicPollution.label}`);
+    visionChip.className = `sky-chip vision ${vision.lightMode}`;
+    visionChip.title =
+      `${dynamicPollution.label}；光害额外压暗 ${dynamicPollution.magPenalty.toFixed(2)} 等` +
+      ` · 当前指向大气折射 ${(pointingRefractionDeg * 60).toFixed(1)}′、消光 ${pointingExtinction.toFixed(2)} 等`;
+  }
+
   const jd = toJulianDate(state.time);
   if (sceneMode === 'field') {
-    glareTimer -= dt;
+    glareTimer -= realDt;
     if (glareTimer <= 0) {
       glareTimer = 0.3;
       // 先算太阳高度：低于地平 6° 开始算黄昏，升到 4° 以上是白天
@@ -3275,13 +3431,14 @@ function animate(): void {
       glare = computeGlare();
       sky?.setDaylight(daylight);
       sky?.setMoonlight(glare);
+      updateAtmosphere();
       clouds?.setDaylight(daylight);
       sunView?.setFilter(sunFilter, sunspots);
-      sunView?.update(jd, state.latitude, state.longitude);
+      sunView?.update(jd, state.latitude, state.longitude, pointingRefractionDeg);
       moon?.setDaylight(daylight);
       world.setDaylight(daylight, sunAltitude, sunAzimuth);
       applySkyLimit();
-      sky?.setMilkyWayOpacity(milkyWayOpacity());
+      updateDeepSkyContrast();
     }
     clouds?.update(dt);
     const occlusion = cloudOcclusion();
@@ -3297,7 +3454,7 @@ function animate(): void {
     }
     lastOcclusion = occlusion;
     sky?.update(jd, state.latitude, state.longitude);
-    moon?.update(jd, state.latitude, state.longitude);
+    moon?.update(jd, state.latitude, state.longitude, pointingRefractionDeg);
     // 广角（肉眼 / 双筒 / 相机）里行星保持约 2.5 像素的亮点，目镜里严格按真实视直径
     const wideFov =
       mode === 'scope'
@@ -3309,8 +3466,8 @@ function animate(): void {
             : 62;
     const planetMinArcmin =
       wideFov > 0 ? (2.5 * wideFov * 60) / Math.max(1, window.innerHeight) : 0;
-    planetView?.update(jd, state.latitude, state.longitude, planetMinArcmin, daylight);
-    deepSky?.update(jd, state.latitude, state.longitude);
+    planetView?.update(jd, state.latitude, state.longitude, planetMinArcmin, daylight, pointingRefractionDeg);
+    deepSky?.update(jd, state.latitude, state.longitude, pointingRefractionDeg);
     if (meteors) {
       meteors.group.visible = daylight < 0.45;
       if (daylight < 0.45) meteors.update(dt);
@@ -3477,7 +3634,7 @@ function animate(): void {
 
   const touchKey =
     `${mode}|${photo.state}|${photo.lens}|${barlowOn}|${finderMode}|${binocularOn}|` +
-    `${flashlightOn}|${fieldCase.visible}|${sunFilter}`;
+    `${vision.lightMode}|${fieldCase.visible}|${sunFilter}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();

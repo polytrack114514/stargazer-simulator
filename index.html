@@ -1395,6 +1395,21 @@
         background: rgba(40, 28, 10, 0.72);
       }
 
+      .sky-chip.vision {
+        color: #c4d7f5;
+        border-color: rgba(140, 175, 225, 0.35);
+      }
+
+      .sky-chip.vision.red {
+        color: #ff9f95;
+        border-color: rgba(255, 95, 80, 0.5);
+      }
+
+      .sky-chip.vision.white {
+        color: #ffe7ad;
+        border-color: rgba(255, 210, 120, 0.55);
+      }
+
       /* ------------------------------------------------------- 观测统计 */
       .stat-grid {
         display: grid;
@@ -1951,6 +1966,7 @@
       </div>
       <div id="sky-info">
         <span id="weather-chip" class="sky-chip">云量 — · 视宁度 —</span>
+        <span id="vision-chip" class="sky-chip vision">暗适应 —</span>
         <span id="event-chip" class="sky-chip event" hidden></span>
       </div>
       <div id="crosshair"></div>
@@ -2082,7 +2098,7 @@
           <li><kbd>B</kbd> 巴洛镜　<kbd>T</kbd> 自动寻星　<kbd>M</kbd> 静音</li>
           <li><kbd>V</kbd> 举起 / 放下 7×50 双筒镜</li>
           <li><kbd>J</kbd> 太阳滤镜（目镜内）</li>
-          <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 手电筒</li>
+          <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 照明：关 → 红光 → 白光</li>
           <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>
           <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
         </ul>
