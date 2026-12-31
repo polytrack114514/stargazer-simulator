@@ -126,17 +126,5 @@ export const BUNDLED_DEEP_SKY_IMAGES: Record<string, BundledDeepSkyImage> = {
     "pageUrl": "https://images.nasa.gov/details/PIA23122",
     "title": "Spitzer Captures Messier 87",
     "credit": "JPL"
-  },
-  "mars": {
-    "file": "./deep-sky/mars.jpg",
-    "pageUrl": "https://images.nasa.gov/details/PIA01249",
-    "title": "Hubble Sharpest View Of Mars",
-    "credit": "JPL"
-  },
-  "moon": {
-    "file": "./deep-sky/moon.jpg",
-    "pageUrl": "https://images.nasa.gov/details/PIA12235",
-    "title": "Nearside of the Moon",
-    "credit": "JPL"
   }
 };
