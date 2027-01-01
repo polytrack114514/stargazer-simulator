@@ -10,6 +10,8 @@ import { DeepSkyRenderer, MoonRenderer, PlanetRenderer, SunRenderer } from './sk
 import { MeteorField } from './sky/meteors';
 import { AuroraRenderer } from './sky/aurora';
 import { CloudRenderer } from './sky/clouds';
+import { RareSky } from './sky/rare';
+import { StationCat } from './game/cat';
 import {
   auroraMultiplier,
   fetchKpIndex,
@@ -88,6 +90,7 @@ import { MISSIONS, Session, type LogEntry } from './game/session';
 import {
   closeDialog,
   isDialogOpen,
+  openDialog,
   openLogPanel,
   openMissionsPanel,
   openSettingsPanel,
@@ -219,6 +222,11 @@ for (const id of Object.keys(worlds) as LocationId[]) worlds[id].group.visible =
 const room = buildRoom();
 scene.add(room.group);
 room.group.visible = true;
+
+/** 观测站常驻猫：夜里在小屋台阶边仰头看星星 */
+const stationCat = new StationCat();
+scene.add(stationCat.group);
+stationCat.group.visible = false;
 
 const player = new Player();
 player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
@@ -367,6 +375,18 @@ const imageStatuses = new Map<string, 'loading' | 'loaded' | 'error'>();
 let meteors: MeteorField | null = null;
 let aurora: AuroraRenderer | null = null;
 let satellites: SatelliteField | null = null;
+let rareSky: RareSky | null = null;
+let moonAltitude = -90;
+let moonAzimuth = 0;
+let tripodShake = 0;
+let tripodTapCooldown = 0;
+let lastCatNotice = 0;
+let greenFlashChecked = '';
+let lastFestivalToast = '';
+const PHOTO_COUNT_KEY = 'stargazer.photo.count';
+const EGG42_KEY = 'stargazer.egg42';
+let photoCount = Number(window.localStorage.getItem(PHOTO_COUNT_KEY) ?? '0') || 0;
+let pumpkin: THREE.Group | null = null;
 let stars: Star[] = [];
 let hasEntered = false;
 
@@ -1042,6 +1062,7 @@ function gotoTarget(): void {
     toYaw,
     toPitch,
   };
+  sound.gotoSlew(duration);
   syncTouchUi();
   toast(`GoTo 自动寻星：切换到寻星镜，转向 ${target.name}…`);
 }
@@ -1050,6 +1071,7 @@ function gotoTarget(): void {
 function updateGoto(dt: number): void {
   if (!gotoTween || !activeRig) return;
   gotoTween.elapsed += dt;
+  tripodShake = Math.max(tripodShake, 0.14);
   const progress = Math.min(1, gotoTween.elapsed / gotoTween.duration);
   // 缓入缓出，转起来像赤道仪在稳稳加速和减速
   const eased = progress * progress * (3 - 2 * progress);
@@ -1072,6 +1094,8 @@ function updateGoto(dt: number): void {
     const name = gotoTween.targetName;
     gotoTween = null;
     finderMode = false;
+    sound.gotoArrive();
+    tripodShake = 0.7;
     syncTouchUi();
     toast(`GoTo 已对准 ${name}，切回主镜`, true);
   }
@@ -1079,6 +1103,125 @@ function updateGoto(dt: number): void {
 
 function toggleMute(): void {
   toast(sound.toggleMute() ? '环境音已静音' : '恢复环境音');
+}
+
+/** 装备间桌上的旧磁带：1998 年的观测记录 */
+function playOldTape(): void {
+  sound.tapeStart();
+  openDialog('旧磁带 · 1998 年 11 月 14 日', (body) => {
+    const lines = [
+      '……磁带开始转动，扬声器里先是一阵沙沙的底噪。',
+      '“1998 年 11 月 14 日，晴，风力二级，丽江观测点。”',
+      '“22 点 40 分，把 150 毫米反射镜对准仙女座大星系。目镜里一切正常，梅西耶 31 的核球很清楚。”',
+      '“23 点 07 分，西北方出现一个不闪的亮点，速度比卫星慢，持续了将近四十秒。”',
+      '“它没有发出声音。我们三个人轮流看了目镜，确认不是镜片上的反光。”',
+      '“23 点 12 分，亮点消失在树线后面。那晚的记录就到这里。”',
+      '磁带背面用铅笔写着一行小字：『下次再见到它，记得许愿。』',
+    ];
+    for (const line of lines) {
+      const paragraph = document.createElement('p');
+      paragraph.className = 'laptop-note';
+      paragraph.textContent = line;
+      body.append(paragraph);
+    }
+    const hint = document.createElement('p');
+    hint.className = 'muted';
+    hint.textContent = '录音机红灯亮着，磁带还在沙沙转动……';
+    body.append(hint);
+  });
+}
+
+/** 中秋与万圣节日期 */
+function festivalFor(date: Date): 'midautumn' | 'halloween' | null {
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  if (month === 10 && day === 31) return 'halloween';
+  const midAutumn: Record<number, [number, number]> = {
+    2025: [10, 6],
+    2026: [9, 25],
+    2027: [9, 15],
+    2028: [10, 3],
+    2029: [9, 22],
+    2030: [9, 12],
+    2031: [10, 1],
+    2032: [9, 19],
+    2033: [9, 8],
+    2034: [9, 27],
+    2035: [9, 16],
+  };
+  const target = midAutumn[date.getFullYear()];
+  if (target && target[0] === month && target[1] === day) return 'midautumn';
+  return null;
+}
+
+/** 万圣节小屋门口的南瓜灯 */
+function createPumpkin(): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(-5.75, 0, 6.65);
+  const shell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.3, 20, 16),
+    new THREE.MeshStandardMaterial({
+      color: 0xd96418,
+      emissive: 0x7a2a00,
+      emissiveIntensity: 0.55,
+      roughness: 0.75,
+    }),
+  );
+  shell.scale.set(1, 0.8, 1);
+  shell.position.y = 0.24;
+  group.add(shell);
+  const stem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.035, 0.05, 0.12, 8),
+    new THREE.MeshStandardMaterial({ color: 0x46612c, roughness: 0.9 }),
+  );
+  stem.position.y = 0.5;
+  group.add(stem);
+  const dark = new THREE.MeshBasicMaterial({ color: 0x140b04 });
+  for (const [x, y, w, h] of [
+    [-0.1, 0.3, 0.07, 0.05],
+    [0.1, 0.3, 0.07, 0.05],
+    [0, 0.17, 0.18, 0.04],
+  ] as const) {
+    const face = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.02), dark);
+    face.position.set(x, y, 0.285);
+    group.add(face);
+  }
+  const glow = new THREE.PointLight(0xff8a2a, 3.2, 4.5, 2);
+  glow.position.set(0, 0.3, 0.25);
+  group.add(glow);
+  return group;
+}
+
+/** 日落 / 日出时低概率触发绿色闪光 */
+function maybeGreenFlash(): void {
+  if (!rareSky) return;
+  const key = localDateKey(state.time);
+  if (greenFlashChecked === key) return;
+  if (sunAltitude > 1.4 || sunAltitude < -0.8 || weather.cloud > 0.4) return;
+  greenFlashChecked = key;
+  if (Math.random() > 0.28) return;
+  const [x, y, z] = directionFromAltAz(sunAltitude, sunAzimuth);
+  rareSky.triggerGreenFlash(new THREE.Vector3(x, y, z));
+  toast(
+    `${state.time.getHours() >= 12 ? '日落' : '日出'}绿色闪光！太阳边缘闪出一抹翠绿`,
+    true,
+  );
+}
+
+/** 检查节日彩蛋（中秋玉兔 / 万圣节南瓜） */
+function checkFestival(): void {
+  const festival = festivalFor(state.time);
+  if (pumpkin) pumpkin.visible = festival === 'halloween' && sceneMode === 'field';
+  if (!festival) return;
+  if (sceneMode !== 'field' || !isLocked()) return;
+  const key = `${localDateKey(state.time)}:${festival}`;
+  if (lastFestivalToast === key) return;
+  lastFestivalToast = key;
+  if (festival === 'midautumn') {
+    toast('中秋夜：月亮格外圆，月面上隐约像蹲着一只玉兔', true);
+  } else {
+    toast('万圣节快乐：小屋门口多了一只南瓜灯', true);
+  }
 }
 
 /** J：在目镜里循环切换太阳滤镜（none → 白光 → Hα） */
@@ -1336,7 +1479,16 @@ function formatDec(dec: number): string {
 /* ---------------------------------------------------------------- 交互对象 */
 
 interface Interactable {
-  kind: 'telescope' | 'table' | 'camera' | 'houseDoor' | 'case' | 'door' | 'board' | 'notebook';
+  kind:
+    | 'telescope'
+    | 'table'
+    | 'camera'
+    | 'houseDoor'
+    | 'case'
+    | 'door'
+    | 'board'
+    | 'notebook'
+    | 'recorder';
   x: number;
   z: number;
   label(): string;
@@ -1417,6 +1569,12 @@ const roomInteractables: Interactable[] = [
     label: () => '翻阅观测日志',
   },
   {
+    kind: 'recorder',
+    x: ROOM_POINTS.recorder.x,
+    z: ROOM_POINTS.recorder.z,
+    label: () => '播放旧磁带（1998）',
+  },
+  {
     kind: 'door',
     x: ROOM_POINTS.door.x,
     z: ROOM_POINTS.door.z,
@@ -1471,6 +1629,9 @@ function interact(): void {
       break;
     case 'notebook':
       openLogPanel(session);
+      break;
+    case 'recorder':
+      playOldTape();
       break;
     case 'camera':
       if (nearby.camera) enterCamera(nearby.camera);
@@ -1806,6 +1967,7 @@ function enterScope(rig: Rig): void {
   gotoTween = null;
   activeRig = rig;
   state.telescopeId = rig.spec.id;
+  tripodShake = 0.35;
   rig.view.group.visible = false;
   scopeEl.hidden = false;
   crosshair.hidden = true;
@@ -2080,6 +2242,14 @@ function completeExposure(): void {
   } else {
     messages.push(`曝光完成：${frames} 帧堆栈 · 评级 ${quality.grade}`);
   }
+  photoCount += 1;
+  window.localStorage.setItem(PHOTO_COUNT_KEY, String(photoCount));
+  if (photoCount === 42 && window.localStorage.getItem(EGG42_KEY) !== 'on') {
+    window.localStorage.setItem(EGG42_KEY, 'on');
+    session.addMoney(42);
+    refreshWallet();
+    messages.push('彩蛋：拍下 42 张照片——生命、宇宙以及一切的答案');
+  }
   messages.push(...checkRewards(record));
   toast(messages.join('；'), true);
 }
@@ -2112,6 +2282,7 @@ function renderPhotoFrame(unit: CameraUnit, lensFov: number): HTMLCanvasElement 
     meteors?.group,
     satellites?.group,
     aurora?.group,
+    rareSky?.group,
   ]) {
     if (celestial) {
       celestial.position.set(camera.position.x, camera.position.y, camera.position.z);
@@ -2289,12 +2460,44 @@ function exitBinocular(silent = false): void {
   if (!silent) toast('放下双筒镜');
 }
 
-/** 随机偶发事件：卫星过境、路人打赏、极光增强与夜风 */
+/** 随机偶发事件：稀有真实天象、卫星/飞机、路人打赏、极光增强与夜风 */
 function triggerAmbientEvent(elapsed: number): void {
   const roll = Math.random();
   const night = daylight < 0.4;
 
+  // 稀有真实天象：月虹、STEVE 与星链/飞机
+  const rareRoll = Math.random();
+  if (
+    rareRoll < 0.06 &&
+    rareSky &&
+    night &&
+    moonAltitude > 15 &&
+    weather.cloud > 0.15 &&
+    weather.cloud < 0.8
+  ) {
+    const [x, y, z] = directionFromAltAz(6, moonAzimuth + 180);
+    rareSky.triggerMoonbow(new THREE.Vector3(x, y, z));
+    toast('月虹！月光穿过薄云，在反月方向架起一道淡淡的彩弧', true);
+    return;
+  }
+  if (rareRoll < 0.11 && rareSky && night) {
+    rareSky.triggerSteve();
+    toast('北方天空出现一道紫红色的 STEVE 光弧，下方还挂着绿色光柱', true);
+    return;
+  }
+
   if (roll < 0.32 && satellites && !satellites.isActive) {
+    const pick = Math.random();
+    if (pick < 0.18) {
+      satellites.startTrain();
+      toast('一串星链卫星排着队划过夜空，像一列发光的小火车', true);
+      return;
+    }
+    if (pick < 0.32) {
+      satellites.startAircraft();
+      toast('一架夜航飞机闪着航行灯慢慢飞过，红色灯光有节奏地明灭', true);
+      return;
+    }
     const names = ['天宫空间站', '一颗星链卫星', '一颗气象卫星'];
     const label = satellites.startPass(names[Math.floor(Math.random() * names.length)]);
     toast(`${label}正从夜空划过，像一颗不闪的亮星慢慢移动`, true);
@@ -2318,6 +2521,11 @@ function triggerAmbientEvent(elapsed: number): void {
     return;
   }
   if (roll < 0.88) {
+    if (night && Math.random() < 0.45) {
+      sound.owl();
+      toast('远处传来猫头鹰低沉的叫声，夜风掠过树梢', true);
+      return;
+    }
     toast(
       currentLocation === 'desert'
         ? '干燥的夜风卷起细沙，远处的沙丘轮廓被月光勾了出来'
@@ -2347,6 +2555,22 @@ function updateBinocularHud(dt: number): void {
   const viewX = -Math.sin(player.yaw) * cosPitch;
   const viewY = Math.sin(player.pitch);
   const viewZ = -Math.cos(player.yaw) * cosPitch;
+
+  // 彩蛋：用双筒镜看到台阶边的猫
+  const nowMs = Date.now();
+  if (stationCat.group.visible && nowMs - lastCatNotice > 120_000) {
+    const dx = stationCat.group.position.x - player.position.x;
+    const dz = stationCat.group.position.z - player.position.z;
+    const distanceToCat = Math.hypot(dx, dz);
+    if (distanceToCat > 0.1 && distanceToCat < 13) {
+      const facing = (viewX * dx + viewZ * dz) / distanceToCat;
+      if (facing > 0.955) {
+        lastCatNotice = nowMs;
+        toast('台阶边蹲着一只猫，也仰着头在看星星', true);
+      }
+    }
+  }
+
   const altAz = altAzFromDirection(viewX, viewY, viewZ);
   const jd = toJulianDate(state.time);
   const lst = localSiderealTime(jd, state.longitude);
@@ -3299,6 +3523,7 @@ function applyQuality(level: QualityLevel): void {
 
 setDialogStateListener((open) => {
   if (open && isLocked()) document.exitPointerLock();
+  if (!open) sound.tapeStop();
   updateStartOverlay();
 });
 
@@ -3350,6 +3575,7 @@ function animate(): void {
   if (skyInfoTimer <= 0) {
     skyInfoTimer = 5;
     refreshSkyInfo();
+    checkFestival();
   }
 
   weatherRefreshTimer -= dt;
@@ -3439,6 +3665,24 @@ function animate(): void {
       world.setDaylight(daylight, sunAltitude, sunAzimuth);
       applySkyLimit();
       updateDeepSkyContrast();
+
+      // 月球高度与方向：月虹、中秋玉兔和光害判断都用得上
+      const moonBody = moonState(jd);
+      const moonHorizontal = equatorialToHorizontal(
+        moonBody.ra,
+        moonBody.dec,
+        localSiderealTime(jd, state.longitude),
+        state.latitude,
+      );
+      moonAltitude = moonHorizontal.altitude;
+      moonAzimuth = moonHorizontal.azimuth;
+      if (festivalFor(state.time) === 'midautumn' && moonAltitude > 3) {
+        const [mx, my, mz] = directionFromAltAz(moonAltitude, moonAzimuth);
+        rareSky?.setMoonRabbit(new THREE.Vector3(mx, my, mz));
+      } else {
+        rareSky?.setMoonRabbit(null);
+      }
+      maybeGreenFlash();
     }
     clouds?.update(dt);
     const occlusion = cloudOcclusion();
@@ -3453,6 +3697,7 @@ function animate(): void {
       toast('云隙出现了：当前方向云量骤降，抓紧这一会儿记录目标或开始曝光', true);
     }
     lastOcclusion = occlusion;
+    sky?.setCloudCover(occlusion);
     sky?.update(jd, state.latitude, state.longitude);
     moon?.update(jd, state.latitude, state.longitude, pointingRefractionDeg);
     // 广角（肉眼 / 双筒 / 相机）里行星保持约 2.5 像素的亮点，目镜里严格按真实视直径
@@ -3509,6 +3754,27 @@ function animate(): void {
   world.update(elapsed, dt);
   room.update(elapsed, dt);
 
+  if (rareSky) {
+    rareSky.update(dt);
+    rareSky.group.visible = sceneMode === 'field';
+  }
+
+  // 观测站常驻猫
+  const catResult = stationCat.update(
+    dt,
+    elapsed,
+    player.position,
+    daylight,
+    sceneMode === 'field',
+  );
+  if (catResult === 'scared') {
+    sound.catMeow();
+    toast('台阶边的猫被脚步声惊动，一溜烟钻进了草丛');
+  }
+
+  tripodShake = Math.max(0, tripodShake - dt * 1.9);
+  tripodTapCooldown = Math.max(0, tripodTapCooldown - dt);
+
   // 装配动画播完，把望远镜标记为可用
   for (const rig of rigs) {
     if (rig.assembling && !rig.view.assembling) finishAssembly(rig);
@@ -3541,6 +3807,27 @@ function animate(): void {
     if (Math.abs(camera.fov - targetFov) > 1e-4) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
+    }
+
+    // 脚架被碰到：轻晃一下，再响起一声闷响
+    if (sceneMode === 'field' && tripodTapCooldown <= 0) {
+      const moving =
+        keys.has('KeyW') ||
+        keys.has('KeyS') ||
+        keys.has('KeyA') ||
+        keys.has('KeyD') ||
+        Math.hypot(touchMove.x, touchMove.y) > 0.25;
+      if (moving) {
+        for (const rig of rigs) {
+          const distance = Math.hypot(player.position.x - rig.x, player.position.z - rig.z);
+          if (distance < 1.6) {
+            tripodShake = Math.max(tripodShake, 0.32);
+            tripodTapCooldown = 2.2;
+            sound.tripodTap();
+            break;
+          }
+        }
+      }
     }
 
     // 红光头灯跟着人走，低头能看到脚边的装备
@@ -3581,6 +3868,10 @@ function animate(): void {
     const fov = currentFov();
     if (Math.abs(camera.fov - fov) > 1e-4) camera.fov = fov;
     camera.updateProjectionMatrix();
+    // 微风里的镜筒会有一点点几乎察觉不到的晃动
+    const windSway = Math.min(0.0016, (weather.windKmh ?? 0) * 0.00006);
+    camera.rotation.z += Math.sin(elapsed * 1.3) * windSway;
+    camera.rotation.x += Math.sin(elapsed * 0.9 + 1.1) * windSway * 0.6;
     updateScopeHud(dt);
     nearby = null;
   } else {
@@ -3597,6 +3888,15 @@ function animate(): void {
     nearby = null;
   }
 
+  // 脚架晃动：短暂的三轴抖动，GoTo 转动和碰到脚架时触发
+  if (sceneMode === 'field' && tripodShake > 0.001) {
+    const amp = tripodShake;
+    camera.rotation.x += Math.sin(elapsed * 43) * 0.0035 * amp;
+    camera.rotation.y += Math.sin(elapsed * 37 + 1.3) * 0.0035 * amp;
+    camera.rotation.z += Math.sin(elapsed * 51 + 0.7) * 0.005 * amp;
+    camera.position.y += Math.sin(elapsed * 59) * 0.006 * amp;
+  }
+
   // 所有天体按"无限远"处理：天球与日月星辰整体跟着相机平移，
   // 这样无论望远镜摆在场地哪里，指向与实际看到的星点都严格一致
   const anchorX = camera.position.x;
@@ -3611,6 +3911,7 @@ function animate(): void {
     satellites?.group,
     aurora?.group,
     clouds?.group,
+    rareSky?.group,
   ]) {
     if (celestial) celestial.position.set(anchorX, camera.position.y, anchorZ);
   }
@@ -3700,6 +4001,15 @@ async function init(): Promise<void> {
 
   satellites = new SatelliteField();
   scene.add(satellites.group);
+
+  rareSky = new RareSky();
+  scene.add(rareSky.group);
+
+  if (festivalFor(new Date()) === 'halloween') {
+    pumpkin = createPumpkin();
+    pumpkin.visible = false;
+    scene.add(pumpkin);
+  }
   refreshSkyInfo();
   sky.setLimitMagnitude(nakedLimit());
   void refreshLiveWeather();

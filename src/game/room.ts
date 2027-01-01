@@ -14,6 +14,7 @@ export const ROOM_POINTS = {
   door: { x: 0, z: -3.5 },
   board: { x: 3.0, z: 0.6 },
   notebook: { x: 1.8, z: 2.7 },
+  recorder: { x: 2.18, z: 3.05 },
   spawn: { x: 0, z: -2.1 },
 } as const;
 
@@ -226,6 +227,47 @@ export function buildRoom(): Room {
   bookPages.position.set(0, 0.812, 0);
   desk.add(bookPages);
   group.add(desk);
+
+  // 桌上的旧磁带录音机：按 E 可以播放 1998 年的观测记录
+  const recorder = new THREE.Group();
+  recorder.position.set(2.18, 0.77, 3.05);
+  recorder.rotation.y = -0.3;
+  const deck = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, 0.085, 0.18),
+    new THREE.MeshStandardMaterial({ color: 0x2c2e33, roughness: 0.6, metalness: 0.25 }),
+  );
+  deck.position.y = 0.0425;
+  recorder.add(deck);
+  const grille = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.11, 0.12),
+    new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 1 }),
+  );
+  grille.rotation.x = -Math.PI / 2;
+  grille.position.set(-0.08, 0.087, 0);
+  recorder.add(grille);
+  for (const dz of [-0.045, 0.045]) {
+    const reel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.026, 0.026, 0.014, 14),
+      new THREE.MeshStandardMaterial({ color: 0xb9bec6, roughness: 0.4, metalness: 0.6 }),
+    );
+    reel.position.set(0.06, 0.09, dz);
+    recorder.add(reel);
+  }
+  const led = new THREE.Mesh(
+    new THREE.SphereGeometry(0.008, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xff4433 }),
+  );
+  led.position.set(0.12, 0.092, -0.07);
+  recorder.add(led);
+  for (let i = 0; i < 3; i += 1) {
+    const key = new THREE.Mesh(
+      new THREE.BoxGeometry(0.025, 0.018, 0.035),
+      new THREE.MeshStandardMaterial({ color: 0x8d9199, roughness: 0.5, metalness: 0.5 }),
+    );
+    key.position.set(0.02 + i * 0.035, 0.095, 0.065);
+    recorder.add(key);
+  }
+  group.add(recorder);
 
   const ambient = new THREE.AmbientLight(0xffdcb0, 0.55);
   group.add(ambient);

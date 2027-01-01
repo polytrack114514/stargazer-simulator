@@ -11,6 +11,7 @@ export class Soundscape {
   private cricketTimer = 0;
   private enabled = true;
   private started = false;
+  private tapeNodes: { source: AudioBufferSourceNode; hum: OscillatorNode; gain: GainNode } | null = null;
 
   /** 必须在用户手势里调用一次（浏览器自动播放策略）。 */
   start(): void {
@@ -105,6 +106,186 @@ export class Soundscape {
     noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
     noise.connect(filter).connect(noiseGain).connect(master);
     noise.start(now);
+  }
+
+  /** 远处猫头鹰：两声低沉的“咕—咕” */
+  owl(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    for (const delay of [0, 0.42]) {
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(360, now + delay);
+      osc.frequency.exponentialRampToValueAtTime(315, now + delay + 0.22);
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.045, now + delay + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.28);
+      osc.connect(gain).connect(master);
+      osc.start(now + delay);
+      osc.stop(now + delay + 0.3);
+    }
+  }
+
+  /** 脚架被碰到：一声很闷的金属轻响 */
+  tripodTap(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(170, now);
+    osc.frequency.exponentialRampToValueAtTime(90, now + 0.09);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.07, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    osc.connect(gain).connect(master);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  /** GoTo 电机：一段带轻微噪声的转动声，duration 秒后自动停 */
+  gotoSlew(duration: number): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(68, now);
+    osc.frequency.linearRampToValueAtTime(112, now + duration * 0.45);
+    osc.frequency.linearRampToValueAtTime(82, now + duration);
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 420;
+    filter.Q.value = 1.4;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.028, now + 0.18);
+    gain.gain.setValueAtTime(0.028, now + Math.max(0.2, duration - 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(filter).connect(gain).connect(master);
+    osc.start(now);
+    osc.stop(now + duration + 0.05);
+
+    const noise = context.createBufferSource();
+    noise.buffer = this.makeNoise(context, Math.max(0.3, duration));
+    const noiseFilter = context.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.value = 260;
+    noiseFilter.Q.value = 0.8;
+    const noiseGain = context.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.02, now + 0.15);
+    noiseGain.gain.setValueAtTime(0.02, now + Math.max(0.2, duration - 0.2));
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    noise.connect(noiseFilter).connect(noiseGain).connect(master);
+    noise.start(now);
+  }
+
+  /** GoTo 到位：电机停下的一声轻响与低沉的到位声 */
+  gotoArrive(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(120, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.14);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.085, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+    osc.connect(gain).connect(master);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    const noise = context.createBufferSource();
+    noise.buffer = this.makeNoise(context, 0.08);
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 900;
+    const noiseGain = context.createGain();
+    noiseGain.gain.setValueAtTime(0.04, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+    noise.connect(filter).connect(noiseGain).connect(master);
+    noise.start(now);
+  }
+
+  /** 猫被惊动时的一声短叫 */
+  catMeow(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(540, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.1);
+    osc.frequency.exponentialRampToValueAtTime(430, now + 0.34);
+    const vibrato = context.createOscillator();
+    vibrato.frequency.value = 18;
+    const vibratoGain = context.createGain();
+    vibratoGain.gain.value = 22;
+    vibrato.connect(vibratoGain).connect(osc.frequency);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.05, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+    osc.connect(gain).connect(master);
+    osc.start(now);
+    vibrato.start(now);
+    osc.stop(now + 0.38);
+    vibrato.stop(now + 0.38);
+  }
+
+  /** 旧磁带的嘶嘶底噪与偶尔的爆音 */
+  tapeStart(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled || this.tapeNodes) return;
+    const now = context.currentTime;
+    const source = context.createBufferSource();
+    source.buffer = this.makeNoise(context, 3);
+    source.loop = true;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1700;
+    filter.Q.value = 0.45;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.022, now + 0.4);
+    source.connect(filter).connect(gain).connect(master);
+    source.start(now);
+
+    const hum = context.createOscillator();
+    hum.type = 'sine';
+    hum.frequency.value = 58;
+    const humGain = context.createGain();
+    humGain.gain.value = 0.008;
+    hum.connect(humGain).connect(gain);
+    hum.start(now);
+    this.tapeNodes = { source, hum, gain };
+  }
+
+  tapeStop(): void {
+    const context = this.context;
+    const nodes = this.tapeNodes;
+    if (!context || !nodes) return;
+    this.tapeNodes = null;
+    const now = context.currentTime;
+    nodes.gain.gain.setTargetAtTime(0.0001, now, 0.08);
+    try {
+      nodes.source.stop(now + 0.4);
+      nodes.hum.stop(now + 0.4);
+    } catch {
+      // 已经停止时忽略
+    }
   }
 
   /** 静音开关，返回当前是否静音。 */

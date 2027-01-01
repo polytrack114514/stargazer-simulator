@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DEG, equatorialToHorizontal, localSiderealTime } from '../core/astro';
 import { colorFromBv, type Star } from '../core/catalog';
+import { sunEquatorial } from '../core/moon';
 import { QUALITY_PROFILES, type QualityLevel } from '../game/quality';
 
 const SKY_RADIUS = 100;
@@ -389,6 +390,33 @@ function makeDotTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** 椭圆柔光贴图：黄道光带、对日照与暮光地影都用它，再用颜色和缩放区分 */
+function makeSoftOvalTexture(): THREE.CanvasTexture {
+  const width = 256;
+  const height = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, width / 2);
+    gradient.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    gradient.addColorStop(0.35, 'rgba(255, 255, 255, 0.5)');
+    gradient.addColorStop(0.7, 'rgba(255, 255, 255, 0.14)');
+    gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.scale(1, 0.5);
+    ctx.translate(-width / 2, -height / 2);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, -height, width, height * 3);
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 /** 发射星云的柔光贴图：白色中心，边缘透明，用 sprite 颜色染成粉红 */
 function makeEmissionTexture(): THREE.CanvasTexture {
   const size = 64;
@@ -764,6 +792,18 @@ export class SkyRenderer {
   private refractionScale = 1;
   /** 长曝光程度 0–1，驱动银河与发射星云显色 */
   private exposure = 0;
+  /** 云量 0–1，遮住黄道光、对日照与暮光地影 */
+  private cloudCover = 0;
+
+  /** 环境细节：黄道光、对日照、地影与金星带 */
+  private readonly zodiacalBand: THREE.Mesh;
+  private readonly gegenschein: THREE.Mesh;
+  private readonly earthShadow: THREE.Sprite;
+  private readonly beltOfVenus: THREE.Sprite;
+  private readonly envNormal = new THREE.Vector3();
+  private readonly envTangent = new THREE.Vector3();
+  private readonly envUp = new THREE.Vector3();
+  private readonly envBasis = new THREE.Matrix4();
 
   private readonly e1 = new THREE.Vector3();
   private readonly e2 = new THREE.Vector3();
@@ -920,6 +960,46 @@ export class SkyRenderer {
       this.emissionSprites.push({ sprite, strength: nebula.strength });
     }
 
+    // 环境细节：黄道光与对日照沿黄道面铺开，地影与金星带只在暮光时出现在反日方向
+    const envTexture = makeSoftOvalTexture();
+    const envMaterial = (color: number, opacity: number) =>
+      new THREE.MeshBasicMaterial({
+        map: envTexture,
+        color,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+    this.zodiacalBand = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), envMaterial(0xd8d2b4, 0));
+    this.zodiacalBand.renderOrder = -78;
+    this.zodiacalBand.frustumCulled = false;
+    this.zodiacalBand.visible = false;
+    this.gegenschein = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), envMaterial(0xcfd2c0, 0));
+    this.gegenschein.renderOrder = -78;
+    this.gegenschein.frustumCulled = false;
+    this.gegenschein.visible = false;
+
+    const spriteMaterial = (color: number) =>
+      new THREE.SpriteMaterial({
+        map: envTexture,
+        color,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+    this.earthShadow = new THREE.Sprite(spriteMaterial(0x3f5674));
+    this.earthShadow.scale.set(150, 12, 1);
+    this.earthShadow.renderOrder = -77;
+    this.earthShadow.visible = false;
+    this.beltOfVenus = new THREE.Sprite(spriteMaterial(0xc47f90));
+    this.beltOfVenus.scale.set(150, 18, 1);
+    this.beltOfVenus.renderOrder = -77;
+    this.beltOfVenus.visible = false;
+    this.group.add(this.zodiacalBand, this.gegenschein, this.earthShadow, this.beltOfVenus);
+
     // 程序生成的暗星层，按画质档位只用前一部分
     this.faintPoints = buildFaintStars(QUALITY_PROFILES.high.faintStars);
     this.faintMaterial = this.faintPoints.material as THREE.ShaderMaterial;
@@ -998,6 +1078,11 @@ export class SkyRenderer {
     this.faintMaterial.uniforms.uColorSaturation.value = options.saturation;
     this.faintMaterial.uniforms.uExposure.value = options.exposure;
     this.setMilkyWayOpacity(this.milkyWayOpacity);
+  }
+
+  /** 云量 0–1：遮挡黄道光、对日照与暮光地影 */
+  setCloudCover(cover: number): void {
+    this.cloudCover = Math.max(0, Math.min(1, cover));
   }
 
   /** 动态光害：抬高地平光穹、压淡银河。 */
@@ -1104,6 +1189,69 @@ export class SkyRenderer {
     this.basis.makeBasis(this.eqE1, this.eqE2, this.eqE3);
     this.faintStars.quaternion.setFromRotationMatrix(this.basis);
     this.starField.quaternion.setFromRotationMatrix(this.basis);
+
+    // 环境细节：黄道光、对日照、地影与金星带
+    const sun = sunEquatorial(jd);
+    const sunHorizontal = equatorialToHorizontal(sun.ra, sun.dec, lst, latitude);
+    const sunAlt = sunHorizontal.altitude;
+    const antiAz = (sunHorizontal.azimuth + 180) * DEG;
+    const antiAlt = -sunAlt * DEG;
+    const cosAnti = Math.cos(antiAlt);
+    const antiDir = this.envNormal
+      .set(cosAnti * Math.sin(antiAz), Math.sin(antiAlt), -cosAnti * Math.cos(antiAz))
+      .normalize();
+
+    // 黄道北极 → 黄道切向，让黄道光带沿着黄道铺开
+    const eclipticPole = equatorialToHorizontal(270, 66.56, lst, latitude);
+    const pAlt = eclipticPole.altitude * DEG;
+    const pAz = eclipticPole.azimuth * DEG;
+    const poleDir = new THREE.Vector3(
+      Math.cos(pAlt) * Math.sin(pAz),
+      Math.sin(pAlt),
+      -Math.cos(pAlt) * Math.cos(pAz),
+    );
+    this.envTangent.crossVectors(poleDir, antiDir);
+    if (this.envTangent.lengthSq() < 1e-6) this.envTangent.set(1, 0, 0);
+    this.envTangent.normalize();
+    this.envUp.crossVectors(antiDir, this.envTangent).normalize();
+    this.envBasis.makeBasis(this.envTangent, this.envUp, antiDir);
+
+    this.zodiacalBand.position.copy(antiDir).multiplyScalar(91);
+    this.zodiacalBand.quaternion.setFromRotationMatrix(this.envBasis);
+    this.zodiacalBand.scale.set(292, 32, 1);
+    this.gegenschein.position.copy(antiDir).multiplyScalar(90.5);
+    this.gegenschein.quaternion.setFromRotationMatrix(this.envBasis);
+    this.gegenschein.scale.set(28, 15, 1);
+
+    const moonDim = Math.max(0.08, 1 - this.moonlight * 0.85);
+    const pollutionDim = Math.max(0.05, 1 - this.lightPollution * 0.9);
+    const cloudDim = Math.max(0.05, 1 - this.cloudCover * 0.85);
+    const zodiacal = Math.min(1, Math.max(0, (-sunAlt - 5) / 7)) * moonDim * pollutionDim * cloudDim;
+    (this.zodiacalBand.material as THREE.MeshBasicMaterial).opacity = zodiacal * 0.16;
+    this.zodiacalBand.visible = zodiacal > 0.01;
+    (this.gegenschein.material as THREE.MeshBasicMaterial).opacity = zodiacal * 0.2;
+    this.gegenschein.visible = zodiacal > 0.01;
+
+    // 暮光时反日方向的地影（蓝灰色）与上方的金星带（粉紫色）
+    const twilight =
+      Math.max(0, Math.min(1, (sunAlt + 7) / 4)) * Math.max(0, Math.min(1, (2 - sunAlt) / 3));
+    const shadowAlt = THREE.MathUtils.degToRad(Math.max(1, -sunAlt * 0.7));
+    this.earthShadow.position.set(
+      Math.cos(shadowAlt) * Math.sin(antiAz),
+      Math.sin(shadowAlt),
+      -Math.cos(shadowAlt) * Math.cos(antiAz),
+    ).multiplyScalar(90);
+    const beltAlt = THREE.MathUtils.degToRad(Math.max(6, -sunAlt + 6));
+    this.beltOfVenus.position.set(
+      Math.cos(beltAlt) * Math.sin(antiAz),
+      Math.sin(beltAlt),
+      -Math.cos(beltAlt) * Math.cos(antiAz),
+    ).multiplyScalar(90);
+    const twilightOpacity = twilight * cloudDim * Math.max(0, 1 - this.daylight);
+    this.earthShadow.material.opacity = twilightOpacity * 0.34;
+    this.earthShadow.visible = twilightOpacity > 0.02;
+    this.beltOfVenus.material.opacity = twilightOpacity * 0.2;
+    this.beltOfVenus.visible = twilightOpacity > 0.02;
   }
 }
 

@@ -44,9 +44,28 @@ export class SatelliteField {
   /** 真实 ISS 过境的轨迹采样，存在时优先按真实时间插值 */
   private predictedPass: IssPass | null = null;
 
+  /** 星链卫星链：一串等间距小点排着队划过夜空 */
+  private readonly trainSprites: THREE.Sprite[] = [];
+  private readonly trainMaterial: THREE.SpriteMaterial;
+  private trainActive = false;
+  private trainElapsed = 0;
+  private trainDuration = 75;
+  private readonly trainFrom = new THREE.Vector3();
+  private readonly trainTo = new THREE.Vector3();
+
+  /** 夜航飞机：缓慢移动、带闪烁的航行灯 */
+  private readonly aircraftMaterial: THREE.SpriteMaterial;
+  private readonly aircraftSprite: THREE.Sprite;
+  private aircraftActive = false;
+  private aircraftElapsed = 0;
+  private aircraftDuration = 60;
+  private readonly aircraftFrom = new THREE.Vector3();
+  private readonly aircraftTo = new THREE.Vector3();
+
   constructor() {
+    const texture = makeSatelliteTexture();
     this.material = new THREE.SpriteMaterial({
-      map: makeSatelliteTexture(),
+      map: texture,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -56,10 +75,63 @@ export class SatelliteField {
     this.sprite.scale.setScalar(0.5);
     this.sprite.visible = false;
     this.group.add(this.sprite);
+
+    this.trainMaterial = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let i = 0; i < 18; i += 1) {
+      const member = new THREE.Sprite(this.trainMaterial);
+      member.scale.setScalar(0.34);
+      member.visible = false;
+      this.trainSprites.push(member);
+      this.group.add(member);
+    }
+
+    this.aircraftMaterial = new THREE.SpriteMaterial({
+      map: texture,
+      color: 0xff5a48,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.aircraftSprite = new THREE.Sprite(this.aircraftMaterial);
+    this.aircraftSprite.scale.setScalar(0.65);
+    this.aircraftSprite.visible = false;
+    this.group.add(this.aircraftSprite);
   }
 
   get isActive(): boolean {
-    return this.active;
+    return this.active || this.trainActive || this.aircraftActive;
+  }
+
+  /** 安排一串星链卫星过境 */
+  startTrain(): string {
+    this.predictedPass = null;
+    this.active = false;
+    this.sprite.visible = false;
+    const startAz = Math.random() * 360;
+    this.trainFrom.copy(directionFromAltAz(12 + Math.random() * 12, startAz));
+    this.trainTo.copy(directionFromAltAz(10 + Math.random() * 16, startAz + 75 + Math.random() * 60));
+    this.trainElapsed = 0;
+    this.trainDuration = 70 + Math.random() * 25;
+    this.trainActive = true;
+    return '一串星链卫星';
+  }
+
+  /** 安排一架夜航飞机缓慢穿过夜空 */
+  startAircraft(): string {
+    const startAz = Math.random() * 360;
+    this.aircraftFrom.copy(directionFromAltAz(24 + Math.random() * 22, startAz));
+    this.aircraftTo.copy(directionFromAltAz(20 + Math.random() * 26, startAz + 40 + Math.random() * 35));
+    this.aircraftElapsed = 0;
+    this.aircraftDuration = 52 + Math.random() * 20;
+    this.aircraftActive = true;
+    return '一架夜航飞机';
   }
 
   /** 播放一次真实 ISS 过境，按 SGP4 预报的轨迹采样移动 */
@@ -86,49 +158,88 @@ export class SatelliteField {
   }
 
   update(dt: number, daylight: number): void {
-    if (!this.active) return;
     const night = Math.max(0, 1 - daylight * 1.25);
-    if (this.predictedPass) {
-      const pass = this.predictedPass;
-      const now = Date.now();
-      if (now >= pass.end) {
-        this.active = false;
-        this.predictedPass = null;
-        this.sprite.visible = false;
-        return;
+
+    if (this.active) {
+      if (this.predictedPass) {
+        const pass = this.predictedPass;
+        const now = Date.now();
+        if (now >= pass.end) {
+          this.active = false;
+          this.predictedPass = null;
+          this.sprite.visible = false;
+        } else {
+          let index = 0;
+          while (index < pass.samples.length - 1 && pass.samples[index + 1].time < now) {
+            index += 1;
+          }
+          const a = pass.samples[index];
+          const b = pass.samples[Math.min(index + 1, pass.samples.length - 1)];
+          const t = b.time > a.time ? Math.min(1, Math.max(0, (now - a.time) / (b.time - a.time))) : 0;
+          const altitude = a.altitude + (b.altitude - a.altitude) * t;
+          let deltaAz = b.azimuth - a.azimuth;
+          if (deltaAz > 180) deltaAz -= 360;
+          if (deltaAz < -180) deltaAz += 360;
+          const azimuth = a.azimuth + deltaAz * t;
+          const direction = directionFromAltAz(altitude, azimuth);
+          this.sprite.position.copy(direction.multiplyScalar(SKY_RADIUS));
+          const progress = (now - pass.start) / Math.max(1, pass.end - pass.start);
+          const fade = Math.min(1, progress * 6, (1 - progress) * 6);
+          this.material.opacity = Math.min(1, night * fade * 1.15);
+          this.sprite.visible = this.material.opacity > 0.015;
+        }
+      } else {
+        this.elapsed += dt;
+        const t = Math.min(1, this.elapsed / this.duration);
+        // 球面线性插值，轨迹是一条平滑的大圆弧
+        this.current.copy(this.from).lerp(this.to, t).normalize();
+        const position = this.current.clone().multiplyScalar(SKY_RADIUS);
+        this.sprite.position.copy(position);
+        const fade = Math.sin(Math.PI * t);
+        this.material.opacity = Math.min(1, night * fade * 1.15);
+        this.sprite.visible = this.material.opacity > 0.015;
+        if (t >= 1) {
+          this.active = false;
+          this.sprite.visible = false;
+        }
       }
-      let index = 0;
-      while (index < pass.samples.length - 1 && pass.samples[index + 1].time < now) {
-        index += 1;
-      }
-      const a = pass.samples[index];
-      const b = pass.samples[Math.min(index + 1, pass.samples.length - 1)];
-      const t = b.time > a.time ? Math.min(1, Math.max(0, (now - a.time) / (b.time - a.time))) : 0;
-      const altitude = a.altitude + (b.altitude - a.altitude) * t;
-      let deltaAz = b.azimuth - a.azimuth;
-      if (deltaAz > 180) deltaAz -= 360;
-      if (deltaAz < -180) deltaAz += 360;
-      const azimuth = a.azimuth + deltaAz * t;
-      const direction = directionFromAltAz(altitude, azimuth);
-      this.sprite.position.copy(direction.multiplyScalar(SKY_RADIUS));
-      const progress = (now - pass.start) / Math.max(1, pass.end - pass.start);
-      const fade = Math.min(1, progress * 6, (1 - progress) * 6);
-      this.material.opacity = Math.min(1, night * fade * 1.15);
-      this.sprite.visible = this.material.opacity > 0.015;
-      return;
     }
-    this.elapsed += dt;
-    const t = Math.min(1, this.elapsed / this.duration);
-    // 球面线性插值，轨迹是一条平滑的大圆弧
-    this.current.copy(this.from).lerp(this.to, t).normalize();
-    const position = this.current.clone().multiplyScalar(SKY_RADIUS);
-    this.sprite.position.copy(position);
-    const fade = Math.sin(Math.PI * t);
-    this.material.opacity = Math.min(1, night * fade * 1.15);
-    this.sprite.visible = this.material.opacity > 0.015;
-    if (t >= 1) {
-      this.active = false;
-      this.sprite.visible = false;
+
+    if (this.trainActive) {
+      this.trainElapsed += dt;
+      const t = this.trainElapsed / this.trainDuration;
+      const spacing = 0.012;
+      this.trainMaterial.opacity = Math.min(1, night * 0.9);
+      for (let i = 0; i < this.trainSprites.length; i += 1) {
+        const s = t - i * spacing;
+        const member = this.trainSprites[i];
+        if (s <= 0 || s >= 1) {
+          member.visible = false;
+          continue;
+        }
+        const dir = this.trainFrom.clone().lerp(this.trainTo, s).normalize();
+        member.position.copy(dir.multiplyScalar(SKY_RADIUS));
+        member.visible = this.trainMaterial.opacity > 0.02;
+      }
+      if (t > 1 + this.trainSprites.length * spacing) {
+        this.trainActive = false;
+        for (const member of this.trainSprites) member.visible = false;
+      }
+    }
+
+    if (this.aircraftActive) {
+      this.aircraftElapsed += dt;
+      const t = this.aircraftElapsed / this.aircraftDuration;
+      const dir = this.aircraftFrom.clone().lerp(this.aircraftTo, t).normalize();
+      this.aircraftSprite.position.copy(dir.multiplyScalar(SKY_RADIUS));
+      const fade = Math.min(1, t * 8, (1 - t) * 8);
+      const blink = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(this.aircraftElapsed * 6.2), 3);
+      this.aircraftMaterial.opacity = Math.min(1, night * fade * blink);
+      this.aircraftSprite.visible = this.aircraftMaterial.opacity > 0.02;
+      if (t >= 1) {
+        this.aircraftActive = false;
+        this.aircraftSprite.visible = false;
+      }
     }
   }
 }
