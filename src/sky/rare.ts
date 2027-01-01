@@ -189,6 +189,10 @@ export class RareSky {
   private readonly rabbitMaterial: THREE.SpriteMaterial;
   private readonly rabbitSprite: THREE.Sprite;
 
+  /** 七夕鹊桥：牛郎星与织女星之间的一串淡蓝光点 */
+  private readonly qixiMaterial: THREE.SpriteMaterial;
+  private readonly qixiSprites: THREE.Sprite[] = [];
+
   constructor() {
     this.flashMaterial = new THREE.SpriteMaterial({
       map: makeRadialTexture('rgba(120, 255, 170, 0.95)'),
@@ -236,6 +240,46 @@ export class RareSky {
     this.rabbitSprite.scale.setScalar(1.6);
     this.rabbitSprite.visible = false;
     this.group.add(this.rabbitSprite);
+
+    this.qixiMaterial = new THREE.SpriteMaterial({
+      map: makeRadialTexture('rgba(190, 220, 255, 0.85)'),
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let i = 0; i < 11; i += 1) {
+      const spark = new THREE.Sprite(this.qixiMaterial);
+      spark.scale.setScalar(1.7);
+      spark.visible = false;
+      this.qixiSprites.push(spark);
+      this.group.add(spark);
+    }
+  }
+
+  /** 七夕夜在牛郎星与织女星之间铺一条淡淡的光桥 */
+  setQixiBridge(from: THREE.Vector3 | null, to?: THREE.Vector3, strength = 0): void {
+    if (!from || !to || strength <= 0.01) {
+      this.qixiMaterial.opacity = 0;
+      for (const spark of this.qixiSprites) spark.visible = false;
+      return;
+    }
+    const a = from.clone().normalize();
+    const b = to.clone().normalize();
+    const radius = SKY_RADIUS - 2;
+    this.qixiMaterial.opacity = strength * 0.55;
+    for (let i = 0; i < this.qixiSprites.length; i += 1) {
+      const t = (i + 1) / (this.qixiSprites.length + 1);
+      const dir = a
+        .clone()
+        .multiplyScalar(1 - t)
+        .add(b.clone().multiplyScalar(t))
+        .normalize();
+      const spark = this.qixiSprites[i];
+      spark.position.copy(dir.multiplyScalar(radius));
+      spark.scale.setScalar(1.3 + Math.sin(Math.PI * t) * 1.2);
+      spark.visible = true;
+    }
   }
 
   triggerGreenFlash(direction: THREE.Vector3): void {

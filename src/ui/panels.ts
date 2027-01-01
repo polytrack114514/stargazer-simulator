@@ -683,8 +683,8 @@ export interface StarChartContext {
   onSelect(id: string): void;
   /** 触发星图里的隐藏彩蛋 */
   onEasterEgg?(id: string): void;
-  /** 愚人节 / 儿童节等特殊日期的隐藏目标 */
-  specialTarget?: { name: string; meta: string; detail: string } | null;
+  /** 愚人节 / 儿童节 / 旅行者号纪念日等特殊日期的隐藏目标 */
+  specialTarget?: { id?: string; name: string; meta: string; detail: string } | null;
 }
 
 const CHART_SIZE = 420;
@@ -957,6 +957,37 @@ export function openStarChartPanel(context: StarChartContext): void {
     let query = '';
     let stargazerFound = false;
     let specialNotified = false;
+    const hiddenFound = new Set<string>();
+    const hiddenMessages: Array<{ key: string; title: string; meta: string; text: string; egg: string }> = [
+      {
+        key: 'hello',
+        title: '隐藏留言 · HELLO',
+        meta: '来自观测站的一行字',
+        text: '你好，观测者。今晚的星空还好吗？记得多穿一件外套。',
+        egg: 'hidden-message',
+      },
+      {
+        key: '1998',
+        title: '隐藏留言 · 1998',
+        meta: '1998 年 11 月 14 日',
+        text: '那盘磁带里的亮点，你也看到了吗？它每年这个时候都会回来。',
+        egg: 'hidden-message',
+      },
+      {
+        key: '42',
+        title: '隐藏留言 · 42',
+        meta: '生命、宇宙以及一切的答案',
+        text: '答案是 42——不过今晚先记得把相机电池充满。',
+        egg: 'hidden-message',
+      },
+      {
+        key: 'voyager',
+        title: '隐藏目标 · VOYAGER 1',
+        meta: '距离 240 亿公里 · 仍在飞行',
+        text: '1977 年出发的旅行者号，带着一张录着地球声音的金唱片，还在向星际空间前进。',
+        egg: 'voyager',
+      },
+    ];
 
     const renderItems = () => {
       items.replaceChildren();
@@ -972,7 +1003,24 @@ export function openStarChartPanel(context: StarChartContext): void {
         items.append(card);
         if (!specialNotified) {
           specialNotified = true;
-          context.onEasterEgg?.('special-day');
+          context.onEasterEgg?.(special.id ?? 'special-day');
+        }
+      }
+
+      if (query) {
+        for (const message of hiddenMessages) {
+          if (!query.includes(message.key)) continue;
+          const card = element('div', 'target hidden-target');
+          card.append(
+            element('span', 'target-name', message.title),
+            element('span', 'target-meta', message.meta),
+            element('span', 'target-meta', message.text),
+          );
+          items.append(card);
+          if (!hiddenFound.has(message.key)) {
+            hiddenFound.add(message.key);
+            context.onEasterEgg?.(message.egg);
+          }
         }
       }
 

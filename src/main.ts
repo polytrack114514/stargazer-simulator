@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DEG, clamp, equatorialToHorizontal, horizontalToEquatorial, localSiderealTime, toJulianDate } from './core/astro';
 import { loadCatalog, type Star } from './core/catalog';
 import { resolveOptics, type Eyepiece } from './core/optics';
-import { moonPhaseName, moonState, sunEquatorial } from './core/moon';
+import { angularSeparation, moonPhaseName, moonState, sunEquatorial } from './core/moon';
 import { formatLunarCoordinates, lunarFeatureAt } from './core/lunar';
 import { planetState, type PlanetId } from './core/planets';
 import { SkyRenderer } from './sky/sky';
@@ -404,6 +404,15 @@ let wishTimer = 0;
 let lastWishDate = '';
 /** 守夜累计时长（秒），从入夜一直待在户外才计入 */
 let nightWatchSeconds = 0;
+let christmasTree: THREE.Group | null = null;
+let lastSunHaloDate = '';
+let lastBloodMoonDate = '';
+let lastOccultationKey = '';
+let lastIssWaveAt = 0;
+let lastLandingSite = '';
+let fireworksCanvas: HTMLCanvasElement | null = null;
+let fireworksFrame = 0;
+let fireworksActive = false;
 let stars: Star[] = [];
 let hasEntered = false;
 
@@ -587,8 +596,12 @@ function showNextEggToast(): void {
 /** 首次发现彩蛋时记录并弹出独立的金色提示条；重复发现不再提示 */
 function notifyEgg(id: string): boolean {
   if (!session.discoverEgg(id)) return false;
+  const wasEmpty = eggToastQueue.length === 0;
   eggToastQueue.push(eggDefinitions.get(id)?.name ?? id);
-  if (eggToastQueue.length === 1) {
+  if (EASTER_EGGS.every((egg) => session.hasEgg(egg.id)) && session.unlockEggBadge()) {
+    eggToastQueue.push('称号 · 星空收藏家');
+  }
+  if (wasEmpty) {
     window.clearTimeout(eggToastHideTimer);
     showNextEggToast();
   }
@@ -1181,19 +1194,31 @@ function toggleMute(): void {
   toast(sound.toggleMute() ? '环境音已静音' : '恢复环境音');
 }
 
-/** 装备间桌上的旧磁带：1998 年的观测记录 */
+/** 装备间桌上的旧磁带：1998 年的观测记录；找到旧星图后可以听 B 面 */
 function playOldTape(): void {
   sound.tapeStart();
-  openDialog('旧磁带 · 1998 年 11 月 14 日', (body) => {
-    const lines = [
-      '……磁带开始转动，扬声器里先是一阵沙沙的底噪。',
-      '“1998 年 11 月 14 日，晴，风力二级，丽江观测点。”',
-      '“22 点 40 分，把 150 毫米反射镜对准仙女座大星系。目镜里一切正常，梅西耶 31 的核球很清楚。”',
-      '“23 点 07 分，西北方出现一个不闪的亮点，速度比卫星慢，持续了将近四十秒。”',
-      '“它没有发出声音。我们三个人轮流看了目镜，确认不是镜片上的反光。”',
-      '“23 点 12 分，亮点消失在树线后面。那晚的记录就到这里。”',
-      '磁带背面用铅笔写着一行小字：『下次再见到它，记得许愿。』',
-    ];
+  const second = session.hasEgg('cat-gift');
+  const title = second ? '旧磁带 B 面 · 1998 年 11 月 15 日' : '旧磁带 · 1998 年 11 月 14 日';
+  const lines = second
+    ? [
+        '……磁带翻到 B 面，底噪比昨晚更重一些。',
+        '“1998 年 11 月 15 日，晴，风力一级。今晚我们提前把镜子架在了老位置。”',
+        '“23 点 05 分，昨晚那个亮点又出现了，这次在仙女座大星系的另一侧。”',
+        '“它停了几秒，像是在等我们调焦。目镜里没有细节，只是一颗很稳的星。”',
+        '“23 点 09 分，它突然暗了下去，再没有亮起来。”',
+        '“我们在记录本上画了一个圈，旁边写着：明年同一晚，再来看看。”',
+        '磁带到这里停住，只剩下一阵很轻的沙沙声。',
+      ]
+    : [
+        '……磁带开始转动，扬声器里先是一阵沙沙的底噪。',
+        '“1998 年 11 月 14 日，晴，风力二级，丽江观测点。”',
+        '“22 点 40 分，把 150 毫米反射镜对准仙女座大星系。目镜里一切正常，梅西耶 31 的核球很清楚。”',
+        '“23 点 07 分，西北方出现一个不闪的亮点，速度比卫星慢，持续了将近四十秒。”',
+        '“它没有发出声音。我们三个人轮流看了目镜，确认不是镜片上的反光。”',
+        '“23 点 12 分，亮点消失在树线后面。那晚的记录就到这里。”',
+        '磁带背面用铅笔写着一行小字：『下次再见到它，记得许愿。』',
+      ];
+  openDialog(title, (body) => {
     for (const line of lines) {
       const paragraph = document.createElement('p');
       paragraph.className = 'laptop-note';
@@ -1202,17 +1227,23 @@ function playOldTape(): void {
     }
     const hint = document.createElement('p');
     hint.className = 'muted';
-    hint.textContent = '录音机红灯亮着，磁带还在沙沙转动……';
+    hint.textContent = second
+      ? 'B 面也到头了，录音机红灯还亮着……'
+      : '录音机红灯亮着，磁带还在沙沙转动……（找到旧星图后也许还有 B 面）';
     body.append(hint);
   });
-  notifyEgg('tape');
+  notifyEgg(second ? 'tape-2' : 'tape');
 }
 
-/** 中秋与万圣节日期 */
-function festivalFor(date: Date): 'midautumn' | 'halloween' | null {
+/** 中秋、七夕、万圣节、圣诞与跨年等节日日期 */
+function festivalFor(
+  date: Date,
+): 'midautumn' | 'qixi' | 'halloween' | 'christmas' | 'newyear' | null {
   const month = date.getMonth() + 1;
   const day = date.getDate();
   if (month === 10 && day === 31) return 'halloween';
+  if (month === 12 && (day === 24 || day === 25)) return 'christmas';
+  if (month === 1 && day === 1 && date.getHours() === 0 && date.getMinutes() < 15) return 'newyear';
   const midAutumn: Record<number, [number, number]> = {
     2025: [10, 6],
     2026: [9, 25],
@@ -1228,6 +1259,21 @@ function festivalFor(date: Date): 'midautumn' | 'halloween' | null {
   };
   const target = midAutumn[date.getFullYear()];
   if (target && target[0] === month && target[1] === day) return 'midautumn';
+  const qixi: Record<number, [number, number]> = {
+    2025: [8, 29],
+    2026: [8, 19],
+    2027: [8, 8],
+    2028: [8, 26],
+    2029: [8, 16],
+    2030: [8, 5],
+    2031: [8, 24],
+    2032: [8, 12],
+    2033: [8, 2],
+    2034: [8, 20],
+    2035: [8, 10],
+  };
+  const qixiTarget = qixi[date.getFullYear()];
+  if (qixiTarget && qixiTarget[0] === month && qixiTarget[1] === day) return 'qixi';
   return null;
 }
 
@@ -1322,8 +1368,117 @@ function createCampfire(): NonNullable<typeof campfire> {
   return { group, light, flame, flameMaterial };
 }
 
-/** 愚人节 / 儿童节的星图隐藏目标 */
-function specialTargetFor(date: Date): { name: string; meta: string; detail: string } | null {
+/** 圣诞夜装备间角落的小圣诞树 */
+function createChristmasTree(): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(-2.55, 0, 2.35);
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.1, 0.35, 10),
+    new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 1 }),
+  );
+  trunk.position.y = 0.175;
+  group.add(trunk);
+  const green = new THREE.MeshStandardMaterial({ color: 0x1f6b3a, roughness: 0.9 });
+  for (let i = 0; i < 3; i += 1) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.55 - i * 0.13, 0.6, 12), green);
+    cone.position.y = 0.55 + i * 0.36;
+    group.add(cone);
+  }
+  const star = new THREE.Mesh(
+    new THREE.SphereGeometry(0.07, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffe08a }),
+  );
+  star.position.y = 1.65;
+  group.add(star);
+  const lightColors = [0xff5a4a, 0xffd36e, 0x6ec8ff, 0x8dff9e];
+  for (let i = 0; i < 10; i += 1) {
+    const angle = (i / 10) * Math.PI * 2;
+    const height = 0.5 + (i % 3) * 0.32;
+    const radius = 0.46 - (i % 3) * 0.12;
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.035, 8, 6),
+      new THREE.MeshBasicMaterial({ color: lightColors[i % lightColors.length] }),
+    );
+    bulb.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
+    group.add(bulb);
+  }
+  const glow = new THREE.PointLight(0xffc070, 4, 5, 2);
+  glow.position.set(0, 1.1, 0);
+  group.add(glow);
+  group.visible = false;
+  return group;
+}
+
+/** 跨年烟花：全屏 2D 粒子，持续约 5 秒 */
+function launchFireworks(): void {
+  if (!fireworksCanvas) {
+    const element = document.getElementById('fireworks');
+    if (!(element instanceof HTMLCanvasElement)) return;
+    fireworksCanvas = element;
+  }
+  const canvas = fireworksCanvas;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  canvas.hidden = false;
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  fireworksActive = true;
+  window.cancelAnimationFrame(fireworksFrame);
+  const colors = ['#ffd36e', '#ff7a6e', '#8fd0ff', '#a7ff9e', '#ff9ee6', '#fff4c9'];
+  const bursts: Array<{ x: number; y: number; age: number; color: string; particles: Array<{ x: number; y: number; vx: number; vy: number }> }> = [];
+  for (let i = 0; i < 6; i += 1) {
+    const count = 42;
+    const particles = Array.from({ length: count }, (_, index) => {
+      const a = (index / count) * Math.PI * 2;
+      const speed = 1.2 + Math.random() * 2.8;
+      return { x: 0, y: 0, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed };
+    });
+    bursts.push({
+      x: canvas.width * (0.2 + Math.random() * 0.6),
+      y: canvas.height * (0.18 + Math.random() * 0.35),
+      age: -i * 16,
+      color: colors[Math.floor(Math.random() * colors.length)],
+      particles,
+    });
+  }
+  const startedAt = performance.now();
+  const draw = (now: number): void => {
+    const elapsed = now - startedAt;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const burst of bursts) {
+      burst.age += 1;
+      if (burst.age < 0) continue;
+      const fade = Math.max(0, 1 - burst.age / 95);
+      if (fade <= 0) continue;
+      ctx.globalAlpha = fade;
+      ctx.fillStyle = burst.color;
+      for (const p of burst.particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.045;
+        p.vx *= 0.985;
+        p.vy *= 0.985;
+        ctx.beginPath();
+        ctx.arc(burst.x + p.x, burst.y + p.y, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    if (elapsed < 5200 && fireworksActive) {
+      fireworksFrame = window.requestAnimationFrame(draw);
+    } else {
+      fireworksActive = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.hidden = true;
+    }
+  };
+  fireworksFrame = window.requestAnimationFrame(draw);
+}
+
+/** 愚人节 / 儿童节 / 旅行者号纪念日的星图隐藏目标 */
+function specialTargetFor(
+  date: Date,
+): { id?: string; name: string; meta: string; detail: string } | null {
   const month = date.getMonth() + 1;
   const day = date.getDate();
   if (month === 4 && day === 1) {
@@ -1338,6 +1493,22 @@ function specialTargetFor(date: Date): { name: string; meta: string; detail: str
       name: '隐藏目标 · 童年的那颗星',
       meta: '距离 0 光年 · 抬头就能看见',
       detail: '儿童节快乐：小时候以为伸手就能摘到的那颗星，其实一直都在。',
+    };
+  }
+  if (month === 9 && day === 5) {
+    return {
+      id: 'voyager',
+      name: '隐藏目标 · VOYAGER 1',
+      meta: '1977 年 9 月 5 日发射 · 仍在星际空间飞行',
+      detail: '旅行者 1 号带着录有地球声音的金唱片出发了。星图里响起一小段来自星际的问候。',
+    };
+  }
+  if (month === 8 && day === 20) {
+    return {
+      id: 'voyager',
+      name: '隐藏目标 · VOYAGER 2',
+      meta: '1977 年 8 月 20 日发射 · 仍在星际空间飞行',
+      detail: '旅行者 2 号带着金唱片飞向星际空间。星图里响起一小段来自星际的问候。',
     };
   }
   return null;
@@ -1366,10 +1537,10 @@ function makeWish(): void {
   toast('一颗流星划过，你闭上眼睛许了个愿……', true);
 }
 
-/** 记录一次遇见观测站的猫：累计三个夜晚解锁后续与旧星图 */
+/** 记录一次遇见观测站的猫：累计三个夜晚解锁后续与旧星图，七个夜晚解锁地图 */
 function noteCatEncounter(): string | null {
   const nights = session.recordCatNight(localDateKey(state.time));
-  if (nights >= 3 && notifyEgg('cat-log')) {
+  if (nights >= 3 && !session.hasEgg('cat-log') && notifyEgg('cat-log')) {
     return '猫已经连续三个晚上出现在观测站，解锁彩蛋「猫的观测日志」';
   }
   if (nights >= 3 && session.hasEgg('cat-log') && !session.hasEgg('cat-gift')) {
@@ -1377,7 +1548,42 @@ function noteCatEncounter(): string | null {
     stationCat.setGift(true);
     return '猫叼来一张泛黄的旧星图：1998 年 11 月 14 日，仙女座大星系被红笔圈了出来';
   }
+  if (nights >= 7 && notifyEgg('cat-map')) {
+    return '猫已经连续七个晚上出现在观测站，解锁彩蛋「猫的观测站地图」';
+  }
   return null;
+}
+
+/** 喂猫：夜里走近观测站的猫，按 F 放下一小块鱼干 */
+function feedCat(): void {
+  if (sceneMode !== 'field') {
+    toast('到户外再喂猫');
+    return;
+  }
+  if (daylight >= 0.45) {
+    toast('猫白天不在观测站，晚上再来');
+    return;
+  }
+  if (!stationCat.group.visible) {
+    toast('附近没有看到猫');
+    return;
+  }
+  const distance = Math.hypot(
+    stationCat.group.position.x - player.position.x,
+    stationCat.group.position.z - player.position.z,
+  );
+  if (distance > 4) {
+    toast('离猫太远了，走近一点再放鱼干');
+    return;
+  }
+  stationCat.feed(16);
+  sound.catMeow();
+  const extra = noteCatEncounter();
+  const newly = notifyEgg('cat-fish');
+  const base = newly
+    ? '你在猫面前放下一小块鱼干，它低头闻了闻，满足地眯起眼睛；解锁彩蛋「小鱼干」'
+    : '猫低头把鱼干叼走了，尾巴轻轻晃了晃';
+  toast(extra ? `${base}；${extra}` : base, true);
 }
 
 /** 日落 / 日出时低概率触发绿色闪光 */
@@ -1397,18 +1603,38 @@ function maybeGreenFlash(): void {
   );
 }
 
-/** 检查节日彩蛋（中秋玉兔 / 万圣节南瓜） */
+/** 检查节日彩蛋（中秋玉兔 / 七夕鹊桥 / 万圣节南瓜 / 圣诞树 / 跨年烟花） */
 function checkFestival(): void {
   const festival = festivalFor(state.time);
   if (pumpkin) pumpkin.visible = festival === 'halloween' && sceneMode === 'field';
+  if (christmasTree) christmasTree.visible = festival === 'christmas' && sceneMode === 'room';
   if (!festival) return;
-  if (sceneMode !== 'field' || !isLocked()) return;
   const key = `${localDateKey(state.time)}:${festival}`;
+  if (festival === 'newyear') {
+    if (lastFestivalToast !== key) {
+      lastFestivalToast = key;
+      notifyEgg('newyear');
+      launchFireworks();
+      toast('新年快乐！观测站的夜空里放起了烟花', true);
+    }
+    return;
+  }
+  if (festival === 'christmas') {
+    if (lastFestivalToast === key || !isLocked()) return;
+    lastFestivalToast = key;
+    notifyEgg('christmas');
+    toast('圣诞快乐：装备间角落里多了一棵挂着彩灯的小圣诞树', true);
+    return;
+  }
+  if (sceneMode !== 'field' || !isLocked()) return;
   if (lastFestivalToast === key) return;
   lastFestivalToast = key;
   if (festival === 'midautumn') {
     notifyEgg('midautumn');
     toast('中秋夜：月亮格外圆，月面上隐约像蹲着一只玉兔', true);
+  } else if (festival === 'qixi') {
+    notifyEgg('qixi');
+    toast('七夕夜：牛郎星与织女星之间亮起一座淡淡的鹊桥', true);
   } else {
     notifyEgg('halloween');
     toast('万圣节快乐：小屋门口多了一只南瓜灯', true);
@@ -2194,7 +2420,9 @@ function openStarChart(): void {
       if (target) toast(`已选中 ${target.name}，实拍图已在后台准备`);
     },
     onEasterEgg(id: string): void {
-      notifyEgg(id === 'stargazer' ? 'hidden-target' : id);
+      const eggId = id === 'stargazer' ? 'hidden-target' : id;
+      const newly = notifyEgg(eggId);
+      if (newly && eggId === 'voyager') sound.goldenRecord();
     },
     specialTarget: specialTargetFor(state.time),
   });
@@ -3097,6 +3325,15 @@ function updateScopeHud(dt: number): void {
       scopeGuideEl.textContent =
         `月面坐标 ${formatLunarCoordinates(selenographic.lon, selenographic.lat)}` +
         (feature ? ` · ${feature.name}` : '');
+      if (feature?.kind === 'site') {
+        if (lastLandingSite !== feature.id) {
+          lastLandingSite = feature.id;
+          notifyEgg('landing-site');
+          toast(`已对准${feature.name}，这是真实任务留下的着陆点`, true);
+        }
+      } else {
+        lastLandingSite = '';
+      }
       return;
     }
   }
@@ -3478,6 +3715,8 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   } else if (event.code === 'KeyF' && mode === 'scope') {
     toggleFinder();
+  } else if (event.code === 'KeyF' && mode === 'walk' && sceneMode === 'field') {
+    feedCat();
   } else if (event.code === 'KeyB' && mode === 'scope') {
     toggleBarlow();
   } else if (event.code === 'KeyT' && mode === 'scope') {
@@ -3607,6 +3846,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
         break;
       case 'wish':
         makeWish();
+        break;
+      case 'feed':
+        feedCat();
         break;
       case 'solar':
         if (mode === 'scope') cycleSunFilter();
@@ -3963,6 +4205,104 @@ function animate(): void {
       } else {
         rareSky?.setMoonRabbit(null);
       }
+
+      // 月全食 / 月偏食：月亮染上暗红色
+      const eclipseEvent = skyEvents.find((event) => event.kind === 'lunar-eclipse');
+      let bloodMoon = 0;
+      if (eclipseEvent && moonAltitude > 5 && daylight < 0.2) {
+        bloodMoon = eclipseEvent.title.includes('月全食')
+          ? 0.9
+          : eclipseEvent.title.includes('月偏食')
+            ? 0.35
+            : 0.12;
+      }
+      moon?.setEclipse(bloodMoon);
+      if (bloodMoon > 0.5) {
+        const key = localDateKey(state.time);
+        if (lastBloodMoonDate !== key) {
+          lastBloodMoonDate = key;
+          toast('月全食正在发生：月亮变成了暗红色', true);
+        }
+      }
+
+      // 月掩行星 / 亮星：月球与目标角距小于约 0.35° 时提醒
+      let occulted: { name: string; separation: number } | null = null;
+      for (const planetId of ['mars', 'jupiter', 'saturn'] as PlanetId[]) {
+        const body = planetState(planetId, jd);
+        const separation = angularSeparation(moonBody.ra, moonBody.dec, body.ra, body.dec);
+        if (separation < 0.35 && (!occulted || separation < occulted.separation)) {
+          occulted = {
+            name: planetId === 'mars' ? '火星' : planetId === 'jupiter' ? '木星' : '土星',
+            separation,
+          };
+        }
+      }
+      for (const [starId, starName] of [
+        ['vega', '织女星'],
+        ['sirius', '天狼星'],
+        ['antares', '心宿二'],
+        ['aldebaran', '毕宿五'],
+        ['regulus', '轩辕十四'],
+        ['spica', '角宿一'],
+      ] as const) {
+        const star = findTarget(starId);
+        if (!star) continue;
+        const separation = angularSeparation(moonBody.ra, moonBody.dec, star.ra, star.dec);
+        if (separation < 0.35 && (!occulted || separation < occulted.separation)) {
+          occulted = { name: starName, separation };
+        }
+      }
+      if (occulted && moonAltitude > 5 && daylight < 0.35) {
+        const key = `${localDateKey(state.time)}:${occulted.name}`;
+        if (lastOccultationKey !== key) {
+          lastOccultationKey = key;
+          toast(`月掩${occulted.name}！月球正从${occulted.name}前方经过`, true);
+        }
+      }
+
+      // 白天日晕与幻日
+      const sunHalo =
+        sunAltitude > 5 &&
+        weather.cloud > 0.12 &&
+        weather.cloud < 0.65 &&
+        humidityNow > 55
+          ? clamp((humidityNow - 45) / 40, 0, 1) *
+            clamp((0.65 - weather.cloud) / 0.25, 0, 1) *
+            0.85
+          : 0;
+      sky?.setSunHalo(sunHalo);
+      if (sunHalo > 0.45) {
+        const key = `halo-${localDateKey(state.time)}`;
+        if (lastSunHaloDate !== key) {
+          lastSunHaloDate = key;
+          toast('白天天空出现日晕，太阳两侧隐约可见幻日', true);
+        }
+      }
+
+      // 七夕夜：牛郎星与织女星之间的鹊桥
+      if (festivalFor(state.time) === 'qixi' && daylight < 0.4) {
+        const altair = findTarget('altair');
+        const vega = findTarget('vega');
+        if (altair && vega) {
+          const lst = localSiderealTime(jd, state.longitude);
+          const altairHorizontal = equatorialToHorizontal(altair.ra, altair.dec, lst, state.latitude);
+          const vegaHorizontal = equatorialToHorizontal(vega.ra, vega.dec, lst, state.latitude);
+          if (altairHorizontal.altitude > 3 && vegaHorizontal.altitude > 3) {
+            const [ax, ay, az] = directionFromAltAz(altairHorizontal.altitude, altairHorizontal.azimuth);
+            const [vx, vy, vz] = directionFromAltAz(vegaHorizontal.altitude, vegaHorizontal.azimuth);
+            rareSky?.setQixiBridge(
+              new THREE.Vector3(ax, ay, az),
+              new THREE.Vector3(vx, vy, vz),
+              0.9,
+            );
+          } else {
+            rareSky?.setQixiBridge(null);
+          }
+        }
+      } else {
+        rareSky?.setQixiBridge(null);
+      }
+
       maybeGreenFlash();
     }
     clouds?.update(dt);
@@ -4032,6 +4372,33 @@ function animate(): void {
     }
     satellites?.update(dt, daylight);
 
+    // ISS 挥手彩蛋：过境时用双筒镜或目镜对准空间站
+    if (satellites?.issActive) {
+      const issDirection = satellites.issDirection;
+      if (issDirection) {
+        let viewDirection: [number, number, number] | null = null;
+        if (mode === 'scope') {
+          viewDirection = aimingMount().pointing();
+        } else if (mode === 'walk' && binocularOn) {
+          const cosPitch = Math.cos(player.pitch);
+          viewDirection = [
+            -Math.sin(player.yaw) * cosPitch,
+            Math.sin(player.pitch),
+            -Math.cos(player.yaw) * cosPitch,
+          ];
+        }
+        if (viewDirection) {
+          const angle = angleBetween(viewDirection, [issDirection.x, issDirection.y, issDirection.z]);
+          const threshold = mode === 'scope' ? Math.max(1.2, currentFov() * 0.6) : 3.0;
+          if (angle < threshold && Date.now() - lastIssWaveAt > 8 * 60_000) {
+            lastIssWaveAt = Date.now();
+            notifyEgg('iss-wave');
+            toast('国际空间站舷窗旁好像有人朝你挥了挥手', true);
+          }
+        }
+      }
+    }
+
     // 真实 ISS 过境：到预报时间后在夜空中按 SGP4 轨迹移动
     if (issPasses.length > 0 && satellites && !satellites.isActive) {
       const nowMs = Date.now();
@@ -4075,7 +4442,14 @@ function animate(): void {
     }
   }
 
-  // 观测站常驻猫
+  // 观测站常驻猫：冬天蜷进放下的铝箱里
+  const month = state.time.getMonth();
+  const winter = month === 11 || month === 0 || month === 1;
+  stationCat.setWinterBed(
+    winter && fieldCase.visible
+      ? { x: fieldCase.x + 0.04, z: fieldCase.z + 0.02, y: 0.36 }
+      : null,
+  );
   const catResult = stationCat.update(
     dt,
     elapsed,
@@ -4332,6 +4706,8 @@ async function init(): Promise<void> {
     pumpkin.visible = false;
     scene.add(pumpkin);
   }
+  christmasTree = createChristmasTree();
+  scene.add(christmasTree);
   campfire = createCampfire();
   scene.add(campfire.group);
   refreshSkyInfo();

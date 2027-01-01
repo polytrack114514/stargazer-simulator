@@ -16,6 +16,10 @@ export class StationCat {
   private fleeTime = 0;
   private readonly fleeTarget = new THREE.Vector3();
   private active = true;
+  /** 冬天猫会蜷进铝箱里：由主循环设置床的位置 */
+  private winterBed: { x: number; z: number; y: number } | null = null;
+  /** 被喂了小鱼干之后的友好时间，期间不会因为人靠近而逃跑 */
+  private friendlyTimer = 0;
 
   constructor() {
     const fur = new THREE.MeshStandardMaterial({ color: 0x3b3a3e, roughness: 1 });
@@ -91,6 +95,16 @@ export class StationCat {
     this.gift.visible = visible;
   }
 
+  /** 冬天把铝箱位置当作猫窝；传 null 回到台阶边 */
+  setWinterBed(bed: { x: number; z: number; y?: number } | null): void {
+    this.winterBed = bed ? { x: bed.x, z: bed.z, y: bed.y ?? 0.34 } : null;
+  }
+
+  /** 喂小鱼干：接下来一段时间它不会被人吓跑 */
+  feed(seconds = 14): void {
+    this.friendlyTimer = seconds;
+  }
+
   /** 返回 'scared' 表示这一帧刚被人惊动 */
   update(
     dt: number,
@@ -104,13 +118,15 @@ export class StationCat {
       return null;
     }
     const night = field && daylight < 0.45;
+    if (this.friendlyTimer > 0) this.friendlyTimer = Math.max(0, this.friendlyTimer - dt);
 
     if (this.state === 'away') {
       this.respawnTimer -= dt;
       this.group.visible = false;
       if (this.respawnTimer <= 0) {
         this.state = 'sitting';
-        this.group.position.copy(this.home);
+        if (this.winterBed) this.group.position.set(this.winterBed.x, this.winterBed.y, this.winterBed.z);
+        else this.group.position.copy(this.home);
         this.group.rotation.y = -0.85;
       }
       return null;
@@ -134,14 +150,22 @@ export class StationCat {
     this.group.visible = night;
     if (!night) return null;
 
-    // 坐着：尾巴轻摆、偶尔抖一下耳朵
+    // 坐着：尾巴轻摆、偶尔抖一下耳朵；冬天慢慢挪进铝箱里
     this.tail.rotation.y = Math.sin(elapsed * 1.3) * 0.16;
     this.head.rotation.z = Math.sin(elapsed * 0.6) * 0.05;
     this.head.rotation.x = -0.42 + Math.sin(elapsed * 0.35) * 0.06;
+    if (this.winterBed) {
+      this.group.position.lerp(
+        new THREE.Vector3(this.winterBed.x, this.winterBed.y, this.winterBed.z),
+        Math.min(1, dt * 1.8),
+      );
+    } else {
+      this.group.position.lerp(this.home, Math.min(1, dt * 1.8));
+    }
 
     const dx = player.x - this.group.position.x;
     const dz = player.z - this.group.position.z;
-    if (Math.hypot(dx, dz) < 2.1) {
+    if (this.friendlyTimer <= 0 && Math.hypot(dx, dz) < 2.1) {
       const away = new THREE.Vector3(-dx, 0, -dz);
       if (away.lengthSq() < 0.01) away.set(1, 0, 0);
       away.normalize().multiplyScalar(7.5);

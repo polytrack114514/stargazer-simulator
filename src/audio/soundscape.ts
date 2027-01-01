@@ -186,6 +186,45 @@ export class Soundscape {
     }
   }
 
+  /** 旅行者号金唱片：一段缓慢滑音的电子合成声，像来自星际的问候 */
+  goldenRecord(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    const glides = [
+      [220, 330, 0, 1.1],
+      [330, 196, 0.5, 1.2],
+      [262, 392, 1.1, 1.0],
+      [392, 294, 1.7, 1.4],
+    ] as const;
+    for (const [from, to, delay, length] of glides) {
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(from, now + delay);
+      osc.frequency.exponentialRampToValueAtTime(to, now + delay + length);
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.035, now + delay + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + length);
+      osc.connect(gain).connect(master);
+      osc.start(now + delay);
+      osc.stop(now + delay + length + 0.05);
+    }
+    const noise = context.createBufferSource();
+    noise.buffer = this.makeNoise(context, 3);
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1400;
+    filter.Q.value = 0.6;
+    const noiseGain = context.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.012, now + 0.8);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
+    noise.connect(filter).connect(noiseGain).connect(master);
+    noise.start(now);
+  }
+
   /** 解锁彩蛋：三声清亮的上升铃音 */
   eggUnlock(): void {
     const context = this.context;

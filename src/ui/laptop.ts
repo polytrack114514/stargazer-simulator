@@ -738,6 +738,15 @@ export class Laptop {
         `已发现 ${discovered} / ${EASTER_EGGS.length} 个彩蛋。没发现的只给一点线索，剩下的留给你自己探索；每个存档单独记录。`,
       ),
     );
+    if (this.session.eggBadge) {
+      this.content.append(
+        el(
+          'p',
+          'laptop-note',
+          '称号：星空收藏家 —— 已集齐全部彩蛋，天文社区页面会显示这枚纪念徽章。',
+        ),
+      );
+    }
     const grid = el('div', 'shop-grid');
     for (const egg of EASTER_EGGS) {
       const found = this.session.hasEgg(egg.id);
@@ -1422,6 +1431,15 @@ export class Laptop {
         '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次；拍到悬赏目标还能额外领一笔赏金。想省事可以直接一键上传全部草图。A / S 级星空照片当天第一张上传会入选「每日一图」，额外奖励 ¥300。',
       ),
     );
+    if (this.session.eggBadge) {
+      this.content.append(
+        el(
+          'p',
+          'laptop-note',
+          '个人徽章：星空收藏家 · 已集齐观测站的全部彩蛋。',
+        ),
+      );
+    }
 
     if (this.session.entries.length === 0) {
       this.renderBounties();

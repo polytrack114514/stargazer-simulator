@@ -844,6 +844,8 @@ export class SkyRenderer {
   private mist = 0;
   /** 22° 月晕强度 0–1 */
   private moonHaloStrength = 0;
+  /** 白天 22° 日晕与幻日强度 0–1 */
+  private sunHaloStrength = 0;
 
   /** 环境细节：黄道光、对日照、地影与金星带 */
   private readonly zodiacalBand: THREE.Mesh;
@@ -851,6 +853,8 @@ export class SkyRenderer {
   private readonly earthShadow: THREE.Sprite;
   private readonly beltOfVenus: THREE.Sprite;
   private readonly moonHalo: THREE.Mesh;
+  private readonly sunHalo: THREE.Mesh;
+  private readonly sundogs: THREE.Sprite[] = [];
   private readonly townLights: Array<{ sprite: THREE.Sprite; phase: number }> = [];
   private readonly envNormal = new THREE.Vector3();
   private readonly envTangent = new THREE.Vector3();
@@ -1067,7 +1071,40 @@ export class SkyRenderer {
     this.moonHalo.renderOrder = -75;
     this.moonHalo.frustumCulled = false;
     this.moonHalo.visible = false;
-    this.group.add(this.zodiacalBand, this.gegenschein, this.earthShadow, this.beltOfVenus, this.moonHalo);
+    this.sunHalo = new THREE.Mesh(
+      makeRingBandGeometry(20.8, 23.6, 96),
+      new THREE.MeshBasicMaterial({
+        map: makeHaloBandTexture(),
+        color: 0xfff0c8,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.sunHalo.renderOrder = -75;
+    this.sunHalo.frustumCulled = false;
+    this.sunHalo.visible = false;
+    this.group.add(this.zodiacalBand, this.gegenschein, this.earthShadow, this.beltOfVenus, this.moonHalo, this.sunHalo);
+
+    const sundogTexture = makeEmissionTexture();
+    for (let i = 0; i < 2; i += 1) {
+      const material = new THREE.SpriteMaterial({
+        map: sundogTexture,
+        color: 0xffdf9e,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.scale.setScalar(8);
+      sprite.renderOrder = -75;
+      sprite.visible = false;
+      this.group.add(sprite);
+      this.sundogs.push(sprite);
+    }
 
     // 地平线附近的城镇灯火：随深夜逐渐熄灭，偶尔有灯重新亮起
     const townTexture = makeEmissionTexture();
@@ -1192,6 +1229,11 @@ export class SkyRenderer {
   /** 22° 月晕强度 0–1 */
   setMoonHalo(strength: number): void {
     this.moonHaloStrength = Math.max(0, Math.min(1, strength));
+  }
+
+  /** 白天 22° 日晕与幻日强度 0–1 */
+  setSunHalo(strength: number): void {
+    this.sunHaloStrength = Math.max(0, Math.min(1, strength));
   }
 
   /** 动态光害：抬高地平光穹、压淡银河。 */
@@ -1389,6 +1431,45 @@ export class SkyRenderer {
       this.moonHalo.visible = haloOpacity > 0.02;
     } else {
       this.moonHalo.visible = false;
+    }
+
+    // 白天日晕与两侧的幻日
+    if (this.sunHaloStrength > 0.01 && sunAlt > 3) {
+      const sAlt = sunAlt * DEG;
+      const sAz = sunHorizontal.azimuth * DEG;
+      const sunDir = new THREE.Vector3(
+        Math.cos(sAlt) * Math.sin(sAz),
+        Math.sin(sAlt),
+        -Math.cos(sAlt) * Math.cos(sAz),
+      ).normalize();
+      const up = new THREE.Vector3(0, 1, 0);
+      const right = new THREE.Vector3().crossVectors(up, sunDir);
+      if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+      right.normalize();
+      const upTangent = new THREE.Vector3().crossVectors(sunDir, right).normalize();
+      this.envBasis.makeBasis(right, upTangent, sunDir);
+      this.sunHalo.position.copy(sunDir).multiplyScalar(91);
+      this.sunHalo.quaternion.setFromRotationMatrix(this.envBasis);
+      const haloOpacity =
+        this.sunHaloStrength * (1 - this.cloudCover * 0.35) * (0.35 + this.daylight * 0.5);
+      (this.sunHalo.material as THREE.MeshBasicMaterial).opacity = haloOpacity * 0.6;
+      this.sunHalo.visible = haloOpacity > 0.02;
+      for (let i = 0; i < this.sundogs.length; i += 1) {
+        const side = i === 0 ? -1 : 1;
+        const angle = 22 * DEG;
+        const dogDir = sunDir
+          .clone()
+          .multiplyScalar(Math.cos(angle))
+          .add(right.clone().multiplyScalar(side * Math.sin(angle)))
+          .normalize();
+        const dog = this.sundogs[i];
+        dog.position.copy(dogDir).multiplyScalar(90);
+        (dog.material as THREE.SpriteMaterial).opacity = haloOpacity * 0.9;
+        dog.visible = haloOpacity > 0.04;
+      }
+    } else {
+      this.sunHalo.visible = false;
+      for (const dog of this.sundogs) dog.visible = false;
     }
 
     // 城镇灯火：越到深夜亮着的越少，个别灯会缓慢明灭

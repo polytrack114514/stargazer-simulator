@@ -222,6 +222,8 @@ interface SavedState {
   catNights?: string[];
   /** 守到日出的次数 */
   nightWatches?: number;
+  /** 是否已集齐全部彩蛋并获得称号 */
+  eggBadge?: boolean;
   /** 最近一次保存的时间戳（毫秒），用于存档槽位列表 */
   updatedAt?: number;
 }
@@ -264,6 +266,8 @@ export class Session {
   readonly catNights = new Set<string>();
   /** 守到日出的次数 */
   nightWatches = 0;
+  /** 是否已集齐全部彩蛋并获得「星空收藏家」称号 */
+  eggBadge = false;
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
   /** 累计观测记录条数，日志被裁剪后仍然保留 */
@@ -324,6 +328,7 @@ export class Session {
     if (typeof parsed.nightWatches === 'number' && Number.isFinite(parsed.nightWatches)) {
       this.nightWatches = Math.max(0, Math.floor(parsed.nightWatches));
     }
+    this.eggBadge = parsed.eggBadge === true;
     if (Array.isArray(parsed.discovered)) {
       for (const id of ids(parsed.discovered)) this.discovered.add(id);
     } else {
@@ -377,6 +382,7 @@ export class Session {
       eggs: [...this.eggs],
       catNights: [...this.catNights],
       nightWatches: this.nightWatches,
+      eggBadge: this.eggBadge,
       updatedAt: Date.now(),
     };
     try {
@@ -460,6 +466,14 @@ export class Session {
     this.nightWatches += 1;
     this.save();
     return this.nightWatches;
+  }
+
+  /** 集齐全部彩蛋后授予称号；返回是否首次获得 */
+  unlockEggBadge(): boolean {
+    if (this.eggBadge) return false;
+    this.eggBadge = true;
+    this.save();
+    return true;
   }
 
   getDeployment(id: string): Deployment | undefined {

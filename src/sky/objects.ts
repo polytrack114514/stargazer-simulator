@@ -206,6 +206,13 @@ export class MoonRenderer {
     }
   }
 
+  /** 月全食 / 月偏食：月面染成暗红色 */
+  setEclipse(amount: number): void {
+    const a = Math.max(0, Math.min(1, amount));
+    this.material.color.setRGB(1 - a * 0.04, 1 - a * 0.58, 1 - a * 0.68);
+    (this.glow.material as THREE.SpriteMaterial).color.setRGB(1 - a * 0.25, 1 - a * 0.72, 1 - a * 0.78);
+  }
+
   /** 白昼时月亮被天光压淡。 */
   setDaylight(strength: number): void {
     this.daylight = Math.max(0, Math.min(1, strength));
