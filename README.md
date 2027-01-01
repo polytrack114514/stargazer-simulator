@@ -182,7 +182,7 @@ src/
 │  ├─ blackMarble.ts    NASA GIBS VIIRS 夜光采样
 │  ├─ nasaImages.ts     NASA Image Library 图鉴参考照片检索
 │  ├─ deepSkyImages.ts  深空实拍图加载（内置优先、在线检索与 IndexedDB 缓存）
-│  ├─ deepSkyManifest.ts 64 个常用深空目标的内置实拍图清单
+│  ├─ deepSkyManifest.ts 全部 78 个深空目标的内置实拍图清单
 │  ├─ achievements.ts   观测成就
 │  ├─ commissions.ts    每日委托与图鉴里程碑
 │  ├─ bounties.ts       社区悬赏
@@ -201,7 +201,7 @@ public/
 │  ├─ stars.deep.bin    13.8 等以上星表（紧凑二进制）
 │  ├─ moon_color_1k.webp / moon_color_2k.webp  LROC 月面贴图
 │  └─ moon_height.png   LOLA 月面高程（凹凸贴图）
-├─ deep-sky/            64 个常用深空目标的实拍图（按需加载）
+├─ deep-sky/            78 个深空目标的实拍图（按需加载）
 ├─ promo.png            观测日志导出与分享横幅
 └─ favicon*.png / apple-touch-icon.png
 ```
@@ -233,8 +233,8 @@ public/
 - 星表：`stars.deep.bin` 由 [d3-celestial](https://github.com/ofrohn/d3-celestial) 的 `stars.14.json` 转换而来（BSD-3-Clause），原始数据派生自 [HYG Database](https://github.com/astronexus/HYG-Database)（CC BY-SA 4.0）。
 - 月面贴图与高程：NASA SVS CGI Moon Kit / LRO LROC / LOLA（公有领域）。
 - 日月食历表：NASA GSFC Eclipse Web Site。
-- 参考照片：NASA Image and Video Library API；64 个常用深空目标的实拍图随应用内置在 `public/deep-sky/`，按需从同源加载，其余目标使用在线检索与缓存。
-- 内置深空图来源：NASA、ESA/Hubble、ESO 与 IPAC/Caltech 2MASS；各目标的原始页面和署名见 `src/game/deepSkyManifest.ts`。2MASS 图像来自 Two Micron All Sky Survey（University of Massachusetts 与 IPAC/Caltech，由 NASA 和 NSF 资助）。ESA/Hubble 与 ESO 图片采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，NASA 图片按其公有领域指南使用；本地副本仅做缩放与 JPEG 压缩。
+- 参考照片：NASA Image and Video Library API；全部 78 个深空目标的实拍图随应用内置在 `public/deep-sky/`，按需从同源加载，不再依赖 NASA 接口或跨域代理。
+- 内置深空图来源：NASA、ESA/Hubble、ESO、NOIRLab、IPAC/Caltech 2MASS 与 Digitized Sky Survey 2；各目标的原始页面和署名见 `src/game/deepSkyManifest.ts`。2MASS 图像来自 Two Micron All Sky Survey（University of Massachusetts 与 IPAC/Caltech，由 NASA 和 NSF 资助）。ESA/Hubble、ESO 与 NOIRLab 图片采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，NASA 与 DSS 图片按其公有领域指南使用；本地副本仅做缩放、对比度调整与 JPEG 压缩。
 - 夜光采样：NASA GIBS VIIRS Black Marble。
 - 光污染参考：World Atlas of Artificial Night Sky Brightness、Light Pollution Atlas 2020。
 - 实时天气：Open-Meteo。

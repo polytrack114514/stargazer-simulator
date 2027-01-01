@@ -225,5 +225,19 @@ export const BUNDLED_DEEP_SKY_IMAGES: Record<string, BundledDeepSkyImage> = {
   "ngc5139": { "file": "./deep-sky/ngc5139.jpg", "pageUrl": "https://esahubble.org/images/heic2409a/", "title": "Omega Centauri", "credit": "ESA/Hubble & NASA, M. Häberle (MPIA)" },
   "ngc104": { "file": "./deep-sky/ngc104.jpg", "pageUrl": "https://esahubble.org/images/heic1510a/", "title": "Globular cluster 47 Tucanae", "credit": "NASA, ESA, Hubble Heritage (STScI/AURA)-ESA/Hubble Collaboration; J. Mack (STScI), G. Piotto (University of Padova)" },
   "ngc7293": { "file": "./deep-sky/ngc7293.jpg", "pageUrl": "https://esahubble.org/images/opo0432d/", "title": "A new view of the Helix Nebula", "credit": "NASA, ESA, C.R. O'Dell (Vanderbilt University), M. Meixner, P. McCullough, G. Bacon (STScI)" },
-  "ngc7009": { "file": "./deep-sky/ngc7009.jpg", "pageUrl": "https://esahubble.org/images/opo9738g/", "title": "A View of NGC 7009", "credit": "NASA, ESA, Hubble Heritage Team" }
+  "ngc7009": { "file": "./deep-sky/ngc7009.jpg", "pageUrl": "https://esahubble.org/images/opo9738g/", "title": "A View of NGC 7009", "credit": "NASA, ESA, Hubble Heritage Team" },
+  "ngc891": { "file": "./deep-sky/ngc891.jpg", "pageUrl": "https://esahubble.org/images/opo9910d/", "title": "Hubble's Infrared Galaxy Gallery: A View of NGC 891", "credit": "Torsten Boeker (STScI) and NASA/ESA" },
+  "ngc7331": { "file": "./deep-sky/ngc7331.jpg", "pageUrl": "https://esahubble.org/images/potw1805a/", "title": "Twins with differences", "credit": "ESA/Hubble & NASA" },
+  "ngc2403": { "file": "./deep-sky/ngc2403.jpg", "pageUrl": "https://esahubble.org/images/opo0423a/", "title": "A bright supernova in the nearby galaxy NGC 2403", "credit": "NASA, ESA, and The Hubble Heritage Team (STScI/AURA)" },
+  "ngc3628": { "file": "./deep-sky/ngc3628.jpg", "pageUrl": "https://www.eso.org/public/images/potw1026a/", "title": "The oddest member of the Leo Triplet", "credit": "ESO" },
+  "ngc3115": { "file": "./deep-sky/ngc3115.jpg", "pageUrl": "https://archive.stsci.edu/dss/", "title": "Digitized Sky Survey 2: NGC 3115", "credit": "Digitized Sky Survey 2 / STScI" },
+  "lmc": { "file": "./deep-sky/lmc.jpg", "pageUrl": "https://www.eso.org/public/images/eso1914a/", "title": "The Large Magellanic Cloud revealed by VISTA", "credit": "ESO/VISTA VMC" },
+  "ngc6888": { "file": "./deep-sky/ngc6888.jpg", "pageUrl": "https://noirlab.edu/public/images/noao-04494/", "title": "Crescent, NGC 6888", "credit": "NOIRLab/NSF/AURA" },
+  "ngc7789": { "file": "./deep-sky/ngc7789.jpg", "pageUrl": "https://archive.stsci.edu/dss/", "title": "Digitized Sky Survey 2: NGC 7789", "credit": "Digitized Sky Survey 2 / STScI" },
+  "ngc752": { "file": "./deep-sky/ngc752.jpg", "pageUrl": "https://archive.stsci.edu/dss/", "title": "Digitized Sky Survey 2: NGC 752", "credit": "Digitized Sky Survey 2 / STScI" },
+  "ngc6633": { "file": "./deep-sky/ngc6633.jpg", "pageUrl": "https://archive.stsci.edu/dss/", "title": "Digitized Sky Survey 2: NGC 6633", "credit": "Digitized Sky Survey 2 / STScI" },
+  "ic2602": { "file": "./deep-sky/ic2602.jpg", "pageUrl": "https://archive.stsci.edu/dss/", "title": "Digitized Sky Survey 2: IC 2602", "credit": "Digitized Sky Survey 2 / STScI" },
+  "ngc2392": { "file": "./deep-sky/ngc2392.jpg", "pageUrl": "https://esahubble.org/images/heic9910a/", "title": "NGC 2392", "credit": "NASA/ESA Hubble Space Telescope" },
+  "ngc6543": { "file": "./deep-sky/ngc6543.jpg", "pageUrl": "https://esahubble.org/images/opo9501c/", "title": "The Cat's Eye Nebula", "credit": "J.P. Harrington and K.J. Borkowski (University of Maryland), and NASA/ESA" },
+  "ngc7662": { "file": "./deep-sky/ngc7662.jpg", "pageUrl": "https://esahubble.org/images/opo9738c20/", "title": "NGC 7662", "credit": "NASA/ESA Hubble Space Telescope" }
 };

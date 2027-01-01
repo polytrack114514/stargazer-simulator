@@ -11,6 +11,7 @@ import { formatCountdown, upcomingEvents } from '../game/countdown';
 import { blackMarbleTileUrl, type BlackMarbleSample } from '../game/blackMarble';
 import { TARGETS, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
 import { fetchNasaImage, nasaQueryFor, nasaSearchUrl } from '../game/nasaImages';
+import { BUNDLED_DEEP_SKY_IMAGES } from '../game/deepSkyManifest';
 import type { WeatherInfo } from '../game/weather';
 import type { LogEntry, Session } from '../game/session';
 import {
@@ -1225,8 +1226,29 @@ export class Laptop {
         ),
       );
       const card = el('div', 'nasa-card');
-      card.append(el('p', 'muted', '正在从 NASA Image Library 检索实拍照片…'));
       body.append(card);
+
+      // 常用深空目标直接使用随应用发布的内置实拍图，不依赖外网接口
+      const bundled = BUNDLED_DEEP_SKY_IMAGES[target.id];
+      if (bundled) {
+        const image = el('img', 'nasa-image');
+        image.src = bundled.file;
+        image.alt = bundled.title;
+        image.loading = 'lazy';
+        const link = el('a', 'nasa-link', '查看原始来源 ↗');
+        link.href = bundled.pageUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        card.replaceChildren(
+          image,
+          el('strong', 'nasa-title', bundled.title),
+          el('span', 'nasa-meta', bundled.credit),
+          link,
+        );
+        return;
+      }
+
+      card.append(el('p', 'muted', '正在从 NASA Image Library 检索实拍照片…'));
 
       const query = nasaQueryFor(target);
       void fetchNasaImage(target).then((result) => {
