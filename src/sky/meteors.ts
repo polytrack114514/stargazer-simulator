@@ -180,6 +180,23 @@ export class MeteorField {
     this.activity = Math.max(0.2, Math.min(12, multiplier));
   }
 
+  /** 许愿触发的火流星：立即发射一颗又长又亮的火流星 */
+  spawnFireball(): boolean {
+    if (this.streaks.length === 0) return false;
+    const streak = this.streaks.find((item) => item.material.opacity <= 0) ?? this.streaks[0];
+    this.launch(streak);
+    streak.fireball = true;
+    streak.length = 34 + Math.random() * 26;
+    streak.age = 0;
+    streak.duration = 1.25 + Math.random() * 0.5;
+    streak.material.color.setHex(0xffe9c2);
+    streak.material.opacity = 0.0001;
+    streak.glow.visible = true;
+    streak.glowMaterial.opacity = 0.0001;
+    streak.glow.position.copy(streak.origin);
+    return true;
+  }
+
   /** 开始记录：之后结束的流星会留在天上，模拟长曝光叠片。 */
   startRecording(): void {
     this.recording = true;

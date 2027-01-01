@@ -418,6 +418,9 @@ let campfire: {
 } | null = null;
 /** 薄雾强度 0–1，随湿度、风速缓慢起伏 */
 let mist = 0;
+/** 流星许愿：下一颗应验火流星的倒计时 */
+let wishTimer = 0;
+let lastWishDate = '';
 /** 守夜累计时长（秒），从入夜一直待在户外才计入 */
 let nightWatchSeconds = 0;
 let lastSunHaloDate = '';
@@ -2701,6 +2704,28 @@ function triggerAmbientEvent(elapsed: number): void {
   toast('云层裂开一道缝，头顶的星星忽然清晰了不少');
 }
 
+/** 流星许愿：按 G 对着流星许愿，当晚追加一颗应验的火流星 */
+function makeWish(): void {
+  if (sceneMode !== 'field') {
+    toast('到户外再对着流星许愿');
+    return;
+  }
+  if (daylight >= 0.45) {
+    toast('白天看不到流星，等天黑再来许愿');
+    return;
+  }
+  const key = localDateKey(state.time);
+  if (lastWishDate === key) {
+    toast('今晚已经许过愿了，流星说明天再帮你实现');
+    return;
+  }
+  lastWishDate = key;
+  meteors?.spawnFireball();
+  wishTimer = 6 + Math.random() * 6;
+  sound.wishChime();
+  toast('一颗流星划过，你闭上眼睛许了个愿……', true);
+}
+
 function toggleBinocular(): void {
   if (binocularOn) exitBinocular();
   else enterBinocular();
@@ -3386,6 +3411,8 @@ window.addEventListener('keydown', (event) => {
     recordObservation();
   } else if (event.code === 'KeyV' && mode === 'walk') {
     toggleBinocular();
+  } else if (event.code === 'KeyG' && sceneMode === 'field') {
+    makeWish();
   } else if (event.code === 'KeyM') {
     toggleMute();
   } else if (event.code === 'KeyJ' && mode === 'scope') {
@@ -3502,6 +3529,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
         break;
       case 'binocular':
         toggleBinocular();
+        break;
+      case 'wish':
+        makeWish();
         break;
       case 'solar':
         if (mode === 'scope') cycleSunFilter();
@@ -3960,6 +3990,17 @@ function animate(): void {
     if (meteors) {
       meteors.group.visible = daylight < 0.45;
       if (daylight < 0.45) meteors.update(dt);
+    }
+
+    // 流星许愿：几秒后应验的一颗火流星
+    if (wishTimer > 0) {
+      wishTimer -= dt;
+      if (wishTimer <= 0) {
+        wishTimer = 0;
+        if (meteors?.spawnFireball()) {
+          toast('许愿应验了：一颗火流星划破夜空', true);
+        }
+      }
     }
 
     // 守到日出：入夜后一直在户外，直到太阳升起

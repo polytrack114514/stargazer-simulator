@@ -163,6 +163,29 @@ export class Soundscape {
     noise.start(now);
   }
 
+  /** 流星许愿时的一声轻柔铃音 */
+  wishChime(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    for (const [freq, delay] of [
+      [880, 0],
+      [1318.5, 0.16],
+    ] as const) {
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.035, now + delay + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.7);
+      osc.connect(gain).connect(master);
+      osc.start(now + delay);
+      osc.stop(now + delay + 0.75);
+    }
+  }
+
   /** 脚架被碰到：一声很闷的金属轻响 */
   tripodTap(): void {
     const context = this.context;
