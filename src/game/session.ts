@@ -216,6 +216,8 @@ interface SavedState {
   achievements?: string[];
   /** 已经领过奖励的观测计划日期（YYYY-MM-DD） */
   plans?: string[];
+  /** 已经发现的彩蛋 id */
+  eggs?: string[];
   /** 最近一次保存的时间戳（毫秒），用于存档槽位列表 */
   updatedAt?: number;
 }
@@ -252,6 +254,8 @@ export class Session {
   readonly claimedAchievements = new Set<string>();
   /** 已经领过奖励的观测计划日期 */
   readonly claimedPlans = new Set<string>();
+  /** 已经发现的彩蛋 id */
+  readonly eggs = new Set<string>();
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
   /** 累计观测记录条数，日志被裁剪后仍然保留 */
@@ -307,6 +311,7 @@ export class Session {
     for (const id of ids(parsed.codexRewards)) this.claimedCodex.add(id);
     for (const id of ids(parsed.achievements)) this.claimedAchievements.add(id);
     for (const id of ids(parsed.plans)) this.claimedPlans.add(id);
+    for (const id of ids(parsed.eggs)) this.eggs.add(id);
     if (Array.isArray(parsed.discovered)) {
       for (const id of ids(parsed.discovered)) this.discovered.add(id);
     } else {
@@ -357,6 +362,7 @@ export class Session {
       codexRewards: [...this.claimedCodex],
       achievements: [...this.claimedAchievements],
       plans: [...this.claimedPlans],
+      eggs: [...this.eggs],
       updatedAt: Date.now(),
     };
     try {
@@ -412,6 +418,18 @@ export class Session {
 
   isAssembled(id: string): boolean {
     return this.assembled.has(id);
+  }
+
+  /** 记录一个彩蛋；返回是否是第一次发现 */
+  discoverEgg(id: string): boolean {
+    if (this.eggs.has(id)) return false;
+    this.eggs.add(id);
+    this.save();
+    return true;
+  }
+
+  hasEgg(id: string): boolean {
+    return this.eggs.has(id);
   }
 
   getDeployment(id: string): Deployment | undefined {

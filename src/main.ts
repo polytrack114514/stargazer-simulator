@@ -1129,6 +1129,7 @@ function playOldTape(): void {
     hint.textContent = '录音机红灯亮着，磁带还在沙沙转动……';
     body.append(hint);
   });
+  session.discoverEgg('tape');
 }
 
 /** 中秋与万圣节日期 */
@@ -1202,6 +1203,7 @@ function maybeGreenFlash(): void {
   if (Math.random() > 0.28) return;
   const [x, y, z] = directionFromAltAz(sunAltitude, sunAzimuth);
   rareSky.triggerGreenFlash(new THREE.Vector3(x, y, z));
+  session.discoverEgg('green-flash');
   toast(
     `${state.time.getHours() >= 12 ? '日落' : '日出'}绿色闪光！太阳边缘闪出一抹翠绿`,
     true,
@@ -1218,8 +1220,10 @@ function checkFestival(): void {
   if (lastFestivalToast === key) return;
   lastFestivalToast = key;
   if (festival === 'midautumn') {
+    session.discoverEgg('midautumn');
     toast('中秋夜：月亮格外圆，月面上隐约像蹲着一只玉兔', true);
   } else {
+    session.discoverEgg('halloween');
     toast('万圣节快乐：小屋门口多了一只南瓜灯', true);
   }
 }
@@ -1841,12 +1845,54 @@ function enterRoomNow(): void {
   sound.setIndoor(true);
 }
 
-/** 旅行前把场地上的望远镜和相机全部收走 */
+interface RigSnapshot {
+  spec: TelescopeSpec;
+  x: number;
+  z: number;
+  rotation: number;
+  state: 'placed' | 'assembled';
+  aimYaw: number;
+  aimPitch: number;
+}
+
+/** 出发前记下每台望远镜的位置与状态：不装箱，到新地点后按原坐标重新立起来 */
+function snapshotRigsForTravel(): RigSnapshot[] {
+  return rigs.map((rig) => {
+    saveRigDeployment(rig);
+    return {
+      spec: rig.spec,
+      x: rig.x,
+      z: rig.z,
+      rotation: rig.rotation,
+      state: rig.assembling ? 'placed' : rig.state,
+      aimYaw: rig.mount.aimYaw,
+      aimPitch: rig.mount.aimPitch,
+    };
+  });
+}
+
+function restoreRigsAfterTravel(snapshots: RigSnapshot[]): void {
+  for (const snap of snapshots) {
+    createRig(snap.spec, snap.x, snap.z, snap.rotation, snap.state === 'assembled', {
+      yaw: snap.aimYaw,
+      pitch: snap.aimPitch,
+    });
+    session.setDeployment(snap.spec.id, {
+      x: snap.x,
+      z: snap.z,
+      rotation: snap.rotation,
+      state: snap.state,
+      aimYaw: snap.aimYaw,
+      aimPitch: snap.aimPitch,
+    });
+  }
+}
+
+/** 旅行前收起相机与铝箱；望远镜不装箱，稍后在目的地按原坐标重新立起来 */
 function packEquipmentForTravel(): void {
   exitBinocular(true);
   for (const rig of [...rigs]) {
     world.removeTelescope(rig.id);
-    session.packDeployment(rig.id);
   }
   rigs.length = 0;
   activeRig = null;
@@ -1911,6 +1957,7 @@ function travelTo(id: LocationId): boolean {
     return false;
   }
 
+  const rigSnapshots = snapshotRigsForTravel();
   packEquipmentForTravel();
   session.setLocation(id);
   refreshWallet();
@@ -1918,10 +1965,13 @@ function travelTo(id: LocationId): boolean {
   fadeEl.classList.add('on');
   window.setTimeout(() => {
     switchWorld(id);
+    restoreRigsAfterTravel(rigSnapshots);
     enterRoomNow();
     fadeEl.classList.remove('on');
     const eventHint = skyEvents.length > 0 ? `；今晚天象：${skyEvents[0].title}` : '';
-    toast(`飞抵${info.region} · ${info.name}：望远镜已全部装箱，相机也收好了${eventHint}`, true);
+    const rigHint =
+      rigSnapshots.length > 0 ? '望远镜没有收起，仍摆在原来的位置' : '望远镜还在铝箱里';
+    toast(`飞抵${info.region} · ${info.name}：${rigHint}${eventHint}`, true);
   }, 420);
   return true;
 }
@@ -2248,6 +2298,7 @@ function completeExposure(): void {
     window.localStorage.setItem(EGG42_KEY, 'on');
     session.addMoney(42);
     refreshWallet();
+    session.discoverEgg('42');
     messages.push('彩蛋：拍下 42 张照片——生命、宇宙以及一切的答案');
   }
   messages.push(...checkRewards(record));
@@ -2477,11 +2528,13 @@ function triggerAmbientEvent(elapsed: number): void {
   ) {
     const [x, y, z] = directionFromAltAz(6, moonAzimuth + 180);
     rareSky.triggerMoonbow(new THREE.Vector3(x, y, z));
+    session.discoverEgg('moonbow');
     toast('月虹！月光穿过薄云，在反月方向架起一道淡淡的彩弧', true);
     return;
   }
   if (rareRoll < 0.11 && rareSky && night) {
     rareSky.triggerSteve();
+    session.discoverEgg('steve');
     toast('北方天空出现一道紫红色的 STEVE 光弧，下方还挂着绿色光柱', true);
     return;
   }
@@ -2490,11 +2543,13 @@ function triggerAmbientEvent(elapsed: number): void {
     const pick = Math.random();
     if (pick < 0.18) {
       satellites.startTrain();
+      session.discoverEgg('starlink');
       toast('一串星链卫星排着队划过夜空，像一列发光的小火车', true);
       return;
     }
     if (pick < 0.32) {
       satellites.startAircraft();
+      session.discoverEgg('aircraft');
       toast('一架夜航飞机闪着航行灯慢慢飞过，红色灯光有节奏地明灭', true);
       return;
     }
@@ -2523,6 +2578,7 @@ function triggerAmbientEvent(elapsed: number): void {
   if (roll < 0.88) {
     if (night && Math.random() < 0.45) {
       sound.owl();
+      session.discoverEgg('owl');
       toast('远处传来猫头鹰低沉的叫声，夜风掠过树梢', true);
       return;
     }
@@ -2566,6 +2622,7 @@ function updateBinocularHud(dt: number): void {
       const facing = (viewX * dx + viewZ * dz) / distanceToCat;
       if (facing > 0.955) {
         lastCatNotice = nowMs;
+        session.discoverEgg('cat');
         toast('台阶边蹲着一只猫，也仰着头在看星星', true);
       }
     }
@@ -3769,6 +3826,7 @@ function animate(): void {
   );
   if (catResult === 'scared') {
     sound.catMeow();
+    session.discoverEgg('cat');
     toast('台阶边的猫被脚步声惊动，一溜烟钻进了草丛');
   }
 
