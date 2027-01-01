@@ -186,6 +186,27 @@ export class Soundscape {
     }
   }
 
+  /** 解锁彩蛋：三声清亮的上升铃音 */
+  eggUnlock(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    [659.25, 987.77, 1318.51].forEach((freq, index) => {
+      const at = now + index * 0.11;
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.04, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.55);
+      osc.connect(gain).connect(master);
+      osc.start(at);
+      osc.stop(at + 0.6);
+    });
+  }
+
   /** 脚架被碰到：一声很闷的金属轻响 */
   tripodTap(): void {
     const context = this.context;

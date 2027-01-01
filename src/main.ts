@@ -12,6 +12,7 @@ import { AuroraRenderer } from './sky/aurora';
 import { CloudRenderer } from './sky/clouds';
 import { RareSky } from './sky/rare';
 import { StationCat } from './game/cat';
+import { EASTER_EGGS } from './game/easterEggs';
 import {
   auroraMultiplier,
   fetchKpIndex,
@@ -118,6 +119,8 @@ const guideTitleEl = must<HTMLElement>('guide-title');
 const guideTextEl = must<HTMLParagraphElement>('guide-text');
 const guideCloseButton = must<HTMLButtonElement>('guide-close');
 const toastEl = must<HTMLDivElement>('toast');
+const eggToastEl = must<HTMLDivElement>('egg-toast');
+const eggToastName = must<HTMLElement>('egg-toast-name');
 const missionText = must<HTMLSpanElement>('mission-text');
 const walletValue = must<HTMLSpanElement>('wallet-value');
 const clockValue = must<HTMLSpanElement>('clock-value');
@@ -547,6 +550,49 @@ function toast(message: string, good = false): void {
   toastEl.classList.add('show');
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 3400);
+}
+
+const eggDefinitions = new Map(EASTER_EGGS.map((egg) => [egg.id, egg]));
+const eggToastQueue: string[] = [];
+let eggToastTimer = 0;
+let eggToastHideTimer = 0;
+
+function showNextEggToast(): void {
+  const name = eggToastQueue[0];
+  if (!name) {
+    eggToastEl.classList.remove('show');
+    eggToastHideTimer = window.setTimeout(() => {
+      if (eggToastQueue.length === 0) eggToastEl.hidden = true;
+    }, 320);
+    return;
+  }
+  eggToastName.textContent = name;
+  eggToastEl.hidden = false;
+  eggToastEl.classList.remove('show');
+  // 强制重排，保证连续解锁时每次都能重新播放淡入
+  void eggToastEl.offsetWidth;
+  eggToastEl.classList.add('show');
+  sound.eggUnlock();
+  window.clearTimeout(eggToastTimer);
+  eggToastTimer = window.setTimeout(() => {
+    eggToastEl.classList.remove('show');
+    eggToastHideTimer = window.setTimeout(() => {
+      eggToastQueue.shift();
+      if (eggToastQueue.length > 0) showNextEggToast();
+      else eggToastEl.hidden = true;
+    }, 320);
+  }, 3800);
+}
+
+/** 首次发现彩蛋时记录并弹出独立的金色提示条；重复发现不再提示 */
+function notifyEgg(id: string): boolean {
+  if (!session.discoverEgg(id)) return false;
+  eggToastQueue.push(eggDefinitions.get(id)?.name ?? id);
+  if (eggToastQueue.length === 1) {
+    window.clearTimeout(eggToastHideTimer);
+    showNextEggToast();
+  }
+  return true;
 }
 
 function refreshMissionBanner(): void {
@@ -1159,7 +1205,7 @@ function playOldTape(): void {
     hint.textContent = '录音机红灯亮着，磁带还在沙沙转动……';
     body.append(hint);
   });
-  session.discoverEgg('tape');
+  notifyEgg('tape');
 }
 
 /** 中秋与万圣节日期 */
@@ -1316,18 +1362,18 @@ function makeWish(): void {
   meteors?.spawnFireball();
   wishTimer = 6 + Math.random() * 6;
   sound.wishChime();
-  session.discoverEgg('wish');
+  notifyEgg('wish');
   toast('一颗流星划过，你闭上眼睛许了个愿……', true);
 }
 
 /** 记录一次遇见观测站的猫：累计三个夜晚解锁后续与旧星图 */
 function noteCatEncounter(): string | null {
   const nights = session.recordCatNight(localDateKey(state.time));
-  if (nights >= 3 && session.discoverEgg('cat-log')) {
+  if (nights >= 3 && notifyEgg('cat-log')) {
     return '猫已经连续三个晚上出现在观测站，解锁彩蛋「猫的观测日志」';
   }
   if (nights >= 3 && session.hasEgg('cat-log') && !session.hasEgg('cat-gift')) {
-    session.discoverEgg('cat-gift');
+    notifyEgg('cat-gift');
     stationCat.setGift(true);
     return '猫叼来一张泛黄的旧星图：1998 年 11 月 14 日，仙女座大星系被红笔圈了出来';
   }
@@ -1344,7 +1390,7 @@ function maybeGreenFlash(): void {
   if (Math.random() > 0.28) return;
   const [x, y, z] = directionFromAltAz(sunAltitude, sunAzimuth);
   rareSky.triggerGreenFlash(new THREE.Vector3(x, y, z));
-  session.discoverEgg('green-flash');
+  notifyEgg('green-flash');
   toast(
     `${state.time.getHours() >= 12 ? '日落' : '日出'}绿色闪光！太阳边缘闪出一抹翠绿`,
     true,
@@ -1361,10 +1407,10 @@ function checkFestival(): void {
   if (lastFestivalToast === key) return;
   lastFestivalToast = key;
   if (festival === 'midautumn') {
-    session.discoverEgg('midautumn');
+    notifyEgg('midautumn');
     toast('中秋夜：月亮格外圆，月面上隐约像蹲着一只玉兔', true);
   } else {
-    session.discoverEgg('halloween');
+    notifyEgg('halloween');
     toast('万圣节快乐：小屋门口多了一只南瓜灯', true);
   }
 }
@@ -2148,7 +2194,7 @@ function openStarChart(): void {
       if (target) toast(`已选中 ${target.name}，实拍图已在后台准备`);
     },
     onEasterEgg(id: string): void {
-      session.discoverEgg(id === 'stargazer' ? 'hidden-target' : id);
+      notifyEgg(id === 'stargazer' ? 'hidden-target' : id);
     },
     specialTarget: specialTargetFor(state.time),
   });
@@ -2444,7 +2490,7 @@ function completeExposure(): void {
     window.localStorage.setItem(EGG42_KEY, 'on');
     session.addMoney(42);
     refreshWallet();
-    session.discoverEgg('42');
+    notifyEgg('42');
     messages.push('彩蛋：拍下 42 张照片——生命、宇宙以及一切的答案');
   }
   messages.push(...checkRewards(record));
@@ -2674,13 +2720,13 @@ function triggerAmbientEvent(elapsed: number): void {
   ) {
     const [x, y, z] = directionFromAltAz(6, moonAzimuth + 180);
     rareSky.triggerMoonbow(new THREE.Vector3(x, y, z));
-    session.discoverEgg('moonbow');
+    notifyEgg('moonbow');
     toast('月虹！月光穿过薄云，在反月方向架起一道淡淡的彩弧', true);
     return;
   }
   if (rareRoll < 0.11 && rareSky && night) {
     rareSky.triggerSteve();
-    session.discoverEgg('steve');
+    notifyEgg('steve');
     toast('北方天空出现一道紫红色的 STEVE 光弧，下方还挂着绿色光柱', true);
     return;
   }
@@ -2689,13 +2735,13 @@ function triggerAmbientEvent(elapsed: number): void {
     const pick = Math.random();
     if (pick < 0.18) {
       satellites.startTrain();
-      session.discoverEgg('starlink');
+      notifyEgg('starlink');
       toast('一串星链卫星排着队划过夜空，像一列发光的小火车', true);
       return;
     }
     if (pick < 0.32) {
       satellites.startAircraft();
-      session.discoverEgg('aircraft');
+      notifyEgg('aircraft');
       toast('一架夜航飞机闪着航行灯慢慢飞过，红色灯光有节奏地明灭', true);
       return;
     }
@@ -2724,7 +2770,7 @@ function triggerAmbientEvent(elapsed: number): void {
   if (roll < 0.88) {
     if (night && Math.random() < 0.45) {
       sound.owl();
-      session.discoverEgg('owl');
+      notifyEgg('owl');
       toast('远处传来猫头鹰低沉的叫声，夜风掠过树梢', true);
       return;
     }
@@ -2768,7 +2814,7 @@ function updateBinocularHud(dt: number): void {
       const facing = (viewX * dx + viewZ * dz) / distanceToCat;
       if (facing > 0.955) {
         lastCatNotice = nowMs;
-        session.discoverEgg('cat');
+        notifyEgg('cat');
         const extra = noteCatEncounter();
         toast(
           extra
@@ -4039,7 +4085,7 @@ function animate(): void {
   );
   if (catResult === 'scared') {
     sound.catMeow();
-    session.discoverEgg('cat');
+    notifyEgg('cat');
     const extra = noteCatEncounter();
     toast(
       extra

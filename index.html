@@ -299,6 +299,42 @@
       #toast.show { opacity: 1; transform: translateY(0); }
       #toast.good { border-color: rgba(143, 227, 180, 0.6); }
 
+      #egg-toast {
+        position: fixed;
+        top: 21%;
+        left: 50%;
+        z-index: 70;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        max-width: 360px;
+        padding: 11px 20px 12px;
+        text-align: center;
+        background: rgba(34, 25, 10, 0.94);
+        border: 1px solid rgba(255, 214, 130, 0.65);
+        border-radius: 12px;
+        box-shadow: 0 0 26px rgba(255, 190, 90, 0.25);
+        color: #ffe7b0;
+        opacity: 0;
+        transform: translate(-50%, -10px);
+        transition: opacity 0.3s, transform 0.3s;
+        pointer-events: none;
+      }
+
+      #egg-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+      #egg-toast .egg-tag {
+        font-size: 10px;
+        letter-spacing: 0.18em;
+        color: #ffcf7a;
+        text-transform: uppercase;
+      }
+
+      #egg-toast strong { font-size: 15px; letter-spacing: 0.04em; }
+
+      #egg-toast .egg-hint { font-size: 10px; color: rgba(255, 231, 176, 0.65); }
+
       #crosshair {
         position: absolute;
         inset: 0;
@@ -1960,6 +1996,7 @@
         #dialog { padding: 10px; }
         .dialog-card { max-height: calc(100dvh - 20px); }
         #toast { max-width: calc(100% - 40px); }
+        #egg-toast { top: 17%; max-width: calc(100% - 40px); padding: 9px 16px 10px; }
         .start-card { padding: 20px 18px 18px; max-height: calc(100dvh - 24px); overflow-y: auto; }
       }
     </style>
@@ -2000,6 +2037,12 @@
         <strong id="guide-title"></strong>
         <p id="guide-text"></p>
       </div>
+    </div>
+
+    <div id="egg-toast" hidden>
+      <span class="egg-tag">彩蛋解锁</span>
+      <strong id="egg-toast-name"></strong>
+      <span class="egg-hint">可在电脑「彩蛋」页查看说明</span>
     </div>
 
     <div id="scope" hidden>
