@@ -719,7 +719,7 @@ function observationProfile(): {
       ? Math.min(1, photo.elapsed / exposureSeconds())
       : photo.state === 'ready' ? 1 : 0;
     return {
-      saturation: 1.05,
+      saturation: 1.3,
       scotopic: 0,
       exposure: progress,
       milkyWay: 0.9 + progress * 0.35,
@@ -810,10 +810,23 @@ function applySkyLimit(): void {
     sky.setLimitMagnitude(binocularLimit());
   } else if (mode === 'scope') {
     sky.setLimitMagnitude(scopeLimit());
-  } else if (mode === 'camera' && photo.state === 'exposing') {
-    const progress = Math.min(1, photo.elapsed / exposureSeconds());
+  } else if (mode === 'camera') {
     // 相机传感器不受人眼暗适应影响，随曝光时间累积暗星
-    sky.setLimitMagnitude(nakedLimit() + vision.magnitudePenalty + progress * 2.0);
+    const progress =
+      photo.state === 'exposing'
+        ? Math.min(1, photo.elapsed / exposureSeconds())
+        : photo.state === 'ready'
+          ? 1
+          : 0;
+    const cameraLimit =
+      7.4 +
+      progress * 2.4 -
+      glare * 1.8 -
+      cloudOcclusion() * 2.2 -
+      pointingExtinction * 0.6 -
+      mist * 0.7 -
+      daylight * 16;
+    sky.setLimitMagnitude(Math.max(-3, cameraLimit));
   } else {
     sky.setLimitMagnitude(nakedLimit());
   }

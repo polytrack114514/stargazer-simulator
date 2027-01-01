@@ -515,9 +515,31 @@ function buildGrass(count = 15000): THREE.InstancedMesh {
   return mesh;
 }
 
+/** 三层叠起来的针叶树剪影，比单个细锥更像远处成片的树林 */
+function makeConiferGeometry(): THREE.BufferGeometry {
+  const tiers = [
+    { radius: 1.0, height: 2.9, y: 0 },
+    { radius: 0.78, height: 2.5, y: 1.35 },
+    { radius: 0.5, height: 2.2, y: 2.8 },
+  ];
+  const positions: number[] = [];
+  for (const tier of tiers) {
+    const cone = new THREE.ConeGeometry(tier.radius, tier.height, 7, 1, false);
+    cone.translate(0, tier.y + tier.height / 2, 0);
+    const attr = cone.getAttribute('position');
+    for (let i = 0; i < attr.count; i += 1) {
+      positions.push(attr.getX(i), attr.getY(i), attr.getZ(i));
+    }
+    cone.dispose();
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return geometry;
+}
+
 /** 地平线附近的针叶树剪影，让远山不只是空山。 */
 function buildTreeLine(count = 160, radiusBase = 168, radiusSpread = 48): THREE.InstancedMesh {
-  const geometry = new THREE.ConeGeometry(1, 5, 6);
+  const geometry = makeConiferGeometry();
   const material = new THREE.MeshBasicMaterial({ color: 0x060a10 });
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.frustumCulled = false;
@@ -536,11 +558,11 @@ function buildTreeLine(count = 160, radiusBase = 168, radiusSpread = 48): THREE.
   for (let i = 0; i < count; i += 1) {
     const angle = random() * Math.PI * 2;
     const radius = radiusBase + random() * radiusSpread;
-    const size = 1.5 + random() * 2.0;
-    const heightScale = size * (1.1 + random() * 0.9);
+    const size = 1.2 + random() * 1.4;
+    const heightScale = size * (0.85 + random() * 0.75);
     position.set(
       Math.cos(angle) * radius,
-      heightScale * 2.45,
+      -0.15,
       Math.sin(angle) * radius,
     );
     quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), random() * Math.PI * 2);
@@ -676,8 +698,8 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
     greenland || desert
       ? null
       : meadow
-        ? buildTreeLine(400, 158, 65)
-        : buildTreeLine(340, 165, 60);
+        ? buildTreeLine(520, 158, 65)
+        : buildTreeLine(420, 165, 60);
   if (treeLine) group.add(treeLine);
 
   const obstacles: Obstacle[] = [];
