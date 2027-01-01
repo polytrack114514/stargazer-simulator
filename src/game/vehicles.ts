@@ -9,7 +9,7 @@ export interface VehicleSpec {
   batteryKwh: number;
   maxSpeedKph: number;
   seats: number;
-  /** 出厂里程表读数（km） */
+  /** 初始里程表读数（km） */
   odometerKm: number;
   description: string;
 }
@@ -22,7 +22,7 @@ export const TRAM_SPEC: VehicleSpec = {
   batteryKwh: 82,
   maxSpeedKph: 160,
   seats: 4,
-  odometerKm: 606,
+  odometerKm: 0,
   description:
     '停在观测点小屋旁的灰色纯电小车：圆润车身、深蓝全景玻璃车顶，夜里自动亮起前灯。走近按 E 上车，仪表台显示速度、里程与续航，W / S 加速刹车，A / D 转向。价格不便宜，但比走路舒服多了。',
 };

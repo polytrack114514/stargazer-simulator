@@ -31,7 +31,7 @@ const WALK_SPEED = 2.4;
 const RUN_SPEED = 4.2;
 const ACCELERATION = 12;
 const PLAYER_RADIUS = 0.34;
-export const FIELD_RADIUS = 75;
+export const FIELD_RADIUS = 140;
 
 /**
  * 第一人称观察者。位置只关心水平面，视角用 yaw/pitch 表示，

@@ -1714,15 +1714,14 @@ function enterTram(): void {
   crosshair.hidden = true;
   tramEl.hidden = false;
   tram.setInterior(true);
-  tram.lookYaw = 0;
   tram.lookPitch = 0;
   keys.clear();
   updateTramHud();
   syncTouchUi();
   toast(
     isTouchDevice
-      ? '上车：左下摇杆控制油门和方向，点右下「下车」离开'
-      : '上车：W / S 加速刹车 · A / D 转向 · 拖动鼠标环视 · E 下车',
+      ? '上车：左下摇杆控制油门和方向，视角跟随车头，点右下「下车」离开'
+      : '上车：W / S 加速刹车 · A / D 转向 · 视角跟随车头 · E 下车',
   );
 }
 
@@ -1732,7 +1731,6 @@ function exitTram(silent = false): void {
   mode = 'walk';
   tram.setInterior(false);
   tram.setHeadlights(false);
-  tram.lookYaw = 0;
   tram.lookPitch = 0;
   const exit = tram.exitPoint();
   const distance = Math.hypot(exit.x, exit.z);
@@ -3198,10 +3196,9 @@ function applyLook(dx: number, dy: number, touch = false): void {
     const gain = (touch ? 12 : 1) * touchGain;
     activeRig?.mount.slew(-dx * perPixel * gain, -dy * perPixel * gain);
   } else if (mode === 'tram') {
-    // 驾驶时环视：视角相对车头偏转，松开后可以手动转回前方
+    // 视角始终锁定车头方向，只允许小幅抬头 / 低头
     const gain = (touch ? 1.6 : 1) * touchGain;
-    tram.lookYaw = clamp(tram.lookYaw - dx * 0.0022 * gain, -1.6, 1.6);
-    tram.lookPitch = clamp(tram.lookPitch - dy * 0.0022 * gain, -0.5, 0.45);
+    tram.lookPitch = clamp(tram.lookPitch - dy * 0.0022 * gain, -0.45, 0.4);
   } else {
     if (photo.state === 'exposing') return;
     if (!activeCameraUnit) return;
@@ -4156,7 +4153,7 @@ function animate(): void {
     world.headlamp.intensity = 0;
     const seat = tram.cameraPoint();
     camera.position.set(seat.x, 1.28, seat.z);
-    camera.rotation.set(tram.lookPitch, tram.yaw + tram.lookYaw, 0, 'YXZ');
+    camera.rotation.set(tram.lookPitch, tram.yaw, 0, 'YXZ');
     if (Math.abs(camera.fov - 68) > 1e-4) {
       camera.fov = 68;
       camera.updateProjectionMatrix();

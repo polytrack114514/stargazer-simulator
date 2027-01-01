@@ -12,7 +12,23 @@ const BRAKING = 18;
 const COAST_DRAG = 4.2;
 /** 车身碰撞半径（简化成圆形） */
 const CAR_RADIUS = 1.25;
-const WHEEL_RADIUS = 0.34;
+const WHEEL_RADIUS = 0.36;
+
+/** 把侧面轮廓沿车宽方向挤出，得到圆润的车身 */
+function extrudedProfile(shape: THREE.Shape, depth: number, bevel: number): THREE.BufferGeometry {
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 4,
+    curveSegments: 16,
+  });
+  geometry.translate(0, 0, -depth / 2);
+  // 轮廓的 x 变成车长方向（世界 z），挤出方向变成车宽（世界 x）
+  geometry.rotateY(-Math.PI / 2);
+  return geometry;
+}
 
 /**
  * 观测点里的纯电观星车：外观 + 驾驶物理 + 前灯。
@@ -26,7 +42,6 @@ export class Tram {
   private readonly cones: THREE.Mesh[] = [];
   private readonly headlight: THREE.SpotLight;
   private readonly tailMaterial: THREE.MeshStandardMaterial;
-  private readonly frontMaterial: THREE.MeshBasicMaterial;
   private readonly coneMaterial: THREE.MeshBasicMaterial;
   private headlightsOn = false;
   private interior = false;
@@ -36,94 +51,143 @@ export class Tram {
   yaw = -Math.PI / 2;
   /** 当前速度（m/s，倒车为负） */
   speed = 0;
-  /** 驾驶时鼠标 / 触屏环视的偏移角 */
-  lookYaw = 0;
+  /** 驾驶时上下看的小幅俯仰偏移 */
   lookPitch = 0;
   odometerKm = TRAM_SPEC.odometerKm;
   rangeKm = TRAM_SPEC.rangeKm;
 
   constructor() {
     const bodyMaterial = new THREE.MeshStandardMaterial({
-      color: 0x9aa1a8,
-      roughness: 0.42,
+      color: 0x9aa2ab,
+      roughness: 0.34,
       metalness: 0.55,
     });
     const glassMaterial = new THREE.MeshStandardMaterial({
-      color: 0x16273f,
-      roughness: 0.2,
-      metalness: 0.65,
+      color: 0x13243d,
+      roughness: 0.12,
+      metalness: 0.72,
     });
     const darkMaterial = new THREE.MeshStandardMaterial({
       color: 0x15181d,
-      roughness: 0.85,
-      metalness: 0.2,
+      roughness: 0.82,
+      metalness: 0.25,
     });
-    const hubMaterial = new THREE.MeshStandardMaterial({
-      color: 0x8d949c,
+    const rimMaterial = new THREE.MeshStandardMaterial({
+      color: 0xaab2bb,
+      roughness: 0.32,
+      metalness: 0.72,
+    });
+    const spokeMaterial = new THREE.MeshStandardMaterial({
+      color: 0x3d444d,
       roughness: 0.4,
-      metalness: 0.6,
+      metalness: 0.65,
     });
 
-    // 圆润车身：胶囊沿 Z 轴放倒，再压扁高度
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.72, 2.3, 8, 20), bodyMaterial);
-    body.rotation.x = Math.PI / 2;
-    body.scale.set(1, 1, 0.62);
-    body.position.y = 0.78;
+    // 车身侧面轮廓：低矮车头、平直腰线、圆润车尾
+    const bodyShape = new THREE.Shape();
+    bodyShape.moveTo(-1.78, 0.4);
+    bodyShape.quadraticCurveTo(-1.98, 0.48, -1.98, 0.72);
+    bodyShape.quadraticCurveTo(-1.96, 0.94, -1.58, 1.0);
+    bodyShape.lineTo(-0.8, 1.06);
+    bodyShape.lineTo(1.32, 1.06);
+    bodyShape.quadraticCurveTo(1.86, 1.02, 1.96, 0.74);
+    bodyShape.quadraticCurveTo(1.98, 0.5, 1.76, 0.4);
+    bodyShape.closePath();
+    const body = new THREE.Mesh(extrudedProfile(bodyShape, 1.5, 0.08), bodyMaterial);
     this.exterior.add(body);
 
-    // 深蓝色全景玻璃车顶
-    const cabin = new THREE.Mesh(new THREE.CapsuleGeometry(0.56, 1.5, 8, 20), glassMaterial);
-    cabin.rotation.x = Math.PI / 2;
-    cabin.scale.set(1, 1, 0.58);
-    cabin.position.set(0, 1.25, 0.12);
+    // 深蓝全景玻璃座舱
+    const cabinShape = new THREE.Shape();
+    cabinShape.moveTo(-1.12, 1.02);
+    cabinShape.quadraticCurveTo(-0.82, 1.42, -0.28, 1.57);
+    cabinShape.quadraticCurveTo(0.22, 1.63, 0.78, 1.59);
+    cabinShape.quadraticCurveTo(1.24, 1.51, 1.56, 1.03);
+    cabinShape.closePath();
+    const cabin = new THREE.Mesh(extrudedProfile(cabinShape, 1.22, 0.06), glassMaterial);
     this.exterior.add(cabin);
 
-    // 四个车轮
-    const wheelGeometry = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.24, 20);
-    const hubGeometry = new THREE.CylinderGeometry(0.16, 0.16, 0.26, 12);
+    // 四个车轮：轮胎 + 银色轮毂 + 五根辐条
+    const tireGeometry = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.26, 24);
+    const rimGeometry = new THREE.CylinderGeometry(0.21, 0.21, 0.27, 16);
+    const hubGeometry = new THREE.CylinderGeometry(0.07, 0.07, 0.29, 12);
+    const spokeGeometry = new THREE.BoxGeometry(0.285, 0.4, 0.055);
     for (const [wx, wz] of [
-      [-0.72, -1.14],
-      [0.72, -1.14],
-      [-0.72, 1.14],
-      [0.72, 1.14],
+      [-0.82, -1.18],
+      [0.82, -1.18],
+      [-0.82, 1.18],
+      [0.82, 1.18],
     ]) {
       const pivot = new THREE.Object3D();
       pivot.position.set(wx, WHEEL_RADIUS, wz);
-      const wheel = new THREE.Mesh(wheelGeometry, darkMaterial);
-      wheel.rotation.z = Math.PI / 2;
-      const hub = new THREE.Mesh(hubGeometry, hubMaterial);
+      const tire = new THREE.Mesh(tireGeometry, darkMaterial);
+      tire.rotation.z = Math.PI / 2;
+      const rim = new THREE.Mesh(rimGeometry, rimMaterial);
+      rim.rotation.z = Math.PI / 2;
+      const hub = new THREE.Mesh(hubGeometry, spokeMaterial);
       hub.rotation.z = Math.PI / 2;
-      pivot.add(wheel, hub);
+      pivot.add(tire, rim, hub);
+      for (let i = 0; i < 5; i += 1) {
+        const spoke = new THREE.Mesh(spokeGeometry, spokeMaterial);
+        spoke.rotation.x = (i / 5) * Math.PI * 2;
+        pivot.add(spoke);
+      }
       this.exterior.add(pivot);
       this.wheelPivots.push(pivot);
     }
 
-    // 前灯与红色尾灯
-    this.frontMaterial = new THREE.MeshBasicMaterial({ color: 0xfff4d6 });
-    for (const lx of [-0.44, 0.44]) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.09, 0.06), this.frontMaterial);
-      lamp.position.set(lx, 0.82, -1.82);
+    // 前脸：黑色下格栅、细长灯带与两盏前灯
+    const frontMaterial = new THREE.MeshBasicMaterial({ color: 0xfff4d6 });
+    const intake = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.14, 0.05), darkMaterial);
+    intake.position.set(0, 0.56, -2.03);
+    this.exterior.add(intake);
+    const noseStrip = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.04), darkMaterial);
+    noseStrip.position.set(0, 0.84, -2.03);
+    this.exterior.add(noseStrip);
+    for (const lx of [-0.55, 0.55]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.075, 0.05), frontMaterial);
+      lamp.position.set(lx, 0.84, -2.03);
       this.exterior.add(lamp);
     }
+
+    // 车尾：贯穿式尾灯 + 两侧竖灯 + 牌照
     this.tailMaterial = new THREE.MeshStandardMaterial({
       color: 0x7a1512,
       emissive: 0xff2a1e,
       emissiveIntensity: 0.9,
       roughness: 0.4,
     });
-    for (const lx of [-0.48, 0.48]) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.06), this.tailMaterial);
-      lamp.position.set(lx, 0.86, 1.82);
-      this.exterior.add(lamp);
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.07, 0.05), this.tailMaterial);
+    tailBar.position.set(0, 0.88, 2.04);
+    this.exterior.add(tailBar);
+    for (const lx of [-0.68, 0.68]) {
+      const corner = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.05), this.tailMaterial);
+      corner.position.set(lx, 0.88, 2.035);
+      this.exterior.add(corner);
+    }
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.12, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0xd8e0ea, roughness: 0.5 }),
+    );
+    plate.position.set(0, 0.62, 2.055);
+    this.exterior.add(plate);
+
+    // 后视镜与门把手
+    for (const side of [-1, 1]) {
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.12), bodyMaterial);
+      mirror.position.set(side * 0.98, 1.16, -0.62);
+      this.exterior.add(mirror);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.16), darkMaterial);
+      handle.position.set(side * 0.85, 0.96, 0.25);
+      this.exterior.add(handle);
     }
 
     this.group.add(this.exterior);
 
-    // 前灯光束：两盏聚光灯合成一束，再加两片淡淡的可见光锥
+    // 前灯光束：聚光灯 + 两片淡淡的可见光锥
     this.headlight = new THREE.SpotLight(0xfff0cf, 0, 58, 0.46, 0.75, 1.35);
-    this.headlight.position.set(0, 0.86, -1.75);
+    this.headlight.position.set(0, 0.88, -1.95);
     const target = new THREE.Object3D();
-    target.position.set(0, 0.15, -16);
+    target.position.set(0, 0.15, -18);
     this.group.add(this.headlight, target);
     this.headlight.target = target;
 
@@ -136,11 +200,11 @@ export class Tram {
       side: THREE.DoubleSide,
     });
     const coneGeometry = new THREE.ConeGeometry(2.4, 9, 18, 1, true);
-    for (const lx of [-0.44, 0.44]) {
+    for (const lx of [-0.55, 0.55]) {
       const cone = new THREE.Mesh(coneGeometry, this.coneMaterial);
       // 锥尖朝车头，锥底朝前方
       cone.rotation.x = Math.PI / 2;
-      cone.position.set(lx, 0.75, -6.3);
+      cone.position.set(lx, 0.76, -6.45);
       cone.visible = false;
       this.exterior.add(cone);
       this.cones.push(cone);
@@ -153,7 +217,6 @@ export class Tram {
     this.z = z;
     this.yaw = yaw;
     this.speed = 0;
-    this.lookYaw = 0;
     this.lookPitch = 0;
     this.group.position.set(x, 0, z);
     this.group.rotation.y = yaw;
