@@ -1,6 +1,6 @@
 /** 可去的观测地点。机票价格与坐标都放在这里，界面和场景共用。 */
 
-export type LocationId = 'lijiang' | 'greenland' | 'desert';
+export type LocationId = 'lijiang' | 'greenland' | 'desert' | 'cherrysprings';
 
 export interface LocationInfo {
   id: LocationId;
@@ -69,6 +69,20 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
     sqm: 22.0,
     description:
       '塔克拉玛干沙漠南缘的戈壁营地。终年干燥少云，方圆百公里没有城市灯光，肉眼就能看到 7 等星；白天风沙大，夜里冷得很快。',
+  },
+  cherrysprings: {
+    id: 'cherrysprings',
+    name: '樱桃泉',
+    region: '美国 · 宾夕法尼亚',
+    latitude: 41.663,
+    longitude: -77.823,
+    altitudeM: 720,
+    travelCost: 26_000,
+    aurora: false,
+    bortle: 2,
+    sqm: 21.9,
+    description:
+      '美国宾夕法尼亚州北部的暗夜公园：开阔的草甸被铁杉与阔叶林环绕，地平线上是低缓的阿巴拉契亚山脊。',
   },
 };
 

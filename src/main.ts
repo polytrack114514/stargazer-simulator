@@ -35,7 +35,9 @@ import {
 } from './game/touchSettings';
 import { SatelliteField } from './sky/satellites';
 import { Soundscape } from './audio/soundscape';
-import { Player, EYE_HEIGHT } from './game/player';
+import { Player, EYE_HEIGHT, FIELD_RADIUS, type Obstacle } from './game/player';
+import { Tram } from './game/tram';
+import { TRAM_SPEC } from './game/vehicles';
 import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig, type World } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
 import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from './game/locations';
@@ -150,6 +152,14 @@ const binocularEl = must<HTMLDivElement>('binocular');
 const binocularTitleEl = must<HTMLSpanElement>('binocular-title');
 const binocularCoordEl = must<HTMLSpanElement>('binocular-coord');
 const binocularGuideEl = must<HTMLSpanElement>('binocular-guide');
+const tramEl = must<HTMLDivElement>('tram');
+const tramSpeedEl = must<HTMLSpanElement>('tram-speed');
+const tramOdoEl = must<HTMLSpanElement>('tram-odo');
+const tramRangeEl = must<HTMLSpanElement>('tram-range');
+const tramClockEl = must<HTMLSpanElement>('tram-clock');
+const tramGearEl = must<HTMLSpanElement>('tram-gear');
+const tramBatteryFill = must<HTMLDivElement>('tram-battery-fill');
+const tramLightEl = must<HTMLSpanElement>('tram-light');
 
 /** 触屏设备：用虚拟摇杆和屏幕按钮代替键鼠 */
 const isTouchDevice =
@@ -211,11 +221,17 @@ const worlds: Record<LocationId, World> = {
   lijiang: buildWorld('lijiang'),
   greenland: buildWorld('greenland'),
   desert: buildWorld('desert'),
+  cherrysprings: buildWorld('cherrysprings'),
 };
 let currentLocation: LocationId = session.location;
 let world: World = worlds[currentLocation];
 
-scene.add(worlds.lijiang.group, worlds.greenland.group, worlds.desert.group);
+scene.add(
+  worlds.lijiang.group,
+  worlds.greenland.group,
+  worlds.desert.group,
+  worlds.cherrysprings.group,
+);
 for (const id of Object.keys(worlds) as LocationId[]) worlds[id].group.visible = false;
 
 const room = buildRoom();
@@ -227,6 +243,25 @@ player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
 player.yaw = Math.PI;
 player.pitch = -0.08;
 player.setRectBounds(room.bounds);
+
+/** 买下的电车；停在当前观测点小屋旁 */
+const tram = new Tram();
+const TRAM_PARK = { x: 1, z: 12, yaw: -Math.PI / 2 };
+tram.place(TRAM_PARK.x, TRAM_PARK.z, TRAM_PARK.yaw);
+tram.group.visible = false;
+scene.add(tram.group);
+const tramObstacle: Obstacle = { x: tram.x, z: tram.z, radius: 1.55 };
+function tramOwned(): boolean {
+  return session.isOwned(TRAM_SPEC.id);
+}
+function parkTram(): void {
+  tram.place(TRAM_PARK.x, TRAM_PARK.z, TRAM_PARK.yaw);
+  tram.setInterior(false);
+  tram.setHeadlights(false);
+  tram.group.visible = tramOwned() && sceneMode === 'field';
+  tramObstacle.x = tram.x;
+  tramObstacle.z = tram.z;
+}
 
 /** 场地上的一台望远镜及其运行时状态 */
 interface Rig {
@@ -335,7 +370,7 @@ const state = {
   cameraId: 'stock',
 };
 
-let mode: 'walk' | 'scope' | 'camera' = 'walk';
+let mode: 'walk' | 'scope' | 'camera' | 'tram' = 'walk';
 let sceneMode: 'room' | 'field' = 'room';
 let finderMode = false;
 /** 双筒镜模式：步行状态下举起 7×50 双筒镜巡天 */
@@ -1268,6 +1303,11 @@ const laptop = new Laptop(session, {
     if (!session.spend(price)) return false;
     session.own(id);
     refreshWallet();
+    if (id === TRAM_SPEC.id) {
+      parkTram();
+      toast(`买下 ${TRAM_SPEC.name}，已经停在观测点小屋旁；走过去按 E 上车`, true);
+      return true;
+    }
     const name = ACCESSORIES.find((item) => item.id === id)?.name ?? '配件';
     const hints: Record<string, string> = {
       barlow: '，进目镜后按 B 开关',
@@ -1481,7 +1521,8 @@ interface Interactable {
     | 'door'
     | 'board'
     | 'notebook'
-    | 'recorder';
+    | 'recorder'
+    | 'tram';
   x: number;
   z: number;
   label(): string;
@@ -1539,6 +1580,15 @@ function fieldInteractables(): Interactable[] {
     })),
     { kind: 'houseDoor', x: -5.9, z: 8.2, label: () => '回到装备间' },
   );
+
+  if (tramOwned()) {
+    list.push({
+      kind: 'tram',
+      x: tram.x,
+      z: tram.z,
+      label: () => `上车 · ${TRAM_SPEC.name}`,
+    });
+  }
   return list;
 }
 
@@ -1648,7 +1698,80 @@ function interact(): void {
     case 'houseDoor':
       enterRoom();
       break;
+    case 'tram':
+      enterTram();
+      break;
   }
+}
+
+/** 上车：切换到驾驶视角，仪表台显示速度 / 里程 / 续航 */
+function enterTram(): void {
+  if (!tramOwned() || sceneMode !== 'field' || mode === 'tram') return;
+  exitBinocular(true);
+  mode = 'tram';
+  nearby = null;
+  promptEl.hidden = true;
+  crosshair.hidden = true;
+  tramEl.hidden = false;
+  tram.setInterior(true);
+  tram.lookYaw = 0;
+  tram.lookPitch = 0;
+  keys.clear();
+  updateTramHud();
+  syncTouchUi();
+  toast(
+    isTouchDevice
+      ? '上车：左下摇杆控制油门和方向，点右下「下车」离开'
+      : '上车：W / S 加速刹车 · A / D 转向 · 拖动鼠标环视 · E 下车',
+  );
+}
+
+/** 下车：把玩家放到驾驶座一侧的车门外 */
+function exitTram(silent = false): void {
+  if (mode !== 'tram') return;
+  mode = 'walk';
+  tram.setInterior(false);
+  tram.setHeadlights(false);
+  tram.lookYaw = 0;
+  tram.lookPitch = 0;
+  const exit = tram.exitPoint();
+  const distance = Math.hypot(exit.x, exit.z);
+  const limit = FIELD_RADIUS - 1;
+  if (distance > limit) {
+    exit.x *= limit / distance;
+    exit.z *= limit / distance;
+  }
+  player.position.set(exit.x, 0, exit.z);
+  player.yaw = tram.yaw;
+  player.pitch = 0;
+  player.setCircleBounds(FIELD_RADIUS);
+  tramObstacle.x = tram.x;
+  tramObstacle.z = tram.z;
+  tramEl.hidden = true;
+  crosshair.hidden = false;
+  syncTouchUi();
+  if (!silent) toast('下车，电车停在旁边');
+}
+
+let tramHudTimer = 0;
+
+/** 刷新电车仪表台（图 3 / 4 的布局：速度 KPH、里程、续航、电量、车灯、时间） */
+function updateTramHud(dt = 0): void {
+  tramHudTimer -= dt;
+  if (dt > 0 && tramHudTimer > 0) return;
+  tramHudTimer = 0.08;
+
+  tramSpeedEl.textContent = String(Math.round(Math.abs(tram.speed) * 3.6));
+  tramOdoEl.textContent = String(Math.floor(tram.odometerKm)).padStart(5, '0');
+  tramRangeEl.textContent = String(Math.round(tram.rangeKm));
+  const battery = clamp(tram.rangeKm / TRAM_SPEC.rangeKm, 0, 1);
+  tramBatteryFill.style.width = `${(battery * 100).toFixed(0)}%`;
+  const hours = String(state.time.getHours()).padStart(2, '0');
+  const minutes = String(state.time.getMinutes()).padStart(2, '0');
+  tramClockEl.textContent = `${hours}:${minutes}`;
+  tramGearEl.textContent =
+    tram.speed < -0.3 ? 'R' : Math.abs(tram.speed) < 0.2 ? 'P' : 'D';
+  tramLightEl.classList.toggle('off', daylight >= 0.65);
 }
 
 /** 在玩家面前找一块空地立三脚架 */
@@ -1657,7 +1780,7 @@ function findPlacement(): { x: number; z: number; rotation: number } | null {
   for (const distance of [1.7, 2.2, 2.7]) {
     const x = player.position.x + forward.x * distance;
     const z = player.position.z + forward.z * distance;
-    if (Math.hypot(x, z) > 15.5) continue;
+    if (Math.hypot(x, z) > FIELD_RADIUS - 2) continue;
     if (x > -12.0 && x < -5.0 && z > 5.4 && z < 11.0) continue; // 小屋
     if (Math.hypot(x - 3.1, z - 2.2) < 1.5) continue; // 星图桌
     if (Math.hypot(x - 6.4, z + 3.4) < 1.2) continue; // 相机
@@ -1726,7 +1849,7 @@ function placeCaseInFront(): void {
   const x = player.position.x + forward.x * 1.15;
   const z = player.position.z + forward.z * 1.15;
   const radius = Math.hypot(x, z);
-  const scale = radius > 16.5 ? 16.5 / radius : 1;
+  const scale = radius > FIELD_RADIUS - 0.5 ? (FIELD_RADIUS - 0.5) / radius : 1;
   fieldCase.x = x * scale;
   fieldCase.z = z * scale;
   fieldCase.rotation = player.yaw;
@@ -1784,6 +1907,12 @@ function leaveRoom(): void {
     sceneMode = 'field';
     room.group.visible = false;
     world.group.visible = true;
+    if (tramOwned()) {
+      tram.group.visible = true;
+      tram.setInterior(false);
+      tramObstacle.x = tram.x;
+      tramObstacle.z = tram.z;
+    }
     if (sky) sky.group.visible = true;
     if (moon) moon.group.visible = true;
     if (sunView) sunView.group.visible = true;
@@ -1795,7 +1924,7 @@ function leaveRoom(): void {
     player.position.set(-5.3, 0, 8.2);
     player.yaw = -Math.PI / 2;
     player.pitch = 0.12;
-    player.setCircleBounds(17);
+    player.setCircleBounds(FIELD_RADIUS);
     fadeEl.classList.remove('on');
     sound.setIndoor(false);
     const eventHint = skyEvents.length > 0 ? `；今晚天象：${skyEvents[0].title}` : '';
@@ -1814,8 +1943,10 @@ function enterRoom(): void {
 
 /** 立即切到室内状态（不含淡入淡出），旅行到达时复用 */
 function enterRoomNow(): void {
+  if (mode === 'tram') exitTram(true);
   exitBinocular(true);
   sceneMode = 'room';
+  tram.group.visible = false;
   room.group.visible = true;
   world.group.visible = false;
   if (sky) sky.group.visible = false;
@@ -1880,6 +2011,7 @@ function restoreRigsAfterTravel(snapshots: RigSnapshot[]): void {
 
 /** 旅行前收起相机与铝箱；望远镜不装箱，稍后在目的地按原坐标重新立起来 */
 function packEquipmentForTravel(): void {
+  if (mode === 'tram') exitTram(true);
   exitBinocular(true);
   for (const rig of [...rigs]) {
     world.removeTelescope(rig.id);
@@ -1909,6 +2041,7 @@ function switchWorld(id: LocationId): void {
   state.longitude = info.longitude;
   world = worlds[id];
   world.group.visible = sceneMode === 'field';
+  parkTram();
   auroraBoostUntil = 0;
   ambientTimer = 40 + Math.random() * 50;
   aurora?.setEnabled(info.aurora);
@@ -3064,6 +3197,11 @@ function applyLook(dx: number, dy: number, touch = false): void {
     // 手指一次只能拖过半个屏幕，给一个较大的倍率，不然小视场里根本转不动
     const gain = (touch ? 12 : 1) * touchGain;
     activeRig?.mount.slew(-dx * perPixel * gain, -dy * perPixel * gain);
+  } else if (mode === 'tram') {
+    // 驾驶时环视：视角相对车头偏转，松开后可以手动转回前方
+    const gain = (touch ? 1.6 : 1) * touchGain;
+    tram.lookYaw = clamp(tram.lookYaw - dx * 0.0022 * gain, -1.6, 1.6);
+    tram.lookPitch = clamp(tram.lookPitch - dy * 0.0022 * gain, -0.5, 0.45);
   } else {
     if (photo.state === 'exposing') return;
     if (!activeCameraUnit) return;
@@ -3186,8 +3324,10 @@ const endLook = (event: PointerEvent): void => {
     const points = [...touchPoints.values()];
     if (points.every((p) => Math.hypot(p.x - p.startX, p.y - p.startY) < 12)) toggleLaptop();
   }
-  // 单指轻点：等同于「互动 / 退出目镜」
-  if (count === 1 && !multiGesture && quick && still && event.type === 'pointerup') primaryAction();
+  // 单指轻点：等同于「互动 / 退出目镜」；驾驶时不响应轻点，避免误下车
+  if (count === 1 && !multiGesture && quick && still && event.type === 'pointerup' && mode !== 'tram') {
+    primaryAction();
+  }
 
   touchPoints.delete(event.pointerId);
   if (event.pointerId === lookPointer) lookPointer = null;
@@ -3208,6 +3348,7 @@ function primaryAction(): void {
   if (binocularOn) exitBinocular();
   else if (mode === 'scope') exitScope();
   else if (mode === 'camera') exitCamera();
+  else if (mode === 'tram') exitTram();
   else interact();
 }
 
@@ -3397,7 +3538,7 @@ let lastTouchUiKey = '';
 function syncTouchUi(): void {
   if (!isTouchDevice) return;
   document.body.dataset.mode = binocularOn ? 'binocular' : mode;
-  if (mode !== 'walk' || binocularOn) setJoystick(0, 0);
+  if ((mode !== 'walk' && mode !== 'tram') || binocularOn) setJoystick(0, 0);
 
   const interactLabel = binocularOn
     ? '放下双筒'
@@ -3405,7 +3546,9 @@ function syncTouchUi(): void {
       ? '互动'
       : mode === 'scope'
         ? '退出目镜'
-        : '退出相机';
+        : mode === 'tram'
+          ? '下车'
+          : '退出相机';
   if (touchInteractButton.textContent !== interactLabel) {
     touchInteractButton.textContent = interactLabel;
   }
@@ -3914,7 +4057,11 @@ function animate(): void {
             keys.has('ShiftRight') ||
             Math.hypot(touchMove.x, touchMove.y) > 0.85),
       },
-      sceneMode === 'room' ? room.obstacles : world.obstacles,
+      sceneMode === 'room'
+        ? room.obstacles
+        : tramOwned()
+          ? [...world.obstacles, tramObstacle]
+          : world.obstacles,
       sceneMode === 'room' ? [] : world.boxes,
     );
     player.applyTo(camera);
@@ -3989,6 +4136,34 @@ function animate(): void {
     camera.rotation.x += Math.sin(elapsed * 0.9 + 1.1) * windSway * 0.6;
     updateScopeHud(dt);
     nearby = null;
+  } else if (mode === 'tram') {
+    // 驾驶模式：W/S 油门刹车，A/D 转向；触屏用摇杆
+    const locked = isLocked();
+    let throttle =
+      (locked && (keys.has('KeyW') || keys.has('ArrowUp')) ? 1 : 0) -
+      (locked && (keys.has('KeyS') || keys.has('ArrowDown')) ? 1 : 0);
+    let steer =
+      (locked && (keys.has('KeyA') || keys.has('ArrowLeft')) ? 1 : 0) -
+      (locked && (keys.has('KeyD') || keys.has('ArrowRight')) ? 1 : 0);
+    if (isTouchDevice && locked) {
+      if (Math.abs(touchMove.y) > 0.12) throttle = clamp(-touchMove.y, -1, 1);
+      if (Math.abs(touchMove.x) > 0.12) steer = clamp(-touchMove.x, -1, 1);
+    }
+    tram.update(dt, throttle, steer, FIELD_RADIUS, world.obstacles, world.boxes);
+    tram.setHeadlights(daylight < 0.65);
+    tramObstacle.x = tram.x;
+    tramObstacle.z = tram.z;
+    world.headlamp.intensity = 0;
+    const seat = tram.cameraPoint();
+    camera.position.set(seat.x, 1.28, seat.z);
+    camera.rotation.set(tram.lookPitch, tram.yaw + tram.lookYaw, 0, 'YXZ');
+    if (Math.abs(camera.fov - 68) > 1e-4) {
+      camera.fov = 68;
+      camera.updateProjectionMatrix();
+    }
+    updateTramHud(dt);
+    nearby = null;
+    promptEl.hidden = true;
   } else {
     // 相机模式
     world.headlamp.intensity = 0;

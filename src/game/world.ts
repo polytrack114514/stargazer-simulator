@@ -42,7 +42,7 @@ export interface CameraRigView {
   rotation: number;
 }
 
-export type WorldTheme = 'lijiang' | 'greenland' | 'desert';
+export type WorldTheme = 'lijiang' | 'greenland' | 'desert' | 'cherrysprings';
 
 export interface World {
   group: THREE.Group;
@@ -460,7 +460,7 @@ function makeGrassTexture(): THREE.CanvasTexture {
 }
 
 /** 撒在场地上的草，用实例化，一次 draw call。 */
-function buildGrass(count = 1400): THREE.InstancedMesh {
+function buildGrass(count = 9000): THREE.InstancedMesh {
   const geometry = new THREE.PlaneGeometry(0.26, 0.2);
   geometry.translate(0, 0.1, 0);
   const material = new THREE.MeshStandardMaterial({
@@ -490,7 +490,7 @@ function buildGrass(count = 1400): THREE.InstancedMesh {
   while (placed < count && guard < count * 6) {
     guard += 1;
     const angle = random() * Math.PI * 2;
-    const radius = 2.4 + Math.sqrt(random()) * 32;
+    const radius = 2.4 + Math.sqrt(random()) * 100;
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
     // 避开房子
@@ -510,10 +510,9 @@ function buildGrass(count = 1400): THREE.InstancedMesh {
 }
 
 /** 地平线附近的针叶树剪影，让远山不只是空山。 */
-function buildTreeLine(): THREE.InstancedMesh {
+function buildTreeLine(count = 160, radiusBase = 168, radiusSpread = 48): THREE.InstancedMesh {
   const geometry = new THREE.ConeGeometry(1, 5, 6);
   const material = new THREE.MeshBasicMaterial({ color: 0x060a10 });
-  const count = 70;
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.frustumCulled = false;
 
@@ -530,11 +529,16 @@ function buildTreeLine(): THREE.InstancedMesh {
 
   for (let i = 0; i < count; i += 1) {
     const angle = random() * Math.PI * 2;
-    const radius = 44 + random() * 14;
-    position.set(Math.cos(angle) * radius, 2.2 + random() * 0.6, Math.sin(angle) * radius);
+    const radius = radiusBase + random() * radiusSpread;
+    const size = 1.1 + random() * 1.5;
+    const heightScale = size * (1.1 + random() * 0.9);
+    position.set(
+      Math.cos(angle) * radius,
+      heightScale * 2.45,
+      Math.sin(angle) * radius,
+    );
     quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), random() * Math.PI * 2);
-    const size = 0.7 + random() * 0.9;
-    scale.set(size, size * (1.1 + random() * 0.9), size);
+    scale.set(size, heightScale, size);
     matrix.compose(position, quaternion, scale);
     mesh.setMatrixAt(i, matrix);
   }
@@ -588,16 +592,21 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   const group = new THREE.Group();
   const greenland = theme === 'greenland';
   const desert = theme === 'desert';
+  const meadow = theme === 'cherrysprings';
 
   const groundTexture = desert
     ? makeDesertTexture()
     : greenland
       ? makeTundraTexture()
       : makeGroundTexture();
+  groundTexture.wrapS = THREE.RepeatWrapping;
+  groundTexture.wrapT = THREE.RepeatWrapping;
+  const groundRepeat = desert || greenland ? 200 : 240;
+  groundTexture.repeat.set(groundRepeat, groundRepeat);
   const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(60, 128),
+    new THREE.CircleGeometry(300, 128),
     new THREE.MeshStandardMaterial({
-      color: desert ? 0xd9c29e : greenland ? 0xc3c8c5 : 0xbfc4b0,
+      color: desert ? 0xd9c29e : greenland ? 0xc3c8c5 : meadow ? 0x9fb08c : 0xbfc4b0,
       map: groundTexture,
       bumpMap: groundTexture,
       bumpScale: 0.05,
@@ -607,27 +616,22 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   ground.rotation.x = -Math.PI / 2;
   group.add(ground);
 
-  // 两层山脊，远的更暗，形成剪影层次；格陵兰的山脊更高、偏冷色，荒漠是暖褐色低山
+  // 两层山脊，远的更暗，形成剪影层次；观测范围扩大后山脊也推到远处
   const farRidge = desert
-    ? buildRidge(54, 3.4, 0x2c2419)
+    ? buildRidge(260, 15, 0x2c2419)
     : greenland
-      ? buildRidge(54, 7.2, 0x1b2733)
-      : buildRidge(54, 4.6, 0x070b13);
+      ? buildRidge(260, 32, 0x1b2733)
+      : meadow
+        ? buildRidge(260, 9, 0x0b1420)
+        : buildRidge(260, 20, 0x070b13);
   const nearRidge = desert
-    ? buildRidge(40, 1.6, 0x3c3021)
+    ? buildRidge(190, 7, 0x3c3021)
     : greenland
-      ? buildRidge(40, 3.4, 0x273543)
-      : buildRidge(40, 2.2, 0x0a1018);
+      ? buildRidge(190, 15, 0x273543)
+      : meadow
+        ? buildRidge(190, 4, 0x101a22)
+        : buildRidge(190, 9, 0x0a1018);
   group.add(farRidge, nearRidge);
-
-  // 边界暗示：一圈很淡的踩踏痕迹，而不是一块色块
-  const boundary = new THREE.Mesh(
-    new THREE.RingGeometry(16.85, 17.1, 96),
-    new THREE.MeshBasicMaterial({ color: desert ? 0x7a6646 : 0x3a4038, transparent: true, opacity: 0.22 }),
-  );
-  boundary.rotation.x = -Math.PI / 2;
-  boundary.position.y = 0.006;
-  group.add(boundary);
 
   if (greenland) {
     // 北极苔原：没有草和树，只有残雪与砾石
@@ -636,9 +640,25 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
     // 荒漠：沙丘、砾石，没有草也没有树
     group.add(buildDunes(), buildBoulders(90, 0x8a7258));
   } else {
-    group.add(buildGrass());
+    group.add(buildGrass(meadow ? 11000 : 9000));
+    if (meadow) {
+      // 缓坡草丘：让开阔草甸的轮廓像乡间牧场
+      const hillMaterial = new THREE.MeshStandardMaterial({ color: 0x26361f, roughness: 1 });
+      const hill = new THREE.Mesh(
+        new THREE.SphereGeometry(65, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2),
+        hillMaterial,
+      );
+      hill.position.set(152, -1.5, -40);
+      hill.scale.y = 0.12;
+      group.add(hill);
+    }
   }
-  const treeLine = greenland || desert ? null : buildTreeLine();
+  const treeLine =
+    greenland || desert
+      ? null
+      : meadow
+        ? buildTreeLine(240, 92, 46)
+        : buildTreeLine(190, 96, 42);
   if (treeLine) group.add(treeLine);
 
   const obstacles: Obstacle[] = [];

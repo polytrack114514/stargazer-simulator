@@ -200,51 +200,6 @@ function makeDayDomeTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-/** 地平线上方的暖色辉光，带几个远处的城市光穹。 */
-function makeHorizonGlowTexture(): THREE.CanvasTexture {
-  const width = 512;
-  const height = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  if (!ctx) return texture;
-
-  const image = ctx.createImageData(width, height);
-  const data = image.data;
-  const domes: Array<[number, number, number]> = [
-    [0.14, 0.055, 1],
-    [0.47, 0.045, 0.65],
-    [0.79, 0.075, 0.85],
-  ];
-
-  for (let y = 0; y < height; y += 1) {
-    const heightFraction = 1 - (y + 0.5) / height;
-    const falloff = Math.pow(heightFraction, 3.4);
-    for (let x = 0; x < width; x += 1) {
-      const u = x / width;
-      let base = 0.18;
-      for (const [center, spread, strength] of domes) {
-        const delta = Math.min(Math.abs(u - center), 1 - Math.abs(u - center));
-        base += strength * 0.8 * Math.exp(-(delta * delta) / (2 * spread * spread));
-      }
-      const alpha = Math.min(1, falloff * base);
-      // 大部分方向是暖色光污染，少数方向偏气辉的青绿
-      const hue = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(u * Math.PI * 2 + 1.1));
-      const index = (y * width + x) * 4;
-      data[index] = 255 * hue + 110 * (1 - hue);
-      data[index + 1] = 176 * hue + 205 * (1 - hue);
-      data[index + 2] = 122 * hue + 150 * (1 - hue);
-      data[index + 3] = alpha * 255;
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-  return texture;
-}
-
 /** 银道坐标里的亮星云团（银经 l、银纬 b、角宽、强度）：人马座、盾牌、天鹰、天鹅等 */
 const STAR_CLOUDS: ReadonlyArray<{ l: number; b: number; spread: number; strength: number }> = [
   { l: 0, b: 0, spread: 0.17, strength: 1.45 },
@@ -823,7 +778,6 @@ export class SkyRenderer {
 
   private readonly domeMaterial: THREE.MeshBasicMaterial;
   private readonly dayMaterial: THREE.MeshBasicMaterial;
-  private readonly glowMaterial: THREE.MeshBasicMaterial;
 
   /** 月光把夜空整体提亮，0 为无月，1 为满月高悬 */
   private moonlight = 0;
@@ -948,24 +902,6 @@ export class SkyRenderer {
     dayDome.renderOrder = -99;
     dayDome.frustumCulled = false;
     this.group.add(dayDome);
-
-    // 地平辉光
-    this.glowMaterial = new THREE.MeshBasicMaterial({
-      map: makeHorizonGlowTexture(),
-      side: THREE.BackSide,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const glow = new THREE.Mesh(
-      new THREE.CylinderGeometry(SKY_RADIUS - 3, SKY_RADIUS - 3, 46, 96, 1, true),
-      this.glowMaterial,
-    );
-    glow.position.y = 21;
-    glow.renderOrder = -90;
-    glow.frustumCulled = false;
-    this.group.add(glow);
 
     // 银河：弥散底光 + 星点云
     this.milkyWayGlow = new THREE.Mesh(
@@ -1261,9 +1197,6 @@ export class SkyRenderer {
   }
 
   private syncGlow(): void {
-    this.glowMaterial.opacity =
-      (0.55 + this.moonlight * 0.3 + this.lightPollution * 0.65 + this.mist * 0.22) *
-      (1 - this.daylight * 0.85);
     const lift = 1 + this.moonlight * 2.1 + this.lightPollution * 0.75 + this.mist * 0.45;
     this.domeMaterial.color.setRGB(lift * 0.92, lift * 0.96, lift);
   }

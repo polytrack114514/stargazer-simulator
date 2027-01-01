@@ -1,5 +1,6 @@
 import { TELESCOPES, typeLabel, type TelescopeSpec } from '../game/telescopes';
 import { CAMERAS, type CameraSpec } from '../game/cameras';
+import { VEHICLES } from '../game/vehicles';
 import { BOUNTIES, bountyForEntry } from '../game/bounties';
 import { CODEX_MILESTONES, commissionsForDate } from '../game/commissions';
 import type { SkyEvent } from '../game/events';
@@ -935,6 +936,66 @@ export class Laptop {
     this.content.append(grid);
     this.renderCameras();
     this.renderAccessories();
+    this.renderVehicles();
+  }
+
+  /** 载具：目前只有一台价格不菲的纯电观星车 */
+  private renderVehicles(): void {
+    this.content.append(
+      el('h3', 'laptop-title', '载具'),
+      el(
+        'p',
+        'laptop-note',
+        '买下的电车会停在观测点小屋旁，走近按 E 上车。驾驶舱仪表台显示速度、里程与续航，夜里自动亮起前灯。',
+      ),
+    );
+
+    const grid = el('div', 'shop-grid');
+    for (const spec of VEHICLES) {
+      const owned = this.session.isOwned(spec.id);
+      const card = el('article', `scope-card${owned ? ' equipped' : ''}`);
+
+      const head = el('div', 'scope-head');
+      head.append(el('strong', 'scope-name', spec.name), el('span', 'scope-type', '纯电载具'));
+
+      const specs = el('div', 'scope-specs');
+      const rows: Array<[string, string]> = [
+        ['续航', `${spec.rangeKm} km`],
+        ['电池', `${spec.batteryKwh} kWh`],
+        ['极速', `${spec.maxSpeedKph} km/h`],
+        ['座位', `${spec.seats} 座`],
+      ];
+      for (const [key, value] of rows) {
+        const row = el('div', 'scope-row');
+        row.append(el('span', undefined, key), el('span', undefined, value));
+        specs.append(row);
+      }
+
+      const desc = el('p', 'scope-desc', spec.description);
+      const action = el('button', 'scope-action');
+      action.type = 'button';
+
+      if (owned) {
+        action.textContent = '已停在观测点小屋旁';
+        action.disabled = true;
+        action.classList.add('done');
+      } else {
+        const affordable = this.session.money >= spec.price;
+        action.textContent = affordable
+          ? `购买 ${money(spec.price)}`
+          : `${money(spec.price)} · 余额不足`;
+        action.disabled = !affordable;
+        action.classList.toggle('buy', affordable);
+        action.addEventListener('click', () => {
+          if (this.handlers.onBuyAccessory(spec.id, spec.price)) this.render();
+        });
+      }
+
+      card.append(head, specs, desc, action);
+      grid.append(card);
+    }
+
+    this.content.append(grid);
   }
 
   private renderCameras(): void {
