@@ -27,11 +27,16 @@ export interface CasePlacement {
   rotation: number;
 }
 
-/** 相机三脚架的摆放点，买的相机按顺序各占一个 */
+/** 相机三脚架的摆放点，买的相机按顺序各占一个，互不重叠 */
 const CAMERA_SPOTS: ReadonlyArray<{ x: number; z: number; rotation: number }> = [
   { x: 6.4, z: -3.4, rotation: 0.6 },
   { x: -2.0, z: 5.4, rotation: -0.75 },
   { x: -4.8, z: -5.6, rotation: 2.3 },
+  { x: 8.6, z: 2.4, rotation: -0.4 },
+  { x: 4.8, z: 8.2, rotation: 1.9 },
+  { x: -8.8, z: -4.6, rotation: 2.0 },
+  { x: -7.4, z: 1.4, rotation: 1.2 },
+  { x: 2.2, z: -7.2, rotation: -1.1 },
 ];
 
 export interface CameraRigView {
@@ -1029,10 +1034,10 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   const usedCameraSpots = new Set<number>();
 
   const addCameraRig = (id: string): CameraRigView => {
-    let index = 0;
-    while (usedCameraSpots.has(index)) index += 1;
+    let index = CAMERA_SPOTS.findIndex((_, i) => !usedCameraSpots.has(i));
+    if (index < 0) index = 0;
     usedCameraSpots.add(index);
-    const spot = CAMERA_SPOTS[index % CAMERA_SPOTS.length];
+    const spot = CAMERA_SPOTS[index];
     const rigGroup = cameraRigGroup(spot);
     group.add(rigGroup);
 
