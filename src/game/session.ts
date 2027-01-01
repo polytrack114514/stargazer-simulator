@@ -216,14 +216,8 @@ interface SavedState {
   achievements?: string[];
   /** 已经领过奖励的观测计划日期（YYYY-MM-DD） */
   plans?: string[];
-  /** 已经发现的彩蛋 id */
-  eggs?: string[];
-  /** 见过观测站猫的日期（YYYY-MM-DD） */
-  catNights?: string[];
   /** 守到日出的次数 */
   nightWatches?: number;
-  /** 是否已集齐全部彩蛋并获得称号 */
-  eggBadge?: boolean;
   /** 最近一次保存的时间戳（毫秒），用于存档槽位列表 */
   updatedAt?: number;
 }
@@ -260,14 +254,8 @@ export class Session {
   readonly claimedAchievements = new Set<string>();
   /** 已经领过奖励的观测计划日期 */
   readonly claimedPlans = new Set<string>();
-  /** 已经发现的彩蛋 id */
-  readonly eggs = new Set<string>();
-  /** 见过观测站猫的日期 */
-  readonly catNights = new Set<string>();
   /** 守到日出的次数 */
   nightWatches = 0;
-  /** 是否已集齐全部彩蛋并获得「星空收藏家」称号 */
-  eggBadge = false;
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
   /** 累计观测记录条数，日志被裁剪后仍然保留 */
@@ -323,12 +311,9 @@ export class Session {
     for (const id of ids(parsed.codexRewards)) this.claimedCodex.add(id);
     for (const id of ids(parsed.achievements)) this.claimedAchievements.add(id);
     for (const id of ids(parsed.plans)) this.claimedPlans.add(id);
-    for (const id of ids(parsed.eggs)) this.eggs.add(id);
-    for (const date of ids(parsed.catNights)) this.catNights.add(date);
     if (typeof parsed.nightWatches === 'number' && Number.isFinite(parsed.nightWatches)) {
       this.nightWatches = Math.max(0, Math.floor(parsed.nightWatches));
     }
-    this.eggBadge = parsed.eggBadge === true;
     if (Array.isArray(parsed.discovered)) {
       for (const id of ids(parsed.discovered)) this.discovered.add(id);
     } else {
@@ -379,10 +364,7 @@ export class Session {
       codexRewards: [...this.claimedCodex],
       achievements: [...this.claimedAchievements],
       plans: [...this.claimedPlans],
-      eggs: [...this.eggs],
-      catNights: [...this.catNights],
       nightWatches: this.nightWatches,
-      eggBadge: this.eggBadge,
       updatedAt: Date.now(),
     };
     try {
@@ -440,40 +422,11 @@ export class Session {
     return this.assembled.has(id);
   }
 
-  /** 记录一个彩蛋；返回是否是第一次发现 */
-  discoverEgg(id: string): boolean {
-    if (this.eggs.has(id)) return false;
-    this.eggs.add(id);
-    this.save();
-    return true;
-  }
-
-  hasEgg(id: string): boolean {
-    return this.eggs.has(id);
-  }
-
-  /** 记录某天见到了观测站的猫，返回累计见过的不同夜晚数 */
-  recordCatNight(dateKey: string): number {
-    if (!this.catNights.has(dateKey)) {
-      this.catNights.add(dateKey);
-      this.save();
-    }
-    return this.catNights.size;
-  }
-
   /** 记录一次守到日出 */
   recordNightWatch(): number {
     this.nightWatches += 1;
     this.save();
     return this.nightWatches;
-  }
-
-  /** 集齐全部彩蛋后授予称号；返回是否首次获得 */
-  unlockEggBadge(): boolean {
-    if (this.eggBadge) return false;
-    this.eggBadge = true;
-    this.save();
-    return true;
   }
 
   getDeployment(id: string): Deployment | undefined {

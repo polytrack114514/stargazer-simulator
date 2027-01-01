@@ -7,7 +7,6 @@ import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from '../game/loca
 import { formatPlanTime, type NightPlan } from '../game/planning';
 import { formatPassDuration, type IssPass } from '../game/issPasses';
 import { ACHIEVEMENTS, type AchievementStats } from '../game/achievements';
-import { EASTER_EGGS } from '../game/easterEggs';
 import { formatCountdown, upcomingEvents } from '../game/countdown';
 import { blackMarbleTileUrl, type BlackMarbleSample } from '../game/blackMarble';
 import { TARGETS, kindLabel, type SkyTarget, type TargetKind } from '../game/targets';
@@ -48,7 +47,6 @@ export type LaptopApp =
   | 'review'
   | 'album'
   | 'stats'
-  | 'easter'
   | 'saves';
 
 export interface PublishResult {
@@ -216,7 +214,6 @@ export class Laptop {
       ['locations', '地点'],
       ['commissions', '委托'],
       ['codex', '图鉴'],
-      ['easter', '彩蛋'],
       ['saves', '存档'],
     ];
     for (const [id, label] of apps) {
@@ -270,7 +267,6 @@ export class Laptop {
     else if (this.app === 'community') this.renderCommunity();
     else if (this.app === 'locations') this.renderLocations();
     else if (this.app === 'commissions') this.renderCommissions();
-    else if (this.app === 'easter') this.renderEaster();
     else if (this.app === 'saves') this.renderSaves();
     else if (this.app === 'stats') this.renderStats();
     else this.renderCodex();
@@ -725,40 +721,6 @@ export class Laptop {
     section('观测地点', stats.sites);
     section('照片评级', stats.grades);
     this.content.append(rows);
-  }
-
-  /** 彩蛋：已发现显示名称与说明，未发现只给线索 */
-  private renderEaster(): void {
-    const discovered = EASTER_EGGS.filter((egg) => this.session.hasEgg(egg.id)).length;
-    this.content.append(
-      el('h3', 'laptop-title', '彩蛋'),
-      el(
-        'p',
-        'laptop-note',
-        `已发现 ${discovered} / ${EASTER_EGGS.length} 个彩蛋。没发现的只给一点线索，剩下的留给你自己探索；每个存档单独记录。`,
-      ),
-    );
-    if (this.session.eggBadge) {
-      this.content.append(
-        el(
-          'p',
-          'laptop-note',
-          '称号：星空收藏家 —— 已集齐全部彩蛋，天文社区页面会显示这枚纪念徽章。',
-        ),
-      );
-    }
-    const grid = el('div', 'shop-grid');
-    for (const egg of EASTER_EGGS) {
-      const found = this.session.hasEgg(egg.id);
-      const card = el('article', `scope-card${found ? ' equipped' : ''}`);
-      const head = el('div', 'scope-head');
-      head.append(el('strong', 'scope-name', found ? egg.name : '？？？'));
-      head.append(el('span', 'scope-type', found ? '已发现' : '未发现'));
-      card.append(head);
-      card.append(el('p', 'laptop-note', found ? egg.detail : egg.hint));
-      grid.append(card);
-    }
-    this.content.append(grid);
   }
 
   private renderSaves(): void {
@@ -1431,16 +1393,6 @@ export class Laptop {
         '把你的观测草图发到社区，其他爱好者会点赞并打赏。同一张草图只能发一次；拍到悬赏目标还能额外领一笔赏金。想省事可以直接一键上传全部草图。A / S 级星空照片当天第一张上传会入选「每日一图」，额外奖励 ¥300。',
       ),
     );
-    if (this.session.eggBadge) {
-      this.content.append(
-        el(
-          'p',
-          'laptop-note',
-          '个人徽章：星空收藏家 · 已集齐观测站的全部彩蛋。',
-        ),
-      );
-    }
-
     if (this.session.entries.length === 0) {
       this.renderBounties();
       this.content.append(

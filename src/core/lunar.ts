@@ -8,7 +8,7 @@ export interface LunarFeature {
   id: string;
   name: string;
   en: string;
-  kind: 'mare' | 'crater' | 'site';
+  kind: 'mare' | 'crater';
   lon: number;
   lat: number;
 }
@@ -38,12 +38,6 @@ export const LUNAR_FEATURES: readonly LunarFeature[] = [
   { id: 'archimedes', name: '阿基米德环形山', en: 'Archimedes', kind: 'crater', lon: -4.0, lat: 29.7 },
   { id: 'eratosthenes', name: '厄拉多塞环形山', en: 'Eratosthenes', kind: 'crater', lon: -11.3, lat: 14.5 },
   { id: 'gassendi', name: '伽桑狄环形山', en: 'Gassendi', kind: 'crater', lon: -39.9, lat: -17.5 },
-  // 真实月面着陆点（彩蛋）
-  { id: 'apollo11', name: '静海基地（阿波罗 11 号着陆点）', en: 'Tranquility Base', kind: 'site', lon: 23.47, lat: 0.67 },
-  { id: 'apollo15', name: '哈德利月溪（阿波罗 15 号着陆点）', en: 'Hadley Rille', kind: 'site', lon: 3.63, lat: 26.13 },
-  { id: 'apollo17', name: '陶拉斯-利特罗（阿波罗 17 号着陆点）', en: 'Taurus-Littrow', kind: 'site', lon: 30.77, lat: 20.19 },
-  { id: 'change3', name: '雨海虹湾（嫦娥三号着陆点）', en: 'Sinus Iridum', kind: 'site', lon: -19.51, lat: 44.12 },
-  { id: 'change5', name: '吕姆克山（嫦娥五号着陆点）', en: 'Mons Rümker', kind: 'site', lon: -51.84, lat: 43.06 },
 ];
 
 /** 月面经纬度之间的大圆角距，度 */

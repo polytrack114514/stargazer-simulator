@@ -120,46 +120,6 @@ function makeSteveTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-/** 中秋玉兔：一个很淡的剪影，贴在月面旁边 */
-function makeRabbitTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = 'rgba(226, 238, 255, 0.78)';
-    // 身体
-    ctx.beginPath();
-    ctx.ellipse(64, 82, 24, 18, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    // 头
-    ctx.beginPath();
-    ctx.arc(84, 58, 14, 0, Math.PI * 2);
-    ctx.fill();
-    // 两只长耳朵
-    for (const [dx, rot] of [
-      [-7, -0.22],
-      [5, 0.12],
-    ] as const) {
-      ctx.save();
-      ctx.translate(84 + dx, 44);
-      ctx.rotate(rot);
-      ctx.beginPath();
-      ctx.ellipse(0, -14, 5, 20, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    // 尾巴
-    ctx.beginPath();
-    ctx.arc(40, 78, 7, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
 function tangentBasis(center: THREE.Vector3): THREE.Matrix4 {
   const normal = center.clone().normalize();
   const up = new THREE.Vector3(0, 1, 0);
@@ -170,7 +130,7 @@ function tangentBasis(center: THREE.Vector3): THREE.Matrix4 {
   return new THREE.Matrix4().makeBasis(right, upTangent, normal);
 }
 
-/** 稀有天象：日落绿色闪光、月虹、极光 STEVE 与中秋玉兔 */
+/** 稀有天象：日落绿色闪光、月虹与极光 STEVE */
 export class RareSky {
   readonly group = new THREE.Group();
 
@@ -185,13 +145,6 @@ export class RareSky {
   private readonly steveMaterial: THREE.MeshBasicMaterial;
   private readonly steveMesh: THREE.Mesh;
   private steveTimer = 0;
-
-  private readonly rabbitMaterial: THREE.SpriteMaterial;
-  private readonly rabbitSprite: THREE.Sprite;
-
-  /** 七夕鹊桥：牛郎星与织女星之间的一串淡蓝光点 */
-  private readonly qixiMaterial: THREE.SpriteMaterial;
-  private readonly qixiSprites: THREE.Sprite[] = [];
 
   constructor() {
     this.flashMaterial = new THREE.SpriteMaterial({
@@ -229,57 +182,6 @@ export class RareSky {
     this.steveMesh = new THREE.Mesh(makeArcGeometry(22, 29), this.steveMaterial);
     this.steveMesh.visible = false;
     this.group.add(this.steveMesh);
-
-    this.rabbitMaterial = new THREE.SpriteMaterial({
-      map: makeRabbitTexture(),
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-    });
-    this.rabbitSprite = new THREE.Sprite(this.rabbitMaterial);
-    this.rabbitSprite.scale.setScalar(1.6);
-    this.rabbitSprite.visible = false;
-    this.group.add(this.rabbitSprite);
-
-    this.qixiMaterial = new THREE.SpriteMaterial({
-      map: makeRadialTexture('rgba(190, 220, 255, 0.85)'),
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    for (let i = 0; i < 11; i += 1) {
-      const spark = new THREE.Sprite(this.qixiMaterial);
-      spark.scale.setScalar(1.7);
-      spark.visible = false;
-      this.qixiSprites.push(spark);
-      this.group.add(spark);
-    }
-  }
-
-  /** 七夕夜在牛郎星与织女星之间铺一条淡淡的光桥 */
-  setQixiBridge(from: THREE.Vector3 | null, to?: THREE.Vector3, strength = 0): void {
-    if (!from || !to || strength <= 0.01) {
-      this.qixiMaterial.opacity = 0;
-      for (const spark of this.qixiSprites) spark.visible = false;
-      return;
-    }
-    const a = from.clone().normalize();
-    const b = to.clone().normalize();
-    const radius = SKY_RADIUS - 2;
-    this.qixiMaterial.opacity = strength * 0.55;
-    for (let i = 0; i < this.qixiSprites.length; i += 1) {
-      const t = (i + 1) / (this.qixiSprites.length + 1);
-      const dir = a
-        .clone()
-        .multiplyScalar(1 - t)
-        .add(b.clone().multiplyScalar(t))
-        .normalize();
-      const spark = this.qixiSprites[i];
-      spark.position.copy(dir.multiplyScalar(radius));
-      spark.scale.setScalar(1.3 + Math.sin(Math.PI * t) * 1.2);
-      spark.visible = true;
-    }
   }
 
   triggerGreenFlash(direction: THREE.Vector3): void {
@@ -302,20 +204,6 @@ export class RareSky {
     this.steveMesh.quaternion.setFromRotationMatrix(tangentBasis(north));
     this.steveTimer = 46;
     this.steveMesh.visible = true;
-  }
-
-  /** 中秋夜把玉兔剪影贴到月球旁边 */
-  setMoonRabbit(moonDirection: THREE.Vector3 | null): void {
-    if (!moonDirection) {
-      this.rabbitSprite.visible = false;
-      return;
-    }
-    const base = moonDirection.clone().normalize();
-    const offset = new THREE.Vector3(0.035, 0.012, 0).applyQuaternion(
-      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), base),
-    );
-    this.rabbitSprite.position.copy(base.add(offset).normalize().multiplyScalar(SKY_RADIUS - 1));
-    this.rabbitSprite.visible = true;
   }
 
   update(dt: number): void {

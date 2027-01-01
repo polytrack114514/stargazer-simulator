@@ -127,17 +127,6 @@ export class SatelliteField {
     return this.active || this.trainActive || this.aircraftActive;
   }
 
-  /** 当前是否正在播放真实 ISS 过境 */
-  get issActive(): boolean {
-    return this.active && this.predictedPass !== null;
-  }
-
-  /** ISS 当前在天空中的单位方向；没有过境时返回 null */
-  get issDirection(): THREE.Vector3 | null {
-    if (!this.active || !this.predictedPass || !this.sprite.visible) return null;
-    return this.sprite.position.clone().normalize();
-  }
-
   /** 安排一串星链卫星过境 */
   startTrain(): string {
     this.predictedPass = null;

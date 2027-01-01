@@ -163,89 +163,6 @@ export class Soundscape {
     noise.start(now);
   }
 
-  /** 流星许愿时的一声轻柔铃音 */
-  wishChime(): void {
-    const context = this.context;
-    const master = this.master;
-    if (!context || !master || !this.enabled) return;
-    const now = context.currentTime;
-    for (const [freq, delay] of [
-      [880, 0],
-      [1318.5, 0.16],
-    ] as const) {
-      const osc = context.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      const gain = context.createGain();
-      gain.gain.setValueAtTime(0.0001, now + delay);
-      gain.gain.exponentialRampToValueAtTime(0.035, now + delay + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.7);
-      osc.connect(gain).connect(master);
-      osc.start(now + delay);
-      osc.stop(now + delay + 0.75);
-    }
-  }
-
-  /** 旅行者号金唱片：一段缓慢滑音的电子合成声，像来自星际的问候 */
-  goldenRecord(): void {
-    const context = this.context;
-    const master = this.master;
-    if (!context || !master || !this.enabled) return;
-    const now = context.currentTime;
-    const glides = [
-      [220, 330, 0, 1.1],
-      [330, 196, 0.5, 1.2],
-      [262, 392, 1.1, 1.0],
-      [392, 294, 1.7, 1.4],
-    ] as const;
-    for (const [from, to, delay, length] of glides) {
-      const osc = context.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(from, now + delay);
-      osc.frequency.exponentialRampToValueAtTime(to, now + delay + length);
-      const gain = context.createGain();
-      gain.gain.setValueAtTime(0.0001, now + delay);
-      gain.gain.exponentialRampToValueAtTime(0.035, now + delay + 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + length);
-      osc.connect(gain).connect(master);
-      osc.start(now + delay);
-      osc.stop(now + delay + length + 0.05);
-    }
-    const noise = context.createBufferSource();
-    noise.buffer = this.makeNoise(context, 3);
-    const filter = context.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 1400;
-    filter.Q.value = 0.6;
-    const noiseGain = context.createGain();
-    noiseGain.gain.setValueAtTime(0.0001, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.012, now + 0.8);
-    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.8);
-    noise.connect(filter).connect(noiseGain).connect(master);
-    noise.start(now);
-  }
-
-  /** 解锁彩蛋：三声清亮的上升铃音 */
-  eggUnlock(): void {
-    const context = this.context;
-    const master = this.master;
-    if (!context || !master || !this.enabled) return;
-    const now = context.currentTime;
-    [659.25, 987.77, 1318.51].forEach((freq, index) => {
-      const at = now + index * 0.11;
-      const osc = context.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      const gain = context.createGain();
-      gain.gain.setValueAtTime(0.0001, at);
-      gain.gain.exponentialRampToValueAtTime(0.04, at + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.55);
-      osc.connect(gain).connect(master);
-      osc.start(at);
-      osc.stop(at + 0.6);
-    });
-  }
-
   /** 脚架被碰到：一声很闷的金属轻响 */
   tripodTap(): void {
     const context = this.context;
@@ -332,33 +249,6 @@ export class Soundscape {
     noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
     noise.connect(filter).connect(noiseGain).connect(master);
     noise.start(now);
-  }
-
-  /** 猫被惊动时的一声短叫 */
-  catMeow(): void {
-    const context = this.context;
-    const master = this.master;
-    if (!context || !master || !this.enabled) return;
-    const now = context.currentTime;
-    const osc = context.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(540, now);
-    osc.frequency.exponentialRampToValueAtTime(760, now + 0.1);
-    osc.frequency.exponentialRampToValueAtTime(430, now + 0.34);
-    const vibrato = context.createOscillator();
-    vibrato.frequency.value = 18;
-    const vibratoGain = context.createGain();
-    vibratoGain.gain.value = 22;
-    vibrato.connect(vibratoGain).connect(osc.frequency);
-    const gain = context.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.05, now + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
-    osc.connect(gain).connect(master);
-    osc.start(now);
-    vibrato.start(now);
-    osc.stop(now + 0.38);
-    vibrato.stop(now + 0.38);
   }
 
   /** 旧磁带的嘶嘶底噪与偶尔的爆音 */
