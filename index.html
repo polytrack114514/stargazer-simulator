@@ -1598,6 +1598,26 @@
 
       .target-list { display: grid; gap: 6px; }
 
+      .chart-search {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 7px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--panel-border);
+        background: rgba(10, 14, 22, 0.75);
+        color: #dfe8f6;
+        font-size: 12px;
+        outline: none;
+      }
+
+      .chart-search:focus { border-color: rgba(140, 180, 255, 0.55); }
+
+      .hidden-target {
+        border-style: dashed;
+        border-color: rgba(255, 214, 130, 0.55);
+        background: rgba(60, 46, 18, 0.35);
+      }
+
       .target-items {
         display: grid;
         gap: 6px;
@@ -2039,6 +2059,7 @@
           <button type="button" data-touch="light">手电</button>
           <button type="button" data-touch="case">铝箱</button>
           <button type="button" data-touch="binocular">双筒</button>
+          <button type="button" data-touch="wish">许愿</button>
           <button type="button" data-touch="stats">统计</button>
           <button type="button" data-touch="mute">静音</button>
         </div>
@@ -2061,6 +2082,7 @@
         </div>
         <div class="touch-row touch-binocular">
           <button type="button" data-touch="record">记录</button>
+          <button type="button" data-touch="wish">许愿</button>
           <button type="button" data-touch="binocular">放下</button>
         </div>
         <div class="touch-row touch-camera">

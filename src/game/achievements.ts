@@ -19,6 +19,8 @@ export interface AchievementStats {
   locations: number;
   meteors: number;
   fireballs: number;
+  /** 在观测点守到日出的次数 */
+  nightWatches: number;
 }
 
 export interface Achievement {
@@ -135,5 +137,13 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
     goal: 1,
     reward: 260,
     progress: (stats) => stats.fireballs,
+  },
+  {
+    id: 'night-watch',
+    title: '守夜人',
+    detail: '在观测点从黑夜一直守到日出。',
+    goal: 1,
+    reward: 420,
+    progress: (stats) => stats.nightWatches,
   },
 ];

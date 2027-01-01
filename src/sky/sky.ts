@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DEG, equatorialToHorizontal, localSiderealTime } from '../core/astro';
 import { colorFromBv, type Star } from '../core/catalog';
-import { sunEquatorial } from '../core/moon';
+import { moonState, sunEquatorial } from '../core/moon';
 import { QUALITY_PROFILES, type QualityLevel } from '../game/quality';
 
 const SKY_RADIUS = 100;
@@ -417,6 +417,52 @@ function makeSoftOvalTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** 月晕的柔和环带贴图：中间亮、内外边缘淡出 */
+function makeHaloBandTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 16;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const gradient = ctx.createLinearGradient(0, 0, 0, 64);
+    gradient.addColorStop(0, 'rgba(210, 226, 255, 0)');
+    gradient.addColorStop(0.35, 'rgba(210, 226, 255, 0.55)');
+    gradient.addColorStop(0.5, 'rgba(235, 242, 255, 0.95)');
+    gradient.addColorStop(0.65, 'rgba(210, 226, 255, 0.55)');
+    gradient.addColorStop(1, 'rgba(210, 226, 255, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 16, 64);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** 完整圆环带几何体：用于 22° 月晕，半径按角半径换算到切平面 */
+function makeRingBandGeometry(innerDeg: number, outerDeg: number, segments = 96): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const inner = SKY_RADIUS * Math.tan(THREE.MathUtils.degToRad(innerDeg));
+  const outer = SKY_RADIUS * Math.tan(THREE.MathUtils.degToRad(outerDeg));
+  for (let i = 0; i <= segments; i += 1) {
+    const angle = (i / segments) * Math.PI * 2;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    positions.push(cos * inner, sin * inner, 0, cos * outer, sin * outer, 0);
+    uvs.push(i / segments, 0, i / segments, 1);
+    if (i < segments) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  return geometry;
+}
+
 /** 发射星云的柔光贴图：白色中心，边缘透明，用 sprite 颜色染成粉红 */
 function makeEmissionTexture(): THREE.CanvasTexture {
   const size = 64;
@@ -794,12 +840,18 @@ export class SkyRenderer {
   private exposure = 0;
   /** 云量 0–1，遮住黄道光、对日照与暮光地影 */
   private cloudCover = 0;
+  /** 薄雾 0–1：轻微抬高地平辉光、压暗银河与极限星等 */
+  private mist = 0;
+  /** 22° 月晕强度 0–1 */
+  private moonHaloStrength = 0;
 
   /** 环境细节：黄道光、对日照、地影与金星带 */
   private readonly zodiacalBand: THREE.Mesh;
   private readonly gegenschein: THREE.Mesh;
   private readonly earthShadow: THREE.Sprite;
   private readonly beltOfVenus: THREE.Sprite;
+  private readonly moonHalo: THREE.Mesh;
+  private readonly townLights: Array<{ sprite: THREE.Sprite; phase: number }> = [];
   private readonly envNormal = new THREE.Vector3();
   private readonly envTangent = new THREE.Vector3();
   private readonly envUp = new THREE.Vector3();
@@ -998,7 +1050,52 @@ export class SkyRenderer {
     this.beltOfVenus.scale.set(150, 18, 1);
     this.beltOfVenus.renderOrder = -77;
     this.beltOfVenus.visible = false;
-    this.group.add(this.zodiacalBand, this.gegenschein, this.earthShadow, this.beltOfVenus);
+
+    // 22° 月晕：薄云或高湿度的夜里围在月亮周围的一圈淡白光环
+    this.moonHalo = new THREE.Mesh(
+      makeRingBandGeometry(20.8, 23.6, 96),
+      new THREE.MeshBasicMaterial({
+        map: makeHaloBandTexture(),
+        color: 0xd7e6ff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.moonHalo.renderOrder = -75;
+    this.moonHalo.frustumCulled = false;
+    this.moonHalo.visible = false;
+    this.group.add(this.zodiacalBand, this.gegenschein, this.earthShadow, this.beltOfVenus, this.moonHalo);
+
+    // 地平线附近的城镇灯火：随深夜逐渐熄灭，偶尔有灯重新亮起
+    const townTexture = makeEmissionTexture();
+    const townAzimuths = [22, 26, 31, 35, 40, 46, 132, 138, 145, 151, 158, 205, 212, 218, 292, 298, 305, 312];
+    for (let i = 0; i < townAzimuths.length; i += 1) {
+      const material = new THREE.SpriteMaterial({
+        map: townTexture,
+        color: i % 4 === 0 ? 0xffd9a0 : 0xffbe78,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sprite = new THREE.Sprite(material);
+      const alt = THREE.MathUtils.degToRad(0.8 + (i % 5) * 0.28);
+      const az = THREE.MathUtils.degToRad(townAzimuths[i]);
+      const radius = 88;
+      sprite.position.set(
+        Math.cos(alt) * Math.sin(az) * radius,
+        Math.sin(alt) * radius,
+        -Math.cos(alt) * Math.cos(az) * radius,
+      );
+      sprite.scale.setScalar(1.1 + (i % 4) * 0.35);
+      sprite.renderOrder = -76;
+      sprite.visible = false;
+      this.group.add(sprite);
+      this.townLights.push({ sprite, phase: i * 1.73 + (i % 3) * 0.9 });
+    }
 
     // 程序生成的暗星层，按画质档位只用前一部分
     this.faintPoints = buildFaintStars(QUALITY_PROFILES.high.faintStars);
@@ -1085,6 +1182,18 @@ export class SkyRenderer {
     this.cloudCover = Math.max(0, Math.min(1, cover));
   }
 
+  /** 薄雾 0–1：抬高地平辉光并压暗银河 */
+  setMist(strength: number): void {
+    this.mist = Math.max(0, Math.min(1, strength));
+    this.syncGlow();
+    this.setMilkyWayOpacity(this.milkyWayOpacity);
+  }
+
+  /** 22° 月晕强度 0–1 */
+  setMoonHalo(strength: number): void {
+    this.moonHaloStrength = Math.max(0, Math.min(1, strength));
+  }
+
   /** 动态光害：抬高地平光穹、压淡银河。 */
   setLightPollution(glow: number): void {
     this.lightPollution = Math.max(0, Math.min(1.15, glow));
@@ -1111,8 +1220,9 @@ export class SkyRenderer {
 
   private syncGlow(): void {
     this.glowMaterial.opacity =
-      (0.55 + this.moonlight * 0.3 + this.lightPollution * 0.65) * (1 - this.daylight * 0.85);
-    const lift = 1 + this.moonlight * 2.1 + this.lightPollution * 0.75;
+      (0.55 + this.moonlight * 0.3 + this.lightPollution * 0.65 + this.mist * 0.22) *
+      (1 - this.daylight * 0.85);
+    const lift = 1 + this.moonlight * 2.1 + this.lightPollution * 0.75 + this.mist * 0.45;
     this.domeMaterial.color.setRGB(lift * 0.92, lift * 0.96, lift);
   }
 
@@ -1124,6 +1234,7 @@ export class SkyRenderer {
       (1 - this.moonlight * 0.78) *
       (1 - this.daylight * 0.96) *
       (1 - this.lightPollution * 0.32) *
+      (1 - this.mist * 0.5) *
       visualGain;
     (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75 * dim;
     (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
@@ -1252,6 +1363,48 @@ export class SkyRenderer {
     this.earthShadow.visible = twilightOpacity > 0.02;
     this.beltOfVenus.material.opacity = twilightOpacity * 0.2;
     this.beltOfVenus.visible = twilightOpacity > 0.02;
+
+    // 22° 月晕
+    const lunar = moonState(jd);
+    const moonHorizontal = equatorialToHorizontal(lunar.ra, lunar.dec, lst, latitude);
+    if (this.moonHaloStrength > 0.01 && moonHorizontal.altitude > 5) {
+      const mAlt = moonHorizontal.altitude * DEG;
+      const mAz = moonHorizontal.azimuth * DEG;
+      const moonDir = new THREE.Vector3(
+        Math.cos(mAlt) * Math.sin(mAz),
+        Math.sin(mAlt),
+        -Math.cos(mAlt) * Math.cos(mAz),
+      ).normalize();
+      const up = new THREE.Vector3(0, 1, 0);
+      const right = new THREE.Vector3().crossVectors(up, moonDir);
+      if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+      right.normalize();
+      const upTangent = new THREE.Vector3().crossVectors(moonDir, right).normalize();
+      this.envBasis.makeBasis(right, upTangent, moonDir);
+      this.moonHalo.position.copy(moonDir).multiplyScalar(91);
+      this.moonHalo.quaternion.setFromRotationMatrix(this.envBasis);
+      const haloOpacity =
+        this.moonHaloStrength * (1 - this.daylight) * Math.max(0.2, 1 - this.cloudCover * 0.45);
+      (this.moonHalo.material as THREE.MeshBasicMaterial).opacity = haloOpacity * 0.55;
+      this.moonHalo.visible = haloOpacity > 0.02;
+    } else {
+      this.moonHalo.visible = false;
+    }
+
+    // 城镇灯火：越到深夜亮着的越少，个别灯会缓慢明灭
+    const localHour = ((((jd + 0.5 + longitude / 360) % 1) + 1) % 1) * 24;
+    const lateNight = localHour > 0.5 && localHour < 4.5;
+    const townVisibility = Math.max(0.08, 1 - this.daylight) * Math.max(0.1, 1 - this.cloudCover * 0.85);
+    const townBase = Math.max(0.08, Math.min(1, this.lightPollution + 0.08));
+    for (const item of this.townLights) {
+      const duty = 0.6 + 0.4 * Math.sin(time * 0.11 + item.phase);
+      const threshold = lateNight ? 0.5 : 0.22;
+      const on = duty > threshold ? 1 : 0.14;
+      const flicker = 0.86 + 0.14 * Math.sin(time * 3.3 + item.phase * 4);
+      const opacity = Math.min(1, townVisibility * townBase * on * flicker * 0.9);
+      (item.sprite.material as THREE.SpriteMaterial).opacity = opacity;
+      item.sprite.visible = opacity > 0.02;
+    }
   }
 }
 

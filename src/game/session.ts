@@ -218,6 +218,10 @@ interface SavedState {
   plans?: string[];
   /** 已经发现的彩蛋 id */
   eggs?: string[];
+  /** 见过观测站猫的日期（YYYY-MM-DD） */
+  catNights?: string[];
+  /** 守到日出的次数 */
+  nightWatches?: number;
   /** 最近一次保存的时间戳（毫秒），用于存档槽位列表 */
   updatedAt?: number;
 }
@@ -256,6 +260,10 @@ export class Session {
   readonly claimedPlans = new Set<string>();
   /** 已经发现的彩蛋 id */
   readonly eggs = new Set<string>();
+  /** 见过观测站猫的日期 */
+  readonly catNights = new Set<string>();
+  /** 守到日出的次数 */
+  nightWatches = 0;
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
   /** 累计观测记录条数，日志被裁剪后仍然保留 */
@@ -312,6 +320,10 @@ export class Session {
     for (const id of ids(parsed.achievements)) this.claimedAchievements.add(id);
     for (const id of ids(parsed.plans)) this.claimedPlans.add(id);
     for (const id of ids(parsed.eggs)) this.eggs.add(id);
+    for (const date of ids(parsed.catNights)) this.catNights.add(date);
+    if (typeof parsed.nightWatches === 'number' && Number.isFinite(parsed.nightWatches)) {
+      this.nightWatches = Math.max(0, Math.floor(parsed.nightWatches));
+    }
     if (Array.isArray(parsed.discovered)) {
       for (const id of ids(parsed.discovered)) this.discovered.add(id);
     } else {
@@ -363,6 +375,8 @@ export class Session {
       achievements: [...this.claimedAchievements],
       plans: [...this.claimedPlans],
       eggs: [...this.eggs],
+      catNights: [...this.catNights],
+      nightWatches: this.nightWatches,
       updatedAt: Date.now(),
     };
     try {
@@ -430,6 +444,22 @@ export class Session {
 
   hasEgg(id: string): boolean {
     return this.eggs.has(id);
+  }
+
+  /** 记录某天见到了观测站的猫，返回累计见过的不同夜晚数 */
+  recordCatNight(dateKey: string): number {
+    if (!this.catNights.has(dateKey)) {
+      this.catNights.add(dateKey);
+      this.save();
+    }
+    return this.catNights.size;
+  }
+
+  /** 记录一次守到日出 */
+  recordNightWatch(): number {
+    this.nightWatches += 1;
+    this.save();
+    return this.nightWatches;
   }
 
   getDeployment(id: string): Deployment | undefined {

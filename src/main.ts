@@ -225,6 +225,7 @@ room.group.visible = true;
 
 /** 观测站常驻猫：夜里在小屋台阶边仰头看星星 */
 const stationCat = new StationCat();
+stationCat.setGift(session.hasEgg('cat-gift'));
 scene.add(stationCat.group);
 stationCat.group.visible = false;
 
@@ -387,6 +388,19 @@ const PHOTO_COUNT_KEY = 'stargazer.photo.count';
 const EGG42_KEY = 'stargazer.egg42';
 let photoCount = Number(window.localStorage.getItem(PHOTO_COUNT_KEY) ?? '0') || 0;
 let pumpkin: THREE.Group | null = null;
+let campfire: {
+  group: THREE.Group;
+  light: THREE.PointLight;
+  flame: THREE.Sprite;
+  flameMaterial: THREE.SpriteMaterial;
+} | null = null;
+/** 薄雾强度 0–1，随湿度、风速缓慢起伏 */
+let mist = 0;
+/** 流星许愿：下一颗应验火流星的倒计时 */
+let wishTimer = 0;
+let lastWishDate = '';
+/** 守夜累计时长（秒），从入夜一直待在户外才计入 */
+let nightWatchSeconds = 0;
 let stars: Star[] = [];
 let hasEntered = false;
 
@@ -705,19 +719,28 @@ function observationProfile(): {
 /** 肉眼能看到的极限星等：暗适应、满月、白天、云量、低空消光和光污染都会压低它。 */
 function nakedLimit(): number {
   const base = NAKED_EYE_LIMIT + lightPollutionBoost() - vision.magnitudePenalty;
-  return Math.max(-3, base - glare * 2.8 - cloudOcclusion() * 2.6 - pointingExtinction - daylight * 16);
+  return Math.max(
+    -3,
+    base - glare * 2.8 - cloudOcclusion() * 2.6 - pointingExtinction - mist * 0.8 - daylight * 16,
+  );
 }
 
 /** 7×50 双筒镜的极限星等，比肉眼多一截，但远不如望远镜。 */
 function binocularLimit(): number {
   const base = Math.min(10.4, 2.7 + 5 * Math.log10(50)) + lightPollutionBoost() * 0.6 - vision.magnitudePenalty * 0.35;
-  return Math.max(-3, base - glare * 2.2 - cloudOcclusion() * 2.0 - pointingExtinction * 0.8 - daylight * 16);
+  return Math.max(
+    -3,
+    base - glare * 2.2 - cloudOcclusion() * 2.0 - pointingExtinction * 0.8 - mist * 0.6 - daylight * 16,
+  );
 }
 
 /** 目镜里的极限星等由口径决定，再被月光、日光与云团修正。 */
 function scopeLimit(): number {
   const base = Math.min(currentOptics().limitingMagnitude, MAX_SCOPE_LIMIT) - vision.magnitudePenalty * 0.12;
-  return Math.max(-3, base - glare * 2.2 - cloudOcclusion() * 2.0 - pointingExtinction * 0.6 - daylight * 16);
+  return Math.max(
+    -3,
+    base - glare * 2.2 - cloudOcclusion() * 2.0 - pointingExtinction * 0.6 - mist * 0.5 - daylight * 16,
+  );
 }
 
 /** 银河的显示强度：云量、月光、光污染和观测模式都会影响它。 */
@@ -725,7 +748,11 @@ function milkyWayOpacity(): number {
   const base = 0.8 + lightPollutionBoost() * 0.25;
   return Math.max(
     0.05,
-    base * observationProfile().milkyWay * (1 - cloudOcclusion() * 0.7) * (1 - glare * 0.3),
+    base *
+      observationProfile().milkyWay *
+      (1 - cloudOcclusion() * 0.7) *
+      (1 - glare * 0.3) *
+      (1 - mist * 0.5),
   );
 }
 
@@ -756,14 +783,16 @@ function applySkyLimit(): void {
 function updateAtmosphere(): void {
   const pointing = pointingDirection();
   const alt = altAzFromDirection(pointing[0], pointing[1], pointing[2]).altitude;
+  const effectiveTransparency = clamp(weather.transparency * (1 - mist * 0.35), 0.05, 1);
   pointingRefractionDeg = refractionArcmin(alt, weather.temperatureC ?? 10) / 60;
-  pointingExtinction = extinctionMagnitudes(alt, weather.transparency, cloudOcclusion());
+  pointingExtinction = extinctionMagnitudes(alt, effectiveTransparency, cloudOcclusion());
   sky?.setAtmosphere({
     seeing: weather.seeing,
-    extinctionScale: extinctionCoefficient(weather.transparency, cloudOcclusion()),
+    extinctionScale: extinctionCoefficient(effectiveTransparency, cloudOcclusion()) + mist * 0.1,
     refractionScale: refractionFactor(weather.temperatureC ?? 10),
   });
   sky?.setLightPollution(lightPollutionGlow());
+  sky?.setMist(mist);
 }
 
 /** 深空天体的可见度跟着口径、月光、消光和观测模式走；双筒镜按 50 mm 口径算。 */
@@ -771,7 +800,7 @@ function updateDeepSkyContrast(): void {
   const profile = observationProfile();
   deepSky?.setContrast({
     apertureMm: binocularOn ? 50 : currentTelescope().apertureMm,
-    skyBrightness: clamp(glare + cloudOcclusion() * 0.4 + lightPollutionGlow(), 0, 1.3),
+    skyBrightness: clamp(glare + cloudOcclusion() * 0.4 + lightPollutionGlow() + mist * 0.2, 0, 1.3),
     daylight,
     colorSaturation: profile.saturation,
     exposureGain: profile.colorGain,
@@ -940,6 +969,7 @@ function achievementStats(): AchievementStats {
     locations: sites.size,
     meteors,
     fireballs,
+    nightWatches: session.nightWatches,
   };
 }
 
@@ -1191,6 +1221,117 @@ function createPumpkin(): THREE.Group {
   glow.position.set(0, 0.3, 0.25);
   group.add(glow);
   return group;
+}
+
+/** 远处营地的篝火：一小团摇曳的暖光和偶尔跳动的火苗 */
+function createCampfire(): NonNullable<typeof campfire> {
+  const group = new THREE.Group();
+  group.position.set(-7.4, 0, 2.7);
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x4a4640, roughness: 1 });
+  for (let i = 0; i < 7; i += 1) {
+    const angle = (i / 7) * Math.PI * 2;
+    const stone = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), stoneMat);
+    stone.scale.set(1.2, 0.7, 1);
+    stone.position.set(Math.cos(angle) * 0.34, 0.06, Math.sin(angle) * 0.34);
+    group.add(stone);
+  }
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1c, roughness: 1 });
+  for (let i = 0; i < 3; i += 1) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.55, 8), woodMat);
+    log.rotation.z = Math.PI / 2;
+    log.rotation.y = (i / 3) * Math.PI;
+    log.position.set(0, 0.13, 0);
+    group.add(log);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const gradient = ctx.createRadialGradient(32, 36, 0, 32, 32, 32);
+    gradient.addColorStop(0, 'rgba(255, 248, 214, 1)');
+    gradient.addColorStop(0.3, 'rgba(255, 190, 90, 0.9)');
+    gradient.addColorStop(0.65, 'rgba(255, 110, 40, 0.35)');
+    gradient.addColorStop(1, 'rgba(255, 80, 20, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const flameTexture = new THREE.CanvasTexture(canvas);
+  flameTexture.colorSpace = THREE.SRGBColorSpace;
+  const flameMaterial = new THREE.SpriteMaterial({
+    map: flameTexture,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const flame = new THREE.Sprite(flameMaterial);
+  flame.position.set(0, 0.42, 0);
+  flame.scale.setScalar(0.62);
+  group.add(flame);
+  const light = new THREE.PointLight(0xff9a4a, 4.5, 13, 2);
+  light.position.set(0, 0.55, 0);
+  group.add(light);
+  group.visible = false;
+  return { group, light, flame, flameMaterial };
+}
+
+/** 愚人节 / 儿童节的星图隐藏目标 */
+function specialTargetFor(date: Date): { name: string; meta: string; detail: string } | null {
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  if (month === 4 && day === 1) {
+    return {
+      name: '隐藏目标 · 愚人节限定',
+      meta: '视星等 -1.0 等 · 永不落下',
+      detail: '今天的星空一切正常……才怪。愚人节快乐！',
+    };
+  }
+  if (month === 6 && day === 1) {
+    return {
+      name: '隐藏目标 · 童年的那颗星',
+      meta: '距离 0 光年 · 抬头就能看见',
+      detail: '儿童节快乐：小时候以为伸手就能摘到的那颗星，其实一直都在。',
+    };
+  }
+  return null;
+}
+
+/** 流星许愿：按 G 对着流星许愿，当晚追加一颗应验的火流星 */
+function makeWish(): void {
+  if (sceneMode !== 'field') {
+    toast('到户外再对着流星许愿');
+    return;
+  }
+  if (daylight >= 0.45) {
+    toast('白天看不到流星，等天黑再来许愿');
+    return;
+  }
+  const key = localDateKey(state.time);
+  if (lastWishDate === key) {
+    toast('今晚已经许过愿了，流星说明天再帮你实现');
+    return;
+  }
+  lastWishDate = key;
+  meteors?.spawnFireball();
+  wishTimer = 6 + Math.random() * 6;
+  sound.wishChime();
+  session.discoverEgg('wish');
+  toast('一颗流星划过，你闭上眼睛许了个愿……', true);
+}
+
+/** 记录一次遇见观测站的猫：累计三个夜晚解锁后续与旧星图 */
+function noteCatEncounter(): string | null {
+  const nights = session.recordCatNight(localDateKey(state.time));
+  if (nights >= 3 && session.discoverEgg('cat-log')) {
+    return '猫已经连续三个晚上出现在观测站，解锁彩蛋「猫的观测日志」';
+  }
+  if (nights >= 3 && session.hasEgg('cat-log') && !session.hasEgg('cat-gift')) {
+    session.discoverEgg('cat-gift');
+    stationCat.setGift(true);
+    return '猫叼来一张泛黄的旧星图：1998 年 11 月 14 日，仙女座大星系被红笔圈了出来';
+  }
+  return null;
 }
 
 /** 日落 / 日出时低概率触发绿色闪光 */
@@ -1838,6 +1979,7 @@ function enterRoomNow(): void {
   if (aurora) aurora.group.visible = false;
   if (clouds) clouds.group.visible = false;
   room.openCase();
+  nightWatchSeconds = 0;
   player.position.set(ROOM_POINTS.spawn.x, 0, ROOM_POINTS.spawn.z);
   player.yaw = Math.PI;
   player.pitch = -0.05;
@@ -2005,6 +2147,10 @@ function openStarChart(): void {
       const target = findTarget(id);
       if (target) toast(`已选中 ${target.name}，实拍图已在后台准备`);
     },
+    onEasterEgg(id: string): void {
+      session.discoverEgg(id === 'stargazer' ? 'hidden-target' : id);
+    },
+    specialTarget: specialTargetFor(state.time),
   });
 }
 
@@ -2623,7 +2769,13 @@ function updateBinocularHud(dt: number): void {
       if (facing > 0.955) {
         lastCatNotice = nowMs;
         session.discoverEgg('cat');
-        toast('台阶边蹲着一只猫，也仰着头在看星星', true);
+        const extra = noteCatEncounter();
+        toast(
+          extra
+            ? `台阶边蹲着一只猫，也仰着头在看星星；${extra}`
+            : '台阶边蹲着一只猫，也仰着头在看星星',
+          true,
+        );
       }
     }
   }
@@ -3288,6 +3440,8 @@ window.addEventListener('keydown', (event) => {
     recordObservation();
   } else if (event.code === 'KeyV' && mode === 'walk') {
     toggleBinocular();
+  } else if (event.code === 'KeyG' && sceneMode === 'field') {
+    makeWish();
   } else if (event.code === 'KeyM') {
     toggleMute();
   } else if (event.code === 'KeyJ' && mode === 'scope') {
@@ -3404,6 +3558,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
         break;
       case 'binocular':
         toggleBinocular();
+        break;
+      case 'wish':
+        makeWish();
         break;
       case 'solar':
         if (mode === 'scope') cycleSunFilter();
@@ -3687,7 +3844,8 @@ function animate(): void {
     const lightText = vision.lightMode === 'off' ? '无照明' : LIGHT_MODE_LABEL[vision.lightMode];
     visionChip.textContent =
       `暗适应 ${Math.round(vision.level * 100)}% · ${lightText}` +
-      (dynamicPollution.label === '光害平稳' ? '' : ` · ${dynamicPollution.label}`);
+      (dynamicPollution.label === '光害平稳' ? '' : ` · ${dynamicPollution.label}`) +
+      (mist > 0.35 ? ' · 薄雾' : '');
     visionChip.className = `sky-chip vision ${vision.lightMode}`;
     visionChip.title =
       `${dynamicPollution.label}；光害额外压暗 ${dynamicPollution.magPenalty.toFixed(2)} 等` +
@@ -3711,6 +3869,13 @@ function animate(): void {
       sunAzimuth = sunHorizontal.azimuth;
       daylight = clamp((sunAltitude + 6) / 10, 0, 1);
 
+      // 薄雾：高湿度、小风的夜里缓慢起伏，抬高消光并压暗极限星等
+      const humidity = weather.humidity ?? 55;
+      const wind = weather.windKmh ?? 8;
+      const mistBase = clamp((humidity - 68) / 26, 0, 1) * clamp(1 - wind / 18, 0.12, 1);
+      const mistWave = 0.6 + 0.4 * Math.sin(elapsed * 0.09 + state.longitude * 0.05);
+      mist = clamp(mistBase * mistWave * (1 - daylight * 0.6), 0, 1);
+
       glare = computeGlare();
       sky?.setDaylight(daylight);
       sky?.setMoonlight(glare);
@@ -3733,6 +3898,19 @@ function animate(): void {
       );
       moonAltitude = moonHorizontal.altitude;
       moonAzimuth = moonHorizontal.azimuth;
+      const humidityNow = weather.humidity ?? 50;
+      const moonHalo =
+        moonAltitude > 15 &&
+        daylight < 0.2 &&
+        moonBody.phase > 0.3 &&
+        weather.cloud > 0.12 &&
+        weather.cloud < 0.72 &&
+        humidityNow > 52
+          ? clamp((humidityNow - 48) / 35, 0, 1) *
+            clamp((0.72 - weather.cloud) / 0.3, 0, 1) *
+            0.55
+          : 0;
+      sky?.setMoonHalo(moonHalo);
       if (festivalFor(state.time) === 'midautumn' && moonAltitude > 3) {
         const [mx, my, mz] = directionFromAltAz(moonAltitude, moonAzimuth);
         rareSky?.setMoonRabbit(new THREE.Vector3(mx, my, mz));
@@ -3773,6 +3951,30 @@ function animate(): void {
     if (meteors) {
       meteors.group.visible = daylight < 0.45;
       if (daylight < 0.45) meteors.update(dt);
+    }
+
+    // 流星许愿：几秒后应验的一颗火流星
+    if (wishTimer > 0) {
+      wishTimer -= dt;
+      if (wishTimer <= 0) {
+        wishTimer = 0;
+        if (meteors?.spawnFireball()) {
+          toast('许愿应验了：一颗火流星划破夜空', true);
+        }
+      }
+    }
+
+    // 守到日出：入夜后一直在户外，直到太阳升起
+    if (sunAltitude < -2) {
+      nightWatchSeconds += dt;
+    } else if (sunAltitude > 0.8) {
+      if (nightWatchSeconds >= 20 && session.nightWatches === 0) {
+        session.recordNightWatch();
+        notifyNewAchievements();
+        sound.sunrise();
+        toast('天亮了：你在观测点守到了日出，解锁成就「守夜人」', true);
+      }
+      nightWatchSeconds = 0;
     }
     if (aurora) {
       // 实时 Kp 决定常态亮度，天象里的极光爆发与偶发事件再叠加短期增强
@@ -3816,6 +4018,17 @@ function animate(): void {
     rareSky.group.visible = sceneMode === 'field';
   }
 
+  if (campfire) {
+    const show = sceneMode === 'field' && daylight < 0.55;
+    campfire.group.visible = show;
+    if (show) {
+      const flicker = 0.78 + 0.22 * Math.sin(elapsed * 9.3) * Math.sin(elapsed * 5.7 + 1.2);
+      campfire.light.intensity = 4.6 * flicker;
+      campfire.flameMaterial.opacity = 0.78 * flicker;
+      campfire.flame.scale.setScalar(0.58 + 0.1 * flicker);
+    }
+  }
+
   // 观测站常驻猫
   const catResult = stationCat.update(
     dt,
@@ -3827,7 +4040,12 @@ function animate(): void {
   if (catResult === 'scared') {
     sound.catMeow();
     session.discoverEgg('cat');
-    toast('台阶边的猫被脚步声惊动，一溜烟钻进了草丛');
+    const extra = noteCatEncounter();
+    toast(
+      extra
+        ? `台阶边的猫被脚步声惊动，一溜烟钻进了草丛；${extra}`
+        : '台阶边的猫被脚步声惊动，一溜烟钻进了草丛',
+    );
   }
 
   tripodShake = Math.max(0, tripodShake - dt * 1.9);
@@ -4068,6 +4286,8 @@ async function init(): Promise<void> {
     pumpkin.visible = false;
     scene.add(pumpkin);
   }
+  campfire = createCampfire();
+  scene.add(campfire.group);
   refreshSkyInfo();
   sky.setLimitMagnitude(nakedLimit());
   void refreshLiveWeather();

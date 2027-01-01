@@ -53,9 +53,11 @@ export class SatelliteField {
   private readonly trainFrom = new THREE.Vector3();
   private readonly trainTo = new THREE.Vector3();
 
-  /** 夜航飞机：缓慢移动、带闪烁的航行灯 */
+  /** 夜航飞机：缓慢移动、带闪烁的航行灯，身后拖一条很淡的航迹云 */
   private readonly aircraftMaterial: THREE.SpriteMaterial;
   private readonly aircraftSprite: THREE.Sprite;
+  private readonly contrailSprites: THREE.Sprite[] = [];
+  private readonly contrailMaterial: THREE.SpriteMaterial;
   private aircraftActive = false;
   private aircraftElapsed = 0;
   private aircraftDuration = 60;
@@ -103,6 +105,22 @@ export class SatelliteField {
     this.aircraftSprite.scale.setScalar(0.65);
     this.aircraftSprite.visible = false;
     this.group.add(this.aircraftSprite);
+
+    this.contrailMaterial = new THREE.SpriteMaterial({
+      map: texture,
+      color: 0xcfe0ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let i = 0; i < 14; i += 1) {
+      const puff = new THREE.Sprite(this.contrailMaterial);
+      puff.scale.setScalar(0.75 + i * 0.1);
+      puff.visible = false;
+      this.contrailSprites.push(puff);
+      this.group.add(puff);
+    }
   }
 
   get isActive(): boolean {
@@ -236,9 +254,25 @@ export class SatelliteField {
       const blink = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(this.aircraftElapsed * 6.2), 3);
       this.aircraftMaterial.opacity = Math.min(1, night * fade * blink);
       this.aircraftSprite.visible = this.aircraftMaterial.opacity > 0.02;
+
+      // 飞机身后的航迹云：沿同一条轨迹落后一小段，越靠后越淡
+      this.contrailMaterial.opacity = Math.min(0.55, night * 0.32 * Math.min(1, t * 6, (1 - t) * 6));
+      for (let i = 0; i < this.contrailSprites.length; i += 1) {
+        const s = t - (i + 1) * 0.006;
+        const puff = this.contrailSprites[i];
+        if (s <= 0 || s >= 1) {
+          puff.visible = false;
+          continue;
+        }
+        const trailDir = this.aircraftFrom.clone().lerp(this.aircraftTo, s).normalize();
+        puff.position.copy(trailDir.multiplyScalar(SKY_RADIUS));
+        puff.visible = this.contrailMaterial.opacity > 0.02;
+      }
+
       if (t >= 1) {
         this.aircraftActive = false;
         this.aircraftSprite.visible = false;
+        for (const puff of this.contrailSprites) puff.visible = false;
       }
     }
   }

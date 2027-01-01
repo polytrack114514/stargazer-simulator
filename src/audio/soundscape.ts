@@ -129,6 +129,63 @@ export class Soundscape {
     }
   }
 
+  /** 守到日出：四声渐次升高的柔和钟音与一层暖噪声 */
+  sunrise(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    const notes = [392, 523.25, 659.25, 783.99];
+    notes.forEach((freq, index) => {
+      const at = now + index * 0.3;
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.05, at + 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 1.8);
+      osc.connect(gain).connect(master);
+      osc.start(at);
+      osc.stop(at + 1.9);
+    });
+    const noise = context.createBufferSource();
+    noise.buffer = this.makeNoise(context, 2.6);
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 900;
+    filter.Q.value = 0.5;
+    const noiseGain = context.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.018, now + 0.9);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.5);
+    noise.connect(filter).connect(noiseGain).connect(master);
+    noise.start(now);
+  }
+
+  /** 流星许愿时的一声轻柔铃音 */
+  wishChime(): void {
+    const context = this.context;
+    const master = this.master;
+    if (!context || !master || !this.enabled) return;
+    const now = context.currentTime;
+    for (const [freq, delay] of [
+      [880, 0],
+      [1318.5, 0.16],
+    ] as const) {
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const gain = context.createGain();
+      gain.gain.setValueAtTime(0.0001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.035, now + delay + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.7);
+      osc.connect(gain).connect(master);
+      osc.start(now + delay);
+      osc.stop(now + delay + 0.75);
+    }
+  }
+
   /** 脚架被碰到：一声很闷的金属轻响 */
   tripodTap(): void {
     const context = this.context;

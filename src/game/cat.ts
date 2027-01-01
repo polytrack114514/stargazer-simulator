@@ -10,6 +10,7 @@ export class StationCat {
   private readonly body: THREE.Group;
   private readonly tail: THREE.Mesh;
   private readonly head: THREE.Group;
+  private readonly gift: THREE.Mesh;
   private state: 'sitting' | 'fleeing' | 'away' = 'sitting';
   private respawnTimer = 0;
   private fleeTime = 0;
@@ -67,6 +68,16 @@ export class StationCat {
     this.tail = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.032, 6, false), fur);
     this.body.add(this.tail);
 
+    // 和猫混熟后，它会叼来一卷旧星图放在身边
+    this.gift = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, 0.24, 8),
+      new THREE.MeshStandardMaterial({ color: 0xd8c7a0, roughness: 1 }),
+    );
+    this.gift.rotation.z = Math.PI / 2;
+    this.gift.position.set(0.3, 0.055, 0.14);
+    this.gift.visible = false;
+    this.body.add(this.gift);
+
     this.group.position.copy(this.home);
     this.group.rotation.y = -0.85;
   }
@@ -74,6 +85,10 @@ export class StationCat {
   setActive(active: boolean): void {
     this.active = active;
     if (!active) this.group.visible = false;
+  }
+
+  setGift(visible: boolean): void {
+    this.gift.visible = visible;
   }
 
   /** 返回 'scared' 表示这一帧刚被人惊动 */

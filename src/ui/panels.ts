@@ -681,6 +681,10 @@ export interface StarChartContext {
   aim: { altitude: number; azimuth: number };
   selectedId: string | null;
   onSelect(id: string): void;
+  /** 触发星图里的隐藏彩蛋 */
+  onEasterEgg?(id: string): void;
+  /** 愚人节 / 儿童节等特殊日期的隐藏目标 */
+  specialTarget?: { name: string; meta: string; detail: string } | null;
 }
 
 const CHART_SIZE = 420;
@@ -913,6 +917,10 @@ export function openStarChartPanel(context: StarChartContext): void {
 
     const list = element('div', 'target-list');
     const heading = element('h3', undefined, '今晚可选目标');
+    const search = element('input', 'chart-search') as HTMLInputElement;
+    search.type = 'search';
+    search.placeholder = '搜索目标…';
+    search.autocomplete = 'off';
     const filters = element('div', 'chip-row');
     const items = element('div', 'target-items');
 
@@ -946,12 +954,60 @@ export function openStarChartPanel(context: StarChartContext): void {
 
     let selected = context.selectedId;
     let filter: TargetKind | 'all' = 'all';
+    let query = '';
+    let stargazerFound = false;
+    let specialNotified = false;
 
     const renderItems = () => {
       items.replaceChildren();
-      const shown = entries.filter((entry) => filter === 'all' || entry.target.kind === filter);
+
+      if (context.specialTarget) {
+        const special = context.specialTarget;
+        const card = element('div', 'target hidden-target');
+        card.append(
+          element('span', 'target-name', special.name),
+          element('span', 'target-meta', special.meta),
+          element('span', 'target-meta', special.detail),
+        );
+        items.append(card);
+        if (!specialNotified) {
+          specialNotified = true;
+          context.onEasterEgg?.('special-day');
+        }
+      }
+
+      if (query.includes('stargazer')) {
+        const card = element('div', 'target hidden-target');
+        card.append(
+          element('span', 'target-name', '隐藏目标 · STARGAZER'),
+          element('span', 'target-meta', '赤经 22h 37m · 赤纬 +34°24′ · 视星等 4.2 等'),
+          element(
+            'span',
+            'target-meta',
+            '你找到了藏在星图里的开发者留言：谢谢你在真实的星空下抬头。—— Stargazer 观测站',
+          ),
+        );
+        items.append(card);
+        if (!stargazerFound) {
+          stargazerFound = true;
+          context.onEasterEgg?.('stargazer');
+        }
+      }
+
+      const shown = entries.filter((entry) => {
+        if (filter !== 'all' && entry.target.kind !== filter) return false;
+        if (!query) return true;
+        return (
+          entry.target.name.toLowerCase().includes(query) ||
+          entry.target.catalog.toLowerCase().includes(query)
+        );
+      });
       if (shown.length === 0) {
-        items.append(element('p', 'muted', '这个分类今晚没有可显示的目标'));
+        if (query && !query.includes('stargazer')) {
+          items.append(element('p', 'muted', '没有找到匹配的目标'));
+        } else if (!context.specialTarget) {
+          items.append(element('p', 'muted', '这个分类今晚没有可显示的目标'));
+        }
         return;
       }
       for (const entry of shown) {
@@ -1011,9 +1067,14 @@ export function openStarChartPanel(context: StarChartContext): void {
       filters.append(button);
     }
 
+    search.addEventListener('input', () => {
+      query = search.value.trim().toLowerCase();
+      renderItems();
+    });
+
     renderItems();
     draw(selected);
-    list.append(heading, filters, items);
+    list.append(search, heading, filters, items);
     layout.append(canvas, list);
     body.append(layout);
     body.append(

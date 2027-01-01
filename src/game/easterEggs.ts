@@ -16,6 +16,24 @@ export const EASTER_EGGS: readonly EasterEggDefinition[] = [
     detail: '一只常驻观测站的猫，喜欢蹲在台阶边仰头看星星；走近会溜走，过一会儿又回来。',
   },
   {
+    id: 'cat-log',
+    name: '猫的观测日志',
+    hint: '连续几个不同的夜晚在同一观测点遇见那只猫。',
+    detail: '猫已经连续三个晚上出现在观测站。它似乎也有一本自己的观测日志。',
+  },
+  {
+    id: 'cat-gift',
+    name: '猫叼来的旧星图',
+    hint: '和猫混熟之后，再用双筒镜或走近看看它。',
+    detail: '猫叼来一张泛黄的旧星图：1998 年 11 月 14 日，仙女座大星系被红笔圈了出来。',
+  },
+  {
+    id: 'wish',
+    name: '流星许愿',
+    hint: '夜里到户外，对着流星按 G 许个愿。',
+    detail: '对着流星许愿后，当晚一定会有一颗火流星应约而来。',
+  },
+  {
     id: 'tape',
     name: '1998 年的磁带',
     hint: '装备间的小桌上除了观测笔记，还有一台旧录音机。',
@@ -74,5 +92,17 @@ export const EASTER_EGGS: readonly EasterEggDefinition[] = [
     name: '猫头鹰',
     hint: '夜里安静的时候仔细听听远处。',
     detail: '远处传来猫头鹰低沉的“咕—咕”声。',
+  },
+  {
+    id: 'hidden-target',
+    name: '隐藏目标',
+    hint: '在星图里找找，也许可以输入点什么。',
+    detail: '在星图搜索框输入 stargazer，找到了一段藏在星空里的开发者留言。',
+  },
+  {
+    id: 'special-day',
+    name: '特别的日子',
+    hint: '愚人节或儿童节打开星图看看。',
+    detail: '有些日子，星图里会多出一个不在星表里的目标。',
   },
 ];
