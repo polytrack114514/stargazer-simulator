@@ -1004,7 +1004,7 @@ export class Laptop {
       el(
         'p',
         'laptop-note',
-        '每台相机都会单独架在三脚架上摆在观测场，买回来就能走过去用；越好的相机曝光越短、出片打赏越高。',
+        '每台相机都会单独架在三脚架上摆在观测场，买回来就能走过去用；越好的相机曝光越短、堆栈上限越高、出片打赏越高。相机里按 I 调 ISO、按 H 开关构图网格。',
       ),
     );
 
@@ -1024,6 +1024,7 @@ export class Laptop {
       const rows: Array<[string, string]> = [
         ['曝光时间', `×${spec.exposureScale.toFixed(2)}`],
         ['照片打赏', `×${spec.tipBonus.toFixed(1)}`],
+        ['堆栈上限', `${spec.maxFrames} 帧`],
       ];
       for (const [key, value] of rows) {
         const row = el('div', 'scope-row');

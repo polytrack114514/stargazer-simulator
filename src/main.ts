@@ -141,6 +141,7 @@ const photoExifEl = must<HTMLSpanElement>('photo-exif');
 const photoStatusEl = must<HTMLSpanElement>('photo-status');
 const photoTrailsEl = must<HTMLSpanElement>('photo-trails');
 const photoFillEl = must<HTMLDivElement>('photo-fill');
+const photoGridEl = must<HTMLDivElement>('photo-grid');
 const cameraStatusEl = must<HTMLDivElement>('camera-status');
 const cameraStatusText = must<HTMLSpanElement>('camera-status-text');
 const fadeEl = must<HTMLDivElement>('fade');
@@ -518,6 +519,14 @@ const LENSES = [
   { mm: 85, fov: 16, label: '85 mm', seconds: 90 },
 ];
 
+/** 相机可调的 ISO 档位、对应曝光时间倍率与画质系数 */
+const ISO_OPTIONS = [800, 1600, 3200, 6400] as const;
+const ISO_EXPOSURE_SCALE: Record<number, number> = { 800: 1.35, 1600: 1, 3200: 0.72, 6400: 0.52 };
+const ISO_QUALITY: Record<number, number> = { 800: 1.08, 1600: 1, 3200: 0.95, 6400: 0.88 };
+let photoIso: number = 1600;
+/** 相机取景的三分线构图网格 */
+let photoGridOn = false;
+
 /** 7×50 双筒镜的视场 */
 const BINOCULAR_FOV = 7.5;
 
@@ -617,9 +626,16 @@ function currentCamera(): CameraSpec {
   return findCamera(state.cameraId);
 }
 
-/** 当前镜头在当前相机下的实际曝光时长（秒） */
+/** 当前镜头在当前相机与 ISO 下的实际曝光时长（秒） */
 function exposureSeconds(): number {
-  return Math.max(8, Math.round(LENSES[photo.lens].seconds * currentCamera().exposureScale));
+  return Math.max(
+    8,
+    Math.round(
+      LENSES[photo.lens].seconds *
+        currentCamera().exposureScale *
+        (ISO_EXPOSURE_SCALE[photoIso] ?? 1),
+    ),
+  );
 }
 
 function currentOptics(): ReturnType<typeof resolveOptics> {
@@ -2193,6 +2209,34 @@ function applyLens(index: number): void {
   photoEl.classList.toggle('fisheye', LENSES[index].mm === 8);
 }
 
+/** 循环切换 ISO：高感缩短曝光但噪点更多，低感更干净但要多等 */
+function cycleIso(): void {
+  if (mode !== 'camera') return;
+  if (photo.state !== 'idle') {
+    toast('等这次曝光结束再调 ISO');
+    return;
+  }
+  const index = ISO_OPTIONS.indexOf(photoIso as (typeof ISO_OPTIONS)[number]);
+  photoIso = ISO_OPTIONS[(index + 1) % ISO_OPTIONS.length];
+  const hint =
+    photoIso <= 800
+      ? '画面更干净，但要多等一会儿'
+      : photoIso >= 3200
+        ? '曝光更快，噪点会明显一些'
+        : '均衡档位';
+  toast(`ISO ${photoIso}：曝光约 ${exposureSeconds()} 秒，${hint}`);
+  syncTouchUi();
+}
+
+/** 开关取景三分线构图网格 */
+function togglePhotoGrid(): void {
+  if (mode !== 'camera') return;
+  photoGridOn = !photoGridOn;
+  photoGridEl.hidden = !photoGridOn;
+  toast(photoGridOn ? '构图网格：开（三分线）' : '构图网格：关');
+  syncTouchUi();
+}
+
 function enterCamera(unit: CameraUnit): void {
   if (mode === 'camera') return;
   if (photo.state === 'exposing' && photo.unit && photo.unit !== unit) {
@@ -2212,6 +2256,7 @@ function enterCamera(unit: CameraUnit): void {
   state.cameraId = unit.id;
   unit.view.group.visible = false;
   photoEl.hidden = false;
+  photoGridEl.hidden = !photoGridOn;
   deepSky?.setVisible(true);
   const selected = selectedTargetId ? findTarget(selectedTargetId) : null;
   if (selected && realDeepSkyImages) deepSky?.requestRealImage(selected);
@@ -2231,6 +2276,7 @@ function exitCamera(): void {
   if (activeCameraUnit) activeCameraUnit.view.group.visible = true;
   activeCameraUnit = null;
   photoEl.hidden = true;
+  photoGridEl.hidden = true;
   photoImageRow.hidden = true;
   deepSky?.setVisible(false);
   crosshair.hidden = false;
@@ -2242,10 +2288,11 @@ function exitCamera(): void {
 function startExposure(): void {
   if (!activeCameraUnit || photo.state === 'exposing') return;
   if (photo.state === 'ready') {
+    const maxFrames = activeCameraUnit.spec.maxFrames ?? 4;
     if (!photoStack || photoStack.lensIndex !== photo.lens) {
       collectPhoto();
-    } else if (photoStack.frames >= 4) {
-      toast('这张已经叠到 4 帧了，按 E 收起相机');
+    } else if (photoStack.frames >= maxFrames) {
+      toast(`这台相机最多叠 ${maxFrames} 帧，按 E 收起相机`);
       return;
     }
   }
@@ -2280,6 +2327,7 @@ function completeExposure(): void {
 
   const lens = LENSES[photo.lens];
   const seconds = exposureSeconds();
+  const iso = photoIso;
   const camera = photo.unit?.spec ?? currentCamera();
   const trails = meteors?.trailCount ?? 0;
   const fireballs = meteors?.fireballCount ?? 0;
@@ -2298,7 +2346,7 @@ function completeExposure(): void {
   const quality = evaluatePhoto({
     frames,
     lensMm: lens.mm,
-    cameraBonus: camera.tipBonus,
+    cameraBonus: camera.tipBonus * (ISO_QUALITY[iso] ?? 1),
     meteors: meteorsTotal,
     fireballs: fireballsTotal,
     eventBonus,
@@ -2324,7 +2372,7 @@ function completeExposure(): void {
   if (existing) {
     record =
       session.updateEntry(existing.id, {
-        catalog: `ISO 1600 · ${totalSeconds} s · ${frames} 帧`,
+        catalog: `ISO ${iso} · ${totalSeconds} s · ${frames} 帧`,
         note,
         meteors: meteorsTotal,
         fireballs: fireballsTotal,
@@ -2339,7 +2387,7 @@ function completeExposure(): void {
     record = session.addEntry({
       targetId: `photo-${lens.mm}`,
       targetName: `${lens.mm} mm 星空`,
-      catalog: `ISO 1600 · ${totalSeconds} s`,
+      catalog: `ISO ${iso} · ${totalSeconds} s`,
       kind: '星空照片',
       isoTime: state.time.toISOString(),
       site: `${state.latitude.toFixed(1)}°N ${state.longitude.toFixed(1)}°E`,
@@ -2366,7 +2414,7 @@ function completeExposure(): void {
       camera: camera.name,
       lens: lens.label,
       focalLengthMm: lens.mm,
-      iso: 1600,
+      iso,
       fNumber: 2.8,
       exposureSeconds: seconds,
       totalExposureSeconds: totalSeconds,
@@ -2396,7 +2444,7 @@ function completeExposure(): void {
     void persistAlbumPhoto(capturedFrame, {
       targetName: record.targetName,
       lensMm: lens.mm,
-      iso: 'ISO 1600',
+      iso: `ISO ${iso}`,
       seconds: totalSeconds,
       frames,
       grade: quality.grade,
@@ -2536,7 +2584,7 @@ function updatePhotoHud(dt: number): void {
 
   const lens = LENSES[photo.lens];
   photoLensEl.textContent = lens.label;
-  photoExifEl.textContent = `f/2.8 · ISO 1600 · 视场 ${lens.fov}°`;
+  photoExifEl.textContent = `f/2.8 · ISO ${photoIso} · 视场 ${lens.fov}°`;
 
   if (photo.state === 'exposing') {
     const total = exposureSeconds();
@@ -3417,6 +3465,10 @@ window.addEventListener('keydown', (event) => {
     toggleMute();
   } else if (event.code === 'KeyJ' && mode === 'scope') {
     cycleSunFilter();
+  } else if (event.code === 'KeyI' && mode === 'camera') {
+    cycleIso();
+  } else if (event.code === 'KeyH' && mode === 'camera') {
+    togglePhotoGrid();
   } else if (event.code === 'Space' && mode === 'camera') {
     if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
     else startExposure();
@@ -3551,6 +3603,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
       case 'lens':
         applyLens(Number(button.dataset.lens ?? 0));
         break;
+      case 'iso':
+        if (mode === 'camera') cycleIso();
+        break;
+      case 'grid':
+        if (mode === 'camera') togglePhotoGrid();
+        break;
       case 'shutter':
         if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
         else startExposure();
@@ -3588,6 +3646,12 @@ function syncTouchUi(): void {
 
   document.querySelectorAll<HTMLButtonElement>('[data-touch="lens"]').forEach((button) => {
     button.classList.toggle('active', Number(button.dataset.lens) === photo.lens);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="iso"]').forEach((button) => {
+    button.textContent = `ISO ${photoIso}`;
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-touch="grid"]').forEach((button) => {
+    button.classList.toggle('active', photoGridOn);
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-touch="finder"]').forEach((button) => {
@@ -4262,8 +4326,8 @@ function animate(): void {
   camera.layers.enable(1);
 
   const touchKey =
-    `${mode}|${photo.state}|${photo.lens}|${barlowOn}|${finderMode}|${binocularOn}|` +
-    `${vision.lightMode}|${fieldCase.visible}|${sunFilter}`;
+    `${mode}|${photo.state}|${photo.lens}|${photoIso}|${photoGridOn}|${barlowOn}|` +
+    `${finderMode}|${binocularOn}|${vision.lightMode}|${fieldCase.visible}|${sunFilter}`;
   if (touchKey !== lastTouchUiKey) {
     lastTouchUiKey = touchKey;
     syncTouchUi();

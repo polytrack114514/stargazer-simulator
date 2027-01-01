@@ -176,14 +176,17 @@ export async function decoratePhoto(
 
   // 曝光增益：曝光越久、堆栈越多，背景越透亮
   const gain = Math.min(1.42, 0.8 + Math.log2(1 + meta.seconds / 45) * 0.16 + (frames - 1) * 0.05);
+  // ISO 越高，画面里的传感器噪点越明显
+  const isoValue = Number((meta.iso.match(/\d+/) ?? ['1600'])[0]) || 1600;
+  const noiseScale = 0.55 + (isoValue / 1600) * 0.45;
   const data = ctx.getImageData(0, 0, width, height);
   const pixels = data.data;
   for (let i = 0; i < pixels.length; i += 4) {
     pixels[i] = Math.min(255, pixels[i] * gain);
     pixels[i + 1] = Math.min(255, pixels[i + 1] * gain);
     pixels[i + 2] = Math.min(255, pixels[i + 2] * gain);
-    // 轻微传感器噪点
-    const noise = (Math.random() - 0.5) * (4 + frames * 0.4);
+    // 传感器噪点随 ISO 变化
+    const noise = (Math.random() - 0.5) * (4 + frames * 0.4) * noiseScale;
     pixels[i] += noise;
     pixels[i + 1] += noise;
     pixels[i + 2] += noise;

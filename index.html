@@ -486,6 +486,27 @@
         box-shadow: 0 0 0 100vmax #000, inset 0 0 60px rgba(0, 0, 0, 0.55);
       }
 
+      .photo-grid {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .photo-grid[hidden] { display: none; }
+      #photo.fisheye .photo-grid { display: none; }
+
+      .photo-grid span {
+        position: absolute;
+        background: rgba(255, 255, 255, 0.26);
+      }
+
+      .photo-grid .pg-v { top: 0; bottom: 0; width: 1px; }
+      .photo-grid .pg-h { left: 0; right: 0; height: 1px; }
+      .photo-grid .pg-v1 { left: 33.333%; }
+      .photo-grid .pg-v2 { left: 66.666%; }
+      .photo-grid .pg-h1 { top: 33.333%; }
+      .photo-grid .pg-h2 { top: 66.666%; }
+
       #photo.fisheye .photo-frame {
         width: min(68vmin, 660px);
         aspect-ratio: 1 / 1;
@@ -2191,6 +2212,12 @@
         <span class="pc tr"></span>
         <span class="pc bl"></span>
         <span class="pc br"></span>
+        <div id="photo-grid" class="photo-grid" hidden>
+          <span class="pg-v pg-v1"></span>
+          <span class="pg-v pg-v2"></span>
+          <span class="pg-h pg-h1"></span>
+          <span class="pg-h pg-h2"></span>
+        </div>
       </div>
       <div class="photo-bar">
         <div class="photo-line">
@@ -2204,7 +2231,7 @@
         <div class="photo-line" id="photo-image-row" hidden><a id="photo-image-source" class="nasa-link" target="_blank" rel="noopener noreferrer">NASA 实拍图 · 查看来源 ↗</a></div>
         <div class="photo-progress"><div id="photo-fill"></div></div>
       </div>
-      <div class="photo-help">拖动鼠标取景 · 1–4 换镜头 · 空格 开始曝光 / 叠加一帧 · E 收起并取照片</div>
+      <div class="photo-help">拖动鼠标取景 · 1–4 换镜头 · I 调 ISO · H 构图网格 · 空格 开始曝光 / 叠加一帧 · E 收起并取照片</div>
     </div>
 
     <div id="tram" hidden>
@@ -2256,6 +2283,8 @@
           <button type="button" data-touch="lens" data-lens="1">25mm</button>
           <button type="button" data-touch="lens" data-lens="2">50mm</button>
           <button type="button" data-touch="lens" data-lens="3">85mm</button>
+          <button type="button" data-touch="iso">ISO 1600</button>
+          <button type="button" data-touch="grid">网格</button>
         </div>
         <div class="touch-row">
           <button type="button" id="touch-interact" data-touch="interact" class="primary">互动</button>
@@ -2304,7 +2333,7 @@
           <li><kbd>1</kbd> 掏出笔记本电脑（商店 / 天文社区）　<kbd>2</kbd> 照明：关 → 红光 → 白光</li>
           <li><kbd>3</kbd> 放下 / 收起铝箱（靠近望远镜时拆回箱子）</li>
           <li>买下电车后：走近按 <kbd>E</kbd> 上车，<kbd>W</kbd>/<kbd>S</kbd> 油门刹车，<kbd>A</kbd>/<kbd>D</kbd> 转向，<kbd>E</kbd> 下车</li>
-          <li><kbd>1</kbd>–<kbd>4</kbd> 相机模式换镜头　<kbd>空格</kbd> 曝光</li>
+          <li><kbd>1</kbd>–<kbd>4</kbd> 相机换镜头　<kbd>I</kbd> ISO　<kbd>H</kbd> 构图网格　<kbd>空格</kbd> 曝光</li>
         </ul>
         <ul class="keys touch-only">
           <li>左下摇杆走动，拖动屏幕转头 / 转镜筒</li>
