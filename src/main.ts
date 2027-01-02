@@ -223,6 +223,7 @@ const worlds: Record<LocationId, World> = {
   greenland: buildWorld('greenland'),
   desert: buildWorld('desert'),
   cherrysprings: buildWorld('cherrysprings'),
+  maunakea: buildWorld('maunakea'),
 };
 let currentLocation: LocationId = session.location;
 let world: World = worlds[currentLocation];
@@ -232,6 +233,7 @@ scene.add(
   worlds.greenland.group,
   worlds.desert.group,
   worlds.cherrysprings.group,
+  worlds.maunakea.group,
 );
 for (const id of Object.keys(worlds) as LocationId[]) worlds[id].group.visible = false;
 
@@ -719,10 +721,10 @@ function observationProfile(): {
       ? Math.min(1, photo.elapsed / exposureSeconds())
       : photo.state === 'ready' ? 1 : 0;
     return {
-      saturation: 1.3,
+      saturation: 1.05,
       scotopic: 0,
       exposure: progress,
-      milkyWay: 0.9 + progress * 0.35,
+      milkyWay: 0.28 + progress * 0.22,
       colorGain: 0.7 + progress * 0.4,
       label: progress > 0 ? '长曝光 · 真实色彩' : '相机取景',
     };
@@ -819,8 +821,8 @@ function applySkyLimit(): void {
           ? 1
           : 0;
     const cameraLimit =
-      7.4 +
-      progress * 2.4 -
+      6.0 +
+      progress * 1.1 -
       glare * 1.8 -
       cloudOcclusion() * 2.2 -
       pointingExtinction * 0.6 -

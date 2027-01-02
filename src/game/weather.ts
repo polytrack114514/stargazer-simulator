@@ -78,7 +78,15 @@ export function simulatedWeatherAt(location: LocationId, time: Date): WeatherInf
   // 离线时也给出温湿度，供观测条件与照片元数据使用
   const season = Math.cos(((time.getMonth() + 0.5) / 12) * Math.PI * 2);
   const temperatureC =
-    (location === 'greenland' ? -6 : location === 'desert' ? 12 : location === 'cherrysprings' ? 4 : 7) -
+    (location === 'greenland'
+      ? -6
+      : location === 'desert'
+        ? 12
+        : location === 'cherrysprings'
+          ? 4
+          : location === 'maunakea'
+            ? -2
+            : 7) -
     season * 7;
   const humidity = Math.max(
     28,

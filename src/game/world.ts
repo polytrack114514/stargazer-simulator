@@ -47,7 +47,7 @@ export interface CameraRigView {
   rotation: number;
 }
 
-export type WorldTheme = 'lijiang' | 'greenland' | 'desert' | 'cherrysprings';
+export type WorldTheme = 'lijiang' | 'greenland' | 'desert' | 'cherrysprings' | 'maunakea';
 
 export interface World {
   group: THREE.Group;
@@ -364,6 +364,123 @@ function makeDesertTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** 火山顶：暗红褐色的火山渣、碎石与少量残雪，没有植被。 */
+function makeVolcanicTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    let seed = 73_921;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+
+    ctx.fillStyle = '#3d342d';
+    ctx.fillRect(0, 0, size, size);
+
+    // 火山渣色斑：暗褐、铁锈红与灰白
+    for (let i = 0; i < 260; i += 1) {
+      const x = random() * size;
+      const y = random() * size;
+      const radius = 10 + random() * 54;
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      const tone = 0.06 + random() * 0.14;
+      const kind = random();
+      const r = kind > 0.7 ? 118 + random() * 40 : 62 + random() * 34;
+      const g = kind > 0.7 ? 76 + random() * 26 : 52 + random() * 26;
+      const b = kind > 0.7 ? 48 + random() * 18 : 44 + random() * 22;
+      gradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${tone})`);
+      gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 细碎火山砾
+    for (let i = 0; i < 1900; i += 1) {
+      const shade = 56 + random() * 80;
+      ctx.fillStyle = `rgba(${shade}, ${shade - 10}, ${shade - 20}, ${0.22 + random() * 0.34})`;
+      ctx.beginPath();
+      ctx.arc(random() * size, random() * size, 0.5 + random() * 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 零星浅色矿物与薄雪
+    for (let i = 0; i < 90; i += 1) {
+      const x = random() * size;
+      const y = random() * size;
+      const radius = 2 + random() * 9;
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      gradient.addColorStop(0, `rgba(210, 214, 218, ${0.18 + random() * 0.24})`);
+      gradient.addColorStop(1, 'rgba(210, 214, 218, 0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(20, 20);
+  return texture;
+}
+
+/** 冒纳凯阿山脊上的天文台圆顶群：远处一排白色圆顶，控制室透出一点暖光 */
+function buildObservatoryDomes(): THREE.Group {
+  const group = new THREE.Group();
+  const ridgeMaterial = new THREE.MeshStandardMaterial({ color: 0x2a211c, roughness: 1 });
+  const hill = new THREE.Mesh(
+    new THREE.SphereGeometry(62, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+    ridgeMaterial,
+  );
+  hill.scale.y = 0.11;
+  group.add(hill);
+
+  const domeMaterial = new THREE.MeshStandardMaterial({
+    color: 0xc8ccd2,
+    roughness: 0.55,
+    metalness: 0.15,
+  });
+  const slitMaterial = new THREE.MeshBasicMaterial({ color: 0x1a1d22 });
+  const windowMaterial = new THREE.MeshBasicMaterial({ color: 0x8a5a30 });
+  const domeGeometry = new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  const baseGeometry = new THREE.CylinderGeometry(1, 1.04, 1, 20);
+  const spots: Array<[number, number, number, number]> = [
+    [-22, 5.6, 2, 3.1],
+    [-7, 6.3, -3, 3.5],
+    [9, 6.2, 1, 3.3],
+    [24, 5.4, 4, 2.8],
+  ];
+  for (const [x, y, z, radius] of spots) {
+    const base = new THREE.Mesh(baseGeometry, domeMaterial);
+    base.position.set(x, y + 1.3, z);
+    base.scale.set(radius, 2.6, radius);
+    group.add(base);
+    const dome = new THREE.Mesh(domeGeometry, domeMaterial);
+    dome.position.set(x, y + 2.6, z);
+    dome.scale.setScalar(radius);
+    group.add(dome);
+    const slit = new THREE.Mesh(
+      new THREE.BoxGeometry(0.55, radius * 1.3, radius * 1.1),
+      slitMaterial,
+    );
+    slit.position.set(x, y + 2.6 + radius * 0.35, z);
+    group.add(slit);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.7, 0.1), windowMaterial);
+    win.position.set(x, y + 1.2, z + radius * 0.98);
+    group.add(win);
+  }
+  group.position.set(150, 0, -175);
+  group.rotation.y = 0.35;
+  return group;
+}
+
 /** 沙丘：场地外围一圈低矮的沙丘轮廓 */
 function buildDunes(count = 16): THREE.Group {
   const group = new THREE.Group();
@@ -621,20 +738,31 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   const greenland = theme === 'greenland';
   const desert = theme === 'desert';
   const meadow = theme === 'cherrysprings';
+  const volcanic = theme === 'maunakea';
 
   const groundTexture = desert
     ? makeDesertTexture()
     : greenland
       ? makeTundraTexture()
-      : makeGroundTexture();
+      : volcanic
+        ? makeVolcanicTexture()
+        : makeGroundTexture();
   groundTexture.wrapS = THREE.RepeatWrapping;
   groundTexture.wrapT = THREE.RepeatWrapping;
-  const groundRepeat = desert || greenland ? 340 : 410;
+  const groundRepeat = desert || greenland || volcanic ? 340 : 410;
   groundTexture.repeat.set(groundRepeat, groundRepeat);
   const ground = new THREE.Mesh(
     new THREE.CircleGeometry(520, 128),
     new THREE.MeshStandardMaterial({
-      color: desert ? 0xd9c29e : greenland ? 0xc3c8c5 : meadow ? 0x9fb08c : 0xbfc4b0,
+      color: desert
+        ? 0xd9c29e
+        : greenland
+          ? 0xc3c8c5
+          : volcanic
+            ? 0x9a8c80
+            : meadow
+              ? 0x9fb08c
+              : 0xbfc4b0,
       map: groundTexture,
       bumpMap: groundTexture,
       bumpScale: 0.05,
@@ -648,7 +776,7 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   const boundary = new THREE.Mesh(
     new THREE.RingGeometry(FIELD_RADIUS - 0.15, FIELD_RADIUS + 0.1, 160),
     new THREE.MeshBasicMaterial({
-      color: desert ? 0x7a6646 : 0x3a4038,
+      color: desert ? 0x7a6646 : volcanic ? 0x6e6258 : 0x3a4038,
       transparent: true,
       opacity: 0.22,
     }),
@@ -662,16 +790,20 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
     ? buildRidge(460, 26, 0x2c2419)
     : greenland
       ? buildRidge(460, 56, 0x1b2733)
-      : meadow
-        ? buildRidge(460, 16, 0x0b1420)
-        : buildRidge(460, 35, 0x070b13);
+      : volcanic
+        ? buildRidge(460, 22, 0x15110f)
+        : meadow
+          ? buildRidge(460, 16, 0x0b1420)
+          : buildRidge(460, 35, 0x070b13);
   const nearRidge = desert
     ? buildRidge(320, 12, 0x3c3021)
     : greenland
       ? buildRidge(320, 25, 0x273543)
-      : meadow
-        ? buildRidge(320, 7, 0x101a22)
-        : buildRidge(320, 15, 0x0a1018);
+      : volcanic
+        ? buildRidge(320, 10, 0x1e1714)
+        : meadow
+          ? buildRidge(320, 7, 0x101a22)
+          : buildRidge(320, 15, 0x0a1018);
   group.add(farRidge, nearRidge);
 
   if (greenland) {
@@ -680,6 +812,9 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   } else if (desert) {
     // 荒漠：沙丘、砾石，没有草也没有树
     group.add(buildDunes(), buildBoulders(90, 0x8a7258));
+  } else if (volcanic) {
+    // 冒纳凯阿火山顶：火山渣、砾石、零星残雪与远处天文台圆顶
+    group.add(buildSnowFields(22), buildBoulders(90, 0x3a3029), buildObservatoryDomes());
   } else {
     group.add(buildGrass(meadow ? 17000 : 15000));
     if (meadow) {
@@ -695,7 +830,7 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
     }
   }
   const treeLine =
-    greenland || desert
+    greenland || desert || volcanic
       ? null
       : meadow
         ? buildTreeLine(520, 158, 65)
@@ -1135,10 +1270,18 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
 
   const ambientNight = new THREE.Color(0x4a1c18);
   const ambientDay = new THREE.Color(0xdfe8f2);
-  const farNight = new THREE.Color(desert ? 0x2c2419 : greenland ? 0x1b2733 : 0x070b13);
-  const farDay = new THREE.Color(desert ? 0x9a8468 : greenland ? 0xa7bccd : 0x63768c);
-  const nearNight = new THREE.Color(desert ? 0x3c3021 : greenland ? 0x273543 : 0x0a1018);
-  const nearDay = new THREE.Color(desert ? 0xb59a78 : greenland ? 0xbfd0dc : 0x77858f);
+  const farNight = new THREE.Color(
+    desert ? 0x2c2419 : greenland ? 0x1b2733 : volcanic ? 0x15110f : 0x070b13,
+  );
+  const farDay = new THREE.Color(
+    desert ? 0x9a8468 : greenland ? 0xa7bccd : volcanic ? 0x7a6a5c : 0x63768c,
+  );
+  const nearNight = new THREE.Color(
+    desert ? 0x3c3021 : greenland ? 0x273543 : volcanic ? 0x1e1714 : 0x0a1018,
+  );
+  const nearDay = new THREE.Color(
+    desert ? 0xb59a78 : greenland ? 0xbfd0dc : volcanic ? 0x8c7a68 : 0x77858f,
+  );
   const treeNight = new THREE.Color(0x060a10);
   const treeDay = new THREE.Color(0x33452f);
 

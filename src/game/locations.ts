@@ -1,6 +1,6 @@
 /** 可去的观测地点。机票价格与坐标都放在这里，界面和场景共用。 */
 
-export type LocationId = 'lijiang' | 'greenland' | 'desert' | 'cherrysprings';
+export type LocationId = 'lijiang' | 'greenland' | 'desert' | 'cherrysprings' | 'maunakea';
 
 export interface LocationInfo {
   id: LocationId;
@@ -83,6 +83,20 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
     sqm: 21.9,
     description:
       '美国宾夕法尼亚州北部的暗夜公园：开阔的草甸被铁杉与阔叶林环绕，地平线上是低缓的阿巴拉契亚山脊。',
+  },
+  maunakea: {
+    id: 'maunakea',
+    name: '冒纳凯阿',
+    region: '美国 · 夏威夷',
+    latitude: 19.8207,
+    longitude: -155.4681,
+    altitudeM: 4205,
+    travelCost: 32_000,
+    aurora: false,
+    bortle: 1,
+    sqm: 22.0,
+    description:
+      '夏威夷大岛 4205 米的火山顶，云海压在脚下，远处山脊上立着一排天文台圆顶；空气极干、视宁度极稳，是北半球最好的观星地之一。',
   },
 };
 
