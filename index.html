@@ -841,8 +841,8 @@
       .map-info li span { color: var(--muted); flex: none; }
       .map-info li b { font-weight: 500; text-align: right; word-break: break-word; }
 
-      .map-actions { display: flex; gap: 8px; }
-      .map-actions button { flex: 1; padding: 9px 10px; border-radius: 9px; font-size: 13px; }
+      .map-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+      .map-actions button { flex: 1 1 120px; padding: 9px 10px; border-radius: 9px; font-size: 13px; }
 
       body.touch #map-panel { padding: 8px; }
       body.touch .map-body { grid-template-columns: 1fr; gap: 10px; padding: 10px; }
@@ -2430,6 +2430,7 @@
             </ul>
             <div class="map-actions">
               <button id="map-confirm" type="button" class="primary" disabled>确定前往</button>
+              <button id="map-call" type="button">自动来车</button>
               <button id="map-cancel" type="button">关闭</button>
             </div>
           </div>

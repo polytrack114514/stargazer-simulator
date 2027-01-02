@@ -58,14 +58,14 @@ export class Tram {
 
   constructor() {
     const bodyMaterial = new THREE.MeshStandardMaterial({
-      color: 0x9aa2ab,
-      roughness: 0.34,
-      metalness: 0.55,
+      color: 0x929aa4,
+      roughness: 0.28,
+      metalness: 0.62,
     });
     const glassMaterial = new THREE.MeshStandardMaterial({
-      color: 0x13243d,
-      roughness: 0.12,
-      metalness: 0.72,
+      color: 0x101f36,
+      roughness: 0.1,
+      metalness: 0.78,
     });
     const darkMaterial = new THREE.MeshStandardMaterial({
       color: 0x15181d,
@@ -106,6 +106,12 @@ export class Tram {
     const cabin = new THREE.Mesh(extrudedProfile(cabinShape, 1.22, 0.06), glassMaterial);
     this.exterior.add(cabin);
 
+    // 车顶灰色饰板，让全景玻璃座舱有层次
+    const roof = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), bodyMaterial);
+    roof.scale.set(0.5, 0.055, 0.78);
+    roof.position.set(0, 1.7, 0.2);
+    this.exterior.add(roof);
+
     // 四个车轮：轮胎 + 银色轮毂 + 五根辐条
     const tireGeometry = new THREE.CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, 0.26, 24);
     const rimGeometry = new THREE.CylinderGeometry(0.21, 0.21, 0.27, 16);
@@ -135,11 +141,43 @@ export class Tram {
       this.wheelPivots.push(pivot);
     }
 
-    // 前脸：黑色下格栅、细长灯带与两盏前灯
+    // 轮拱、侧裙、前后包围与腰线饰条
+    const archGeometry = new THREE.TorusGeometry(0.45, 0.06, 8, 18, Math.PI);
+    for (const [wx, wz] of [
+      [-0.85, -1.18],
+      [0.85, -1.18],
+      [-0.85, 1.18],
+      [0.85, 1.18],
+    ]) {
+      const arch = new THREE.Mesh(archGeometry, darkMaterial);
+      arch.rotation.y = Math.PI / 2;
+      arch.position.set(wx, WHEEL_RADIUS, wz);
+      this.exterior.add(arch);
+    }
+    for (const side of [-1, 1]) {
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 2.05), darkMaterial);
+      skirt.position.set(side * 0.86, 0.36, 0);
+      this.exterior.add(skirt);
+      const beltTrim = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.03, 1.95), rimMaterial);
+      beltTrim.position.set(side * 0.845, 0.99, 0.08);
+      this.exterior.add(beltTrim);
+    }
+    const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.06, 0.16), darkMaterial);
+    frontSplitter.position.set(0, 0.34, -1.97);
+    this.exterior.add(frontSplitter);
+    const rearDiffuser = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.14), darkMaterial);
+    rearDiffuser.position.set(0, 0.38, 1.98);
+    this.exterior.add(rearDiffuser);
+
+    // 前脸：黑色下格栅、日行灯带与两盏前灯
     const frontMaterial = new THREE.MeshBasicMaterial({ color: 0xfff4d6 });
+    const drlMaterial = new THREE.MeshBasicMaterial({ color: 0xdfe8ff });
     const intake = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.14, 0.05), darkMaterial);
     intake.position.set(0, 0.56, -2.03);
     this.exterior.add(intake);
+    const drl = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.03, 0.045), drlMaterial);
+    drl.position.set(0, 0.7, -2.03);
+    this.exterior.add(drl);
     const noseStrip = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.04), darkMaterial);
     noseStrip.position.set(0, 0.84, -2.03);
     this.exterior.add(noseStrip);
@@ -171,15 +209,25 @@ export class Tram {
     plate.position.set(0, 0.62, 2.055);
     this.exterior.add(plate);
 
-    // 后视镜与门把手
+    // 后视镜（带支杆与镜面）、门把手与车顶天线
     for (const side of [-1, 1]) {
-      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.12), bodyMaterial);
-      mirror.position.set(side * 0.98, 1.16, -0.62);
+      const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, 0.04), darkMaterial);
+      stalk.position.set(side * 0.9, 1.11, -0.62);
+      this.exterior.add(stalk);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.085, 0.11), bodyMaterial);
+      mirror.position.set(side * 0.99, 1.16, -0.62);
       this.exterior.add(mirror);
+      const mirrorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.06, 0.02), darkMaterial);
+      mirrorGlass.position.set(side * 0.99, 1.16, -0.565);
+      this.exterior.add(mirrorGlass);
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.16), darkMaterial);
       handle.position.set(side * 0.85, 0.96, 0.25);
       this.exterior.add(handle);
     }
+    const antenna = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.26), darkMaterial);
+    antenna.position.set(0, 1.76, 0.95);
+    antenna.rotation.x = -0.35;
+    this.exterior.add(antenna);
 
     this.group.add(this.exterior);
 

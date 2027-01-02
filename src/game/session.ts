@@ -218,6 +218,9 @@ interface SavedState {
   plans?: string[];
   /** 守到日出的次数 */
   nightWatches?: number;
+  /** 电车累计里程（km）与剩余续航（km） */
+  tramOdometerKm?: number;
+  tramRangeKm?: number;
   /** 最近一次保存的时间戳（毫秒），用于存档槽位列表 */
   updatedAt?: number;
 }
@@ -256,6 +259,9 @@ export class Session {
   readonly claimedPlans = new Set<string>();
   /** 守到日出的次数 */
   nightWatches = 0;
+  /** 电车累计里程（km）与剩余续航（km），刷新后保留 */
+  tramOdometerKm = 0;
+  tramRangeKm = -1;
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
   /** 累计观测记录条数，日志被裁剪后仍然保留 */
@@ -314,6 +320,12 @@ export class Session {
     if (typeof parsed.nightWatches === 'number' && Number.isFinite(parsed.nightWatches)) {
       this.nightWatches = Math.max(0, Math.floor(parsed.nightWatches));
     }
+    if (typeof parsed.tramOdometerKm === 'number' && Number.isFinite(parsed.tramOdometerKm)) {
+      this.tramOdometerKm = Math.max(0, parsed.tramOdometerKm);
+    }
+    if (typeof parsed.tramRangeKm === 'number' && Number.isFinite(parsed.tramRangeKm)) {
+      this.tramRangeKm = Math.max(0, parsed.tramRangeKm);
+    }
     if (Array.isArray(parsed.discovered)) {
       for (const id of ids(parsed.discovered)) this.discovered.add(id);
     } else {
@@ -365,6 +377,8 @@ export class Session {
       achievements: [...this.claimedAchievements],
       plans: [...this.claimedPlans],
       nightWatches: this.nightWatches,
+      tramOdometerKm: this.tramOdometerKm,
+      tramRangeKm: this.tramRangeKm,
       updatedAt: Date.now(),
     };
     try {
@@ -384,6 +398,21 @@ export class Session {
     this.money -= amount;
     this.save();
     return true;
+  }
+
+  /** 保存电车当前里程与续航，刷新页面后继续沿用 */
+  setTramState(odometerKm: number, rangeKm: number): void {
+    const nextOdometer = Math.max(0, odometerKm);
+    const nextRange = Math.max(0, rangeKm);
+    if (
+      Math.abs(nextOdometer - this.tramOdometerKm) < 1e-6 &&
+      Math.abs(nextRange - this.tramRangeKm) < 1e-6
+    ) {
+      return;
+    }
+    this.tramOdometerKm = nextOdometer;
+    this.tramRangeKm = nextRange;
+    this.save();
   }
 
   /** 记录当前所在地点，刷新后能回到同一片星空下 */

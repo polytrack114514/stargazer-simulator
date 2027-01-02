@@ -173,6 +173,7 @@ const mapInfoScopesEl = must<HTMLElement>('map-info-scopes');
 const mapInfoHouseEl = must<HTMLElement>('map-info-house');
 const mapInfoDestEl = must<HTMLElement>('map-info-dest');
 const mapConfirmBtn = must<HTMLButtonElement>('map-confirm');
+const mapCallBtn = must<HTMLButtonElement>('map-call');
 const mapCancelBtn = must<HTMLButtonElement>('map-cancel');
 const mapCloseBtn = must<HTMLButtonElement>('map-close');
 
@@ -263,17 +264,44 @@ player.setRectBounds(room.bounds);
 
 /** 买下的电车；停在当前观测点小屋旁 */
 const tram = new Tram();
+// 从存档恢复里程与剩余续航，刷新页面不会重置
+tram.odometerKm = session.tramOdometerKm;
+tram.rangeKm = session.tramRangeKm >= 0 ? session.tramRangeKm : TRAM_SPEC.rangeKm;
 const TRAM_PARK = { x: 1, z: 12, yaw: -Math.PI / 2 };
+let tramSaveTimer = 0;
 tram.place(TRAM_PARK.x, TRAM_PARK.z, TRAM_PARK.yaw);
 tram.group.visible = false;
 scene.add(tram.group);
 const tramObstacle: Obstacle = { x: tram.x, z: tram.z, radius: 1.55 };
-/** 电车自动驾驶目标点；为 null 表示没有在自动驾驶 */
-let autopilot: { x: number; z: number } | null = null;
+interface AutopilotState {
+  x: number;
+  z: number;
+  /** 自动来车：目标持续跟随玩家当前位置 */
+  followPlayer: boolean;
+  path: Array<{ x: number; z: number }>;
+  index: number;
+  replanTimer: number;
+  stuckTimer: number;
+}
+/** 电车自动驾驶状态；为 null 表示没有在自动驾驶 */
+let autopilot: AutopilotState | null = null;
 function tramOwned(): boolean {
   return session.isOwned(TRAM_SPEC.id);
 }
+function saveTramProgress(): void {
+  if (!tramOwned()) return;
+  session.setTramState(tram.odometerKm, tram.rangeKm);
+}
+
+window.addEventListener('beforeunload', saveTramProgress);
+window.addEventListener('pagehide', saveTramProgress);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveTramProgress();
+});
+
 function parkTram(): void {
+  saveTramProgress();
+  autopilot = null;
   tram.place(TRAM_PARK.x, TRAM_PARK.z, TRAM_PARK.yaw);
   tram.setInterior(false);
   tram.setHeadlights(false);
@@ -320,6 +348,15 @@ function syncMapControls(): void {
       : mapDestination
         ? '确定前往'
         : '请选择目的地';
+  const summoning = autopilot?.followPlayer === true;
+  mapCallBtn.disabled = !owned || mode === 'tram';
+  mapCallBtn.textContent = !owned
+    ? '未拥有电车'
+    : mode === 'tram'
+      ? '已在车内'
+      : summoning
+        ? '取消来车'
+        : '自动来车';
 }
 
 function drawMap(): void {
@@ -344,7 +381,7 @@ function drawMap(): void {
   ctx.setLineDash([4, 6]);
   ctx.strokeStyle = 'rgba(127, 178, 255, 0.12)';
   ctx.lineWidth = 1;
-  for (const r of [50, 100]) {
+  for (const r of [50, 100, 150, 200]) {
     ctx.beginPath();
     ctx.arc(MAP_CENTER, MAP_CENTER, r * MAP_SCALE, 0, Math.PI * 2);
     ctx.stroke();
@@ -363,14 +400,18 @@ function drawMap(): void {
   if (house) {
     const a = worldToMap(house.minX, house.minZ);
     const b = worldToMap(house.maxX, house.maxZ);
+    const cx = (a.x + b.x) / 2;
+    const cy = (a.y + b.y) / 2;
+    const w = Math.max(14, b.x - a.x);
+    const h = Math.max(12, b.y - a.y);
     ctx.fillStyle = '#5b3f29';
-    ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
     ctx.strokeStyle = '#d7a36a';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
     ctx.fillStyle = '#f0d4ae';
     ctx.font = '11px system-ui, sans-serif';
-    ctx.fillText('小屋', (a.x + b.x) / 2, b.y + 10);
+    ctx.fillText('小屋', cx, cy + h / 2 + 10);
   }
 
   // 望远镜：编号圆点，对应右侧信息列表
@@ -434,9 +475,24 @@ function drawMap(): void {
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillText(inTram ? '玩家（车内）' : '玩家', pp.x, pp.y + 20);
 
+  // 自动驾驶规划路径
+  if (autopilot && autopilot.path.length > 0) {
+    const start = worldToMap(tram.x, tram.z);
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    for (const wp of autopilot.path) {
+      const mp = worldToMap(wp.x, wp.z);
+      ctx.lineTo(mp.x, mp.y);
+    }
+    ctx.strokeStyle = 'rgba(143, 227, 180, 0.8)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
   // 目的地与从电车出发的虚线
-  if (mapDestination) {
-    const d = worldToMap(mapDestination.x, mapDestination.z);
+  const target = mapDestination ?? (autopilot ? { x: autopilot.x, z: autopilot.z } : null);
+  if (target) {
+    const d = worldToMap(target.x, target.z);
     const from = worldToMap(tram.x, tram.z);
     ctx.setLineDash([5, 5]);
     ctx.strokeStyle = 'rgba(255, 190, 110, 0.75)';
@@ -492,6 +548,11 @@ function drawMap(): void {
     const dist = Math.hypot(mapDestination.x - tram.x, mapDestination.z - tram.z);
     mapInfoDestEl.textContent =
       `(${mapDestination.x.toFixed(1)}, ${mapDestination.z.toFixed(1)}) · 距电车 ${Math.round(dist)} m`;
+  } else if (autopilot) {
+    const dist = Math.hypot(autopilot.x - tram.x, autopilot.z - tram.z);
+    mapInfoDestEl.textContent = autopilot.followPlayer
+      ? `自动来车中 · 距玩家 ${Math.round(dist)} m`
+      : `自动驾驶中 · 距目标 ${Math.round(dist)} m`;
   } else {
     mapInfoDestEl.textContent = '点击地图选择';
   }
@@ -533,6 +594,298 @@ function closeMap(): void {
   if (sceneMode === 'field') requestLock();
 }
 
+/* ------------------------------------------------ 电车路径规划（A* 网格） */
+
+const NAV_CELL = 2.5;
+const NAV_HALF = FIELD_RADIUS + 6;
+const NAV_SIZE = Math.ceil((NAV_HALF * 2) / NAV_CELL);
+let navGridCache: { world: World; count: number; grid: Uint8Array } | null = null;
+
+function navCellIndex(x: number, z: number): number {
+  const ix = Math.max(0, Math.min(NAV_SIZE - 1, Math.floor((x + NAV_HALF) / NAV_CELL)));
+  const iz = Math.max(0, Math.min(NAV_SIZE - 1, Math.floor((z + NAV_HALF) / NAV_CELL)));
+  return iz * NAV_SIZE + ix;
+}
+
+function navCellCenter(index: number): { x: number; z: number } {
+  const ix = index % NAV_SIZE;
+  const iz = Math.floor(index / NAV_SIZE);
+  return { x: -NAV_HALF + (ix + 0.5) * NAV_CELL, z: -NAV_HALF + (iz + 0.5) * NAV_CELL };
+}
+
+function buildNavGrid(): Uint8Array {
+  const grid = new Uint8Array(NAV_SIZE * NAV_SIZE);
+  for (let iz = 0; iz < NAV_SIZE; iz += 1) {
+    for (let ix = 0; ix < NAV_SIZE; ix += 1) {
+      const x = -NAV_HALF + (ix + 0.5) * NAV_CELL;
+      const z = -NAV_HALF + (iz + 0.5) * NAV_CELL;
+      let blocked = Math.hypot(x, z) > FIELD_RADIUS - 2.5;
+      if (!blocked) {
+        for (const obstacle of world.obstacles) {
+          if (Math.hypot(x - obstacle.x, z - obstacle.z) < obstacle.radius + 1.9) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) {
+        for (const box of world.boxes) {
+          if (
+            x > box.minX - 2.1 &&
+            x < box.maxX + 2.1 &&
+            z > box.minZ - 2.1 &&
+            z < box.maxZ + 2.1
+          ) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) grid[iz * NAV_SIZE + ix] = 1;
+    }
+  }
+  return grid;
+}
+
+function getNavGrid(): Uint8Array {
+  const count = world.obstacles.length;
+  if (navGridCache && navGridCache.world === world && navGridCache.count === count) {
+    return navGridCache.grid;
+  }
+  const grid = buildNavGrid();
+  navGridCache = { world, count, grid };
+  return grid;
+}
+
+function nearestFreeCell(grid: Uint8Array, index: number): number {
+  if (!grid[index]) return index;
+  const cx = index % NAV_SIZE;
+  const cz = Math.floor(index / NAV_SIZE);
+  for (let r = 1; r < 30; r += 1) {
+    for (let dz = -r; dz <= r; dz += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+        const ix = cx + dx;
+        const iz = cz + dz;
+        if (ix < 0 || iz < 0 || ix >= NAV_SIZE || iz >= NAV_SIZE) continue;
+        const idx = iz * NAV_SIZE + ix;
+        if (!grid[idx]) return idx;
+      }
+    }
+  }
+  return index;
+}
+
+function navLineClear(
+  grid: Uint8Array,
+  a: { x: number; z: number },
+  b: { x: number; z: number },
+): boolean {
+  const distance = Math.hypot(b.x - a.x, b.z - a.z);
+  const steps = Math.max(1, Math.ceil(distance / 1.0));
+  for (let i = 1; i <= steps; i += 1) {
+    const t = i / steps;
+    const x = a.x + (b.x - a.x) * t;
+    const z = a.z + (b.z - a.z) * t;
+    if (grid[navCellIndex(x, z)]) return false;
+  }
+  return true;
+}
+
+function findTramPath(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+): Array<{ x: number; z: number }> {
+  const grid = getNavGrid();
+  const start = nearestFreeCell(grid, navCellIndex(fromX, fromZ));
+  const rawGoal = navCellIndex(toX, toZ);
+  const goal = nearestFreeCell(grid, rawGoal);
+  const goalPoint = grid[rawGoal] ? navCellCenter(goal) : { x: toX, z: toZ };
+  if (start === goal) return [goalPoint];
+
+  const total = NAV_SIZE * NAV_SIZE;
+  const gScore = new Float32Array(total).fill(Infinity);
+  const cameFrom = new Int32Array(total).fill(-1);
+  const closed = new Uint8Array(total);
+  const heap: Array<{ idx: number; f: number }> = [];
+  const push = (idx: number, f: number): void => {
+    heap.push({ idx, f });
+    let i = heap.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (heap[parent].f <= heap[i].f) break;
+      [heap[parent], heap[i]] = [heap[i], heap[parent]];
+      i = parent;
+    }
+  };
+  const pop = (): { idx: number; f: number } => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const left = i * 2 + 1;
+        const right = left + 1;
+        let smallest = i;
+        if (left < heap.length && heap[left].f < heap[smallest].f) smallest = left;
+        if (right < heap.length && heap[right].f < heap[smallest].f) smallest = right;
+        if (smallest === i) break;
+        [heap[smallest], heap[i]] = [heap[i], heap[smallest]];
+        i = smallest;
+      }
+    }
+    return top;
+  };
+  const gx = goal % NAV_SIZE;
+  const gz = Math.floor(goal / NAV_SIZE);
+  const heuristic = (idx: number): number => {
+    const ix = idx % NAV_SIZE;
+    const iz = Math.floor(idx / NAV_SIZE);
+    const dx = Math.abs(ix - gx);
+    const dz = Math.abs(iz - gz);
+    return dx + dz + (Math.SQRT2 - 2) * Math.min(dx, dz);
+  };
+  const directions: Array<[number, number, number]> = [
+    [1, 0, 1],
+    [-1, 0, 1],
+    [0, 1, 1],
+    [0, -1, 1],
+    [1, 1, Math.SQRT2],
+    [1, -1, Math.SQRT2],
+    [-1, 1, Math.SQRT2],
+    [-1, -1, Math.SQRT2],
+  ];
+
+  gScore[start] = 0;
+  push(start, heuristic(start));
+  let found = false;
+  while (heap.length > 0) {
+    const { idx } = pop();
+    if (closed[idx]) continue;
+    if (idx === goal) {
+      found = true;
+      break;
+    }
+    closed[idx] = 1;
+    const ix = idx % NAV_SIZE;
+    const iz = Math.floor(idx / NAV_SIZE);
+    for (const [dx, dz, cost] of directions) {
+      const nx = ix + dx;
+      const nz = iz + dz;
+      if (nx < 0 || nz < 0 || nx >= NAV_SIZE || nz >= NAV_SIZE) continue;
+      const next = nz * NAV_SIZE + nx;
+      if (grid[next] || closed[next]) continue;
+      // 禁止斜穿墙角
+      if (dx !== 0 && dz !== 0 && (grid[iz * NAV_SIZE + nx] || grid[nz * NAV_SIZE + ix])) {
+        continue;
+      }
+      const tentative = gScore[idx] + cost;
+      if (tentative < gScore[next]) {
+        gScore[next] = tentative;
+        cameFrom[next] = idx;
+        push(next, tentative + heuristic(next));
+      }
+    }
+  }
+  if (!found) return [goalPoint];
+
+  const cells: number[] = [];
+  let current = goal;
+  while (current !== -1) {
+    cells.push(current);
+    if (current === start) break;
+    current = cameFrom[current];
+  }
+  cells.reverse();
+  const points = cells.map((idx, i) => {
+    if (i === 0) return { x: fromX, z: fromZ };
+    if (i === cells.length - 1) return goalPoint;
+    return navCellCenter(idx);
+  });
+
+  // 拉直路径：能直线通过就跳过中间航点
+  const simplified: Array<{ x: number; z: number }> = [{ x: fromX, z: fromZ }];
+  let anchor = 0;
+  while (anchor < points.length - 1) {
+    let next = anchor + 1;
+    for (let j = points.length - 1; j > anchor + 1; j -= 1) {
+      if (navLineClear(grid, points[anchor], points[j])) {
+        next = j;
+        break;
+      }
+    }
+    simplified.push(points[next]);
+    anchor = next;
+  }
+  simplified.shift();
+  return simplified.length > 0 ? simplified : [goalPoint];
+}
+
+/** 每帧自动驾驶控制：沿规划路径行驶、平滑转向、到点刹停 */
+function updateAutopilot(dt: number): { throttle: number; steer: number } {
+  const state = autopilot;
+  if (!state) return { throttle: 0, steer: 0 };
+  const targetX = state.followPlayer ? player.position.x : state.x;
+  const targetZ = state.followPlayer ? player.position.z : state.z;
+  state.x = targetX;
+  state.z = targetZ;
+  state.replanTimer -= dt;
+  if (state.path.length === 0 || state.replanTimer <= 0) {
+    state.path = findTramPath(tram.x, tram.z, targetX, targetZ);
+    state.index = 0;
+    state.replanTimer = 0.9;
+  }
+
+  const distance = Math.hypot(targetX - tram.x, targetZ - tram.z);
+  const lastPoint = state.path[state.path.length - 1] ?? { x: targetX, z: targetZ };
+  const remainingToEnd = Math.hypot(lastPoint.x - tram.x, lastPoint.z - tram.z);
+  const stopDistance = state.followPlayer ? 3.8 : 2.2 + Math.abs(tram.speed) * 0.18;
+  const nearEnd = state.followPlayer ? distance < stopDistance : remainingToEnd < stopDistance;
+  if (nearEnd) {
+    state.stuckTimer = 0;
+    const throttle = tram.speed > 0.4 ? -0.4 : 0;
+    if (Math.abs(tram.speed) < 0.35) {
+      const message = state.followPlayer ? '电车已到达你身边' : '自动驾驶：已到达目的地';
+      autopilot = null;
+      toast(message, true);
+    }
+    return { throttle, steer: 0 };
+  }
+
+  if (Math.abs(tram.speed) < 0.2) state.stuckTimer += dt;
+  else state.stuckTimer = 0;
+  if (state.stuckTimer > 2.6) {
+    autopilot = null;
+    toast('自动驾驶受阻，已停下', true);
+    return { throttle: 0, steer: 0 };
+  }
+
+  while (state.index < state.path.length - 1) {
+    const waypoint = state.path[state.index];
+    if (Math.hypot(waypoint.x - tram.x, waypoint.z - tram.z) < 3.0) {
+      state.index += 1;
+    } else {
+      break;
+    }
+  }
+  const waypoint = state.path[Math.min(state.index, state.path.length - 1)];
+  const wx = waypoint.x - tram.x;
+  const wz = waypoint.z - tram.z;
+  const targetYaw = Math.atan2(-wx, -wz);
+  let error = targetYaw - tram.yaw;
+  error = Math.atan2(Math.sin(error), Math.cos(error));
+  const steer = clamp(error * 2.2, -1, 1);
+  const cruise = Math.min(13, 3.2 + distance * 0.15);
+  const align = 1 - Math.min(1, Math.abs(error) / 2.2) * 0.65;
+  const desiredSpeed = Math.max(distance > 8 ? 2.0 : 0.8, cruise * align);
+  const diff = desiredSpeed - tram.speed;
+  const throttle = diff > 0 ? clamp(diff * 0.45 + 0.12, 0, 1) : clamp(diff * 0.5, -0.6, 0);
+  return { throttle, steer };
+}
+
 /** 启动电车自动驾驶：关掉地图，由主循环平滑转向并开到目标点 */
 function startAutopilot(destination: { x: number; z: number }): void {
   if (!tramOwned()) {
@@ -548,9 +901,45 @@ function startAutopilot(destination: { x: number; z: number }): void {
     toast('目的地就在电车旁边');
     return;
   }
-  autopilot = { x: destination.x, z: destination.z };
+  autopilot = {
+    x: destination.x,
+    z: destination.z,
+    followPlayer: false,
+    path: [],
+    index: 0,
+    replanTimer: 0,
+    stuckTimer: 0,
+  };
   closeMap();
   toast(`自动驾驶启动：前往目标点（约 ${Math.round(distance)} 米），按 F 可取消`, true);
+}
+
+/** 自动来车：电车自动规划路线，开到玩家当前位置 */
+function callTramToPlayer(): void {
+  if (!tramOwned()) {
+    toast('还没有电车，先去商店购买');
+    return;
+  }
+  if (mode === 'tram') {
+    toast('你已经在车里了');
+    return;
+  }
+  const distance = Math.hypot(player.position.x - tram.x, player.position.z - tram.z);
+  if (distance < 4) {
+    toast('电车就在你旁边');
+    return;
+  }
+  autopilot = {
+    x: player.position.x,
+    z: player.position.z,
+    followPlayer: true,
+    path: [],
+    index: 0,
+    replanTimer: 0,
+    stuckTimer: 0,
+  };
+  closeMap();
+  toast('已召唤电车，正在自动驶来…', true);
 }
 
 mapCanvas.addEventListener('click', (event) => {
@@ -566,6 +955,15 @@ mapCanvas.addEventListener('click', (event) => {
 
 mapConfirmBtn.addEventListener('click', () => {
   if (mapDestination) startAutopilot(mapDestination);
+});
+mapCallBtn.addEventListener('click', () => {
+  if (autopilot?.followPlayer) {
+    autopilot = null;
+    toast('已取消自动来车');
+    drawMap();
+    return;
+  }
+  callTramToPlayer();
 });
 mapCancelBtn.addEventListener('click', closeMap);
 mapCloseBtn.addEventListener('click', closeMap);
@@ -2038,6 +2436,7 @@ function enterTram(): void {
   promptEl.hidden = true;
   crosshair.hidden = true;
   tramEl.hidden = false;
+  autopilot = null;
   tram.setInterior(true);
   tram.lookPitch = 0;
   keys.clear();
@@ -2073,6 +2472,7 @@ function exitTram(silent = false): void {
   tramObstacle.z = tram.z;
   tramEl.hidden = true;
   crosshair.hidden = false;
+  saveTramProgress();
   syncTouchUi();
   if (!silent) toast('下车，电车停在旁边');
 }
@@ -2271,6 +2671,7 @@ function enterRoom(): void {
 /** 立即切到室内状态（不含淡入淡出），旅行到达时复用 */
 function enterRoomNow(): void {
   if (mode === 'tram') exitTram(true);
+  autopilot = null;
   exitBinocular(true);
   sceneMode = 'room';
   tram.group.visible = false;
@@ -3782,6 +4183,9 @@ window.addEventListener('keydown', (event) => {
       openMap('autopilot');
     }
     event.preventDefault();
+  } else if (event.code === 'KeyF' && mode === 'walk' && autopilot) {
+    autopilot = null;
+    toast('已取消自动来车');
   } else if (event.code === 'KeyN' && sceneMode === 'field' && (mode === 'walk' || mode === 'tram')) {
     openMap(mode === 'tram' ? 'autopilot' : 'view');
     event.preventDefault();
@@ -4598,56 +5002,9 @@ function animate(): void {
       if (Math.abs(touchMove.x) > 0.12) steer = clamp(-touchMove.x, -1, 1);
     }
     if (autopilot) {
-      // 自动驾驶：朝目标点平滑转向并控制速度，到达后刹停
-      const dx = autopilot.x - tram.x;
-      const dz = autopilot.z - tram.z;
-      const distance = Math.hypot(dx, dz);
-      const stopDistance = 2.2 + Math.abs(tram.speed) * 0.18;
-      if (distance < stopDistance) {
-        throttle = tram.speed > 0.4 ? -0.4 : 0;
-        steer = 0;
-        if (Math.abs(tram.speed) < 0.35) {
-          autopilot = null;
-          toast('自动驾驶：已到达目的地', true);
-        }
-      } else {
-        // 简单的避障：目标方向叠加附近障碍物的排斥力，避免直接撞上小屋或脚架
-        let tx = dx;
-        let tz = dz;
-        for (const obstacle of world.obstacles) {
-          const ox = tram.x - obstacle.x;
-          const oz = tram.z - obstacle.z;
-          const od = Math.hypot(ox, oz);
-          const clear = obstacle.radius + 4.5;
-          if (od < clear && od > 0.01) {
-            const push = ((clear - od) / clear) * 6;
-            tx += (ox / od) * push;
-            tz += (oz / od) * push;
-          }
-        }
-        for (const box of world.boxes) {
-          const cx = (box.minX + box.maxX) / 2;
-          const cz = (box.minZ + box.maxZ) / 2;
-          const ox = tram.x - cx;
-          const oz = tram.z - cz;
-          const od = Math.hypot(ox, oz);
-          const clear = 8;
-          if (od < clear && od > 0.01) {
-            const push = ((clear - od) / clear) * 7;
-            tx += (ox / od) * push;
-            tz += (oz / od) * push;
-          }
-        }
-        const targetYaw = Math.atan2(-tx, -tz);
-        let error = targetYaw - tram.yaw;
-        error = Math.atan2(Math.sin(error), Math.cos(error));
-        steer = clamp(error * 2.2, -1, 1);
-        const cruise = Math.min(14, 3.2 + distance * 0.16);
-        const align = 1 - Math.min(1, Math.abs(error) / 2.4) * 0.6;
-        const desiredSpeed = Math.max(distance > 8 ? 2.2 : 0.9, cruise * align);
-        const diff = desiredSpeed - tram.speed;
-        throttle = diff > 0 ? clamp(diff * 0.45 + 0.12, 0, 1) : clamp(diff * 0.5, -0.6, 0);
-      }
+      const auto = updateAutopilot(dt);
+      throttle = auto.throttle;
+      steer = auto.steer;
     } else if (mapOpen) {
       throttle = 0;
       steer = 0;
@@ -4679,6 +5036,24 @@ function animate(): void {
 
     updatePhotoHud(dt);
     nearby = null;
+  }
+
+  // 自动来车：玩家在车外时电车也会自己沿路径开过来
+  if (mode !== 'tram') {
+    if (autopilot) {
+      const auto = updateAutopilot(dt);
+      tram.update(dt, auto.throttle, auto.steer, FIELD_RADIUS, world.obstacles, world.boxes);
+      tramObstacle.x = tram.x;
+      tramObstacle.z = tram.z;
+    }
+    tram.setHeadlights(autopilot !== null && daylight < 0.65);
+  }
+
+  // 定期把电车里程与续航写进存档，刷新页面不会归零
+  tramSaveTimer -= dt;
+  if (tramSaveTimer <= 0) {
+    tramSaveTimer = 5;
+    saveTramProgress();
   }
 
   // 脚架晃动：短暂的三轴抖动，GoTo 转动和碰到脚架时触发
