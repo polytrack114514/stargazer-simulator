@@ -40,7 +40,15 @@ import { Tram } from './game/tram';
 import { TRAM_SPEC } from './game/vehicles';
 import { buildWorld, createFlashlight, type CameraRigView, type TelescopeRig, type World } from './game/world';
 import { buildRoom, ROOM_POINTS } from './game/room';
-import { LIGHT_POLLUTION_SOURCE, LOCATIONS, type LocationId } from './game/locations';
+import { buildCamp } from './game/camp';
+import {
+  CAMP_SPOTS,
+  LIGHT_POLLUTION_SOURCE,
+  LOCATIONS,
+  type CampSpot,
+  type LocationId,
+} from './game/locations';
+import { TAPE_ENDING_REWARD, TAPE_REQUIRED_CLUES, tapeClueById } from './game/story';
 import { sampleBlackMarble, type BlackMarbleSample } from './game/blackMarble';
 import {
   EYEPIECES,
@@ -171,6 +179,7 @@ const mapInfoPlayerEl = must<HTMLElement>('map-info-player');
 const mapInfoTramEl = must<HTMLElement>('map-info-tram');
 const mapInfoScopesEl = must<HTMLElement>('map-info-scopes');
 const mapInfoHouseEl = must<HTMLElement>('map-info-house');
+const mapInfoCampEl = must<HTMLElement>('map-info-camp');
 const mapInfoDestEl = must<HTMLElement>('map-info-dest');
 const mapConfirmBtn = must<HTMLButtonElement>('map-confirm');
 const mapCallBtn = must<HTMLButtonElement>('map-call');
@@ -317,6 +326,86 @@ function parkTram(): void {
   tramObstacle.z = tram.z;
 }
 
+/* ---------------------------------------------------------------- 露营、充电与旧磁带 */
+
+const camp = buildCamp();
+scene.add(camp.group);
+const campObstacle: Obstacle = { x: 0, z: 0, radius: 1.6 };
+const CHARGER_POS = { x: 4.2, z: 13.5 };
+let activeCampSpot: string | null = null;
+let campTeaBoiled = false;
+let tramCharging = false;
+
+function unlockTapeClue(id: string): boolean {
+  if (!session.unlockTapeClue(id)) return false;
+  const clue = tapeClueById(id);
+  if (clue) toast(`旧磁带线索「${clue.title}」已解锁，可在电脑「旧磁带」查看`, true);
+  return true;
+}
+
+function startCamping(spot: CampSpot): void {
+  activeCampSpot = spot.id;
+  campTeaBoiled = false;
+  camp.place(spot.x, spot.z);
+  camp.setCamped(true);
+  camp.setTea(false);
+  campObstacle.x = spot.x;
+  campObstacle.z = spot.z;
+  const firstVisit = session.markCampedSpot(`${currentLocation}:${spot.id}`);
+  unlockTapeClue('camp');
+  if (firstVisit) {
+    session.addMoney(180);
+    refreshWallet();
+    toast(`在「${spot.name}」搭好帐篷，生起篝火（首次露营打赏 ¥180）`, true);
+  } else {
+    toast(`在「${spot.name}」搭好帐篷，生起篝火`, true);
+  }
+}
+
+function boilCampTea(): void {
+  campTeaBoiled = true;
+  camp.setTea(true);
+  unlockTapeClue('tea');
+  toast('水开了，泡了一壶热茶，暖意从手心散开', true);
+}
+
+function packCamp(): void {
+  if (!activeCampSpot) return;
+  activeCampSpot = null;
+  campTeaBoiled = false;
+  camp.setCamped(false);
+  toast('收起帐篷和营地');
+}
+
+function useCharger(): void {
+  if (!tramOwned()) {
+    toast('还没有电车，先去商店购买');
+    return;
+  }
+  const distance = Math.hypot(tram.x - CHARGER_POS.x, tram.z - CHARGER_POS.z);
+  if (distance > 14) {
+    toast('先把电车开到营地充电桩旁');
+    return;
+  }
+  if (tram.rangeKm >= TRAM_SPEC.rangeKm - 0.5) {
+    toast('电车电量已经满了');
+    return;
+  }
+  if (tramCharging) {
+    toast('正在充电，稍等一会儿');
+    return;
+  }
+  tramCharging = true;
+  toast('开始充电，电车停在充电桩旁等一会儿');
+}
+
+function resetCampForTravel(): void {
+  activeCampSpot = null;
+  campTeaBoiled = false;
+  camp.setCamped(false);
+  tramCharging = false;
+}
+
 /* ---------------------------------------------------------------- 地点地图与自动驾驶 */
 
 const MAP_SIZE = 420;
@@ -432,6 +521,35 @@ function drawMap(): void {
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('小屋', cx, cy + h / 2 + 10);
   }
+
+  // 周边露营地与充电桩
+  const campSpots = CAMP_SPOTS[currentLocation] ?? [];
+  for (const spot of campSpots) {
+    const p = worldToMap(spot.x, spot.z);
+    const active = activeCampSpot === spot.id;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - 8);
+    ctx.lineTo(p.x + 8, p.y + 6);
+    ctx.lineTo(p.x - 8, p.y + 6);
+    ctx.closePath();
+    ctx.fillStyle = active ? '#8fe3b4' : '#d68a4a';
+    ctx.fill();
+    ctx.strokeStyle = active ? '#e6fff2' : '#ffd7ad';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = active ? '#c9f5de' : '#ffd7ad';
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.fillText('营地', p.x, p.y + 18);
+  }
+  const chargerMap = worldToMap(CHARGER_POS.x, CHARGER_POS.z);
+  ctx.fillStyle = tramCharging ? '#8fe3b4' : '#7fb2ff';
+  ctx.fillRect(chargerMap.x - 4, chargerMap.y - 5, 8, 10);
+  ctx.strokeStyle = '#dbeaff';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(chargerMap.x - 4, chargerMap.y - 5, 8, 10);
+  ctx.fillStyle = '#cfe4ff';
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.fillText('充电', chargerMap.x, chargerMap.y + 16);
 
   // 望远镜：编号圆点，对应右侧信息列表
   ctx.font = '600 10px system-ui, sans-serif';
@@ -563,6 +681,14 @@ function drawMap(): void {
   mapInfoHouseEl.textContent = house
     ? `西侧 · 中心 (${((house.minX + house.maxX) / 2).toFixed(1)}, ${((house.minZ + house.maxZ) / 2).toFixed(1)})`
     : '—';
+  if (activeCampSpot) {
+    const spot = campSpots.find((item) => item.id === activeCampSpot);
+    mapInfoCampEl.textContent = spot ? `已扎营 · ${spot.name}` : '已扎营';
+  } else if (campSpots.length > 0) {
+    mapInfoCampEl.textContent = `${campSpots.length} 处：${campSpots.map((spot) => spot.name).join('、')}`;
+  } else {
+    mapInfoCampEl.textContent = '—';
+  }
   if (mapDestination) {
     const dist = Math.hypot(mapDestination.x - tram.x, mapDestination.z - tram.z);
     mapInfoDestEl.textContent =
@@ -594,10 +720,10 @@ function openMap(kind: 'view' | 'autopilot' = 'view'): void {
   mapPanelEl.hidden = false;
   mapHintEl.textContent =
     kind === 'autopilot'
-      ? '点击地图选择目的地，再点「确定前往」；视角会保持在车内'
+      ? '点击地图选择目的地（三角标记是露营地），再点「确定前往」；视角会保持在车内'
       : mode === 'tram'
-        ? '点击地图选择自动驾驶目的地，再点「确定前往」'
-        : '当前地点示意图：点击地图可预设目的地（需在电车内才能自动驾驶）';
+        ? '点击地图选择自动驾驶目的地（三角标记是露营地），再点「确定前往」'
+        : '当前地点示意图：三角标记是周边露营地，点击地图可预设目的地（需在电车内才能自动驾驶）';
   keys.clear();
   setJoystick(0, 0);
   if (!isTouchDevice && isLocked()) document.exitPointerLock();
@@ -1016,7 +1142,15 @@ mapCanvas.addEventListener('click', (event) => {
   const px = ((event.clientX - rect.left) / rect.width) * MAP_SIZE;
   const py = ((event.clientY - rect.top) / rect.height) * MAP_SIZE;
   if (Math.hypot(px - MAP_CENTER, py - MAP_CENTER) > MAP_RADIUS_PX + 2) return;
-  mapDestination = mapToWorld(px, py);
+  let snapped: { x: number; z: number } | null = null;
+  for (const spot of CAMP_SPOTS[currentLocation] ?? []) {
+    const p = worldToMap(spot.x, spot.z);
+    if (Math.hypot(px - p.x, py - p.y) < 16) {
+      snapped = { x: spot.x, z: spot.z };
+      break;
+    }
+  }
+  mapDestination = snapped ?? mapToWorld(px, py);
   drawMap();
 });
 
@@ -1954,25 +2088,72 @@ function toggleMute(): void {
 /** 装备间桌上的旧磁带：1998 年的观测记录 */
 function playOldTape(): void {
   sound.tapeStart();
-  openDialog('旧磁带 · 1998 年 11 月 14 日', (body) => {
-    const lines = [
-      '……磁带开始转动，扬声器里先是一阵沙沙的底噪。',
-      '“1998 年 11 月 14 日，晴，风力二级，丽江观测点。”',
-      '“22 点 40 分，把 150 毫米反射镜对准仙女座大星系。目镜里一切正常，梅西耶 31 的核球很清楚。”',
-      '“23 点 07 分，西北方出现一个不闪的亮点，速度比卫星慢，持续了将近四十秒。”',
-      '“它没有发出声音。我们三个人轮流看了目镜，确认不是镜片上的反光。”',
-      '“23 点 12 分，亮点消失在树线后面。那晚的记录就到这里。”',
-      '磁带背面用铅笔写着一行小字：『下次再见到它，记得记下来。』',
-    ];
+  const requiredDone = TAPE_REQUIRED_CLUES.every((id) => session.hasTapeClue(id));
+  const endingDone = session.hasTapeClue('ending');
+  const newlyUnlocked: string[] = [];
+  if (requiredDone && !endingDone) {
+    if (session.unlockTapeClue('ending')) {
+      newlyUnlocked.push('ending');
+      session.addMoney(TAPE_ENDING_REWARD);
+      refreshWallet();
+      toast(`旧磁带主线完成：获得 ¥${TAPE_ENDING_REWARD.toLocaleString('zh-CN')} 与称号「旧磁带守护者」`, true);
+    }
+  } else if (!session.hasTapeClue('tape-a')) {
+    if (session.unlockTapeClue('tape-a')) newlyUnlocked.push('tape-a');
+  }
+
+  const title =
+    requiredDone && !endingDone
+      ? '旧磁带 · B 面'
+      : endingDone
+        ? '旧磁带 · 尾声'
+        : '旧磁带 · 1998 年 11 月 14 日';
+  openDialog(title, (body) => {
+    const lines: string[] = [];
+    if (requiredDone && !endingDone) {
+      lines.push(
+        '……你把磁带翻到 B 面，按下播放键。',
+        '“如果有人听到这里，说明你已经去过营地，喝过那壶茶，也拍到了那颗迟到的火流星。”',
+        '“1998 年那晚，我们三个人都看见了它。它没有声音，却像在等谁许一个愿。”',
+        '“下次再见到它，记得许愿。”',
+      );
+    } else if (endingDone) {
+      lines.push(
+        '……磁带缓缓转动，B 面的声音已经很轻了。',
+        '“观测点的灯会一直亮着。谢谢你把那晚的愿望许完。”',
+        '磁带转到尽头，发出轻轻一声“咔哒”。',
+      );
+    } else {
+      lines.push(
+        '……磁带开始转动，扬声器里先是一阵沙沙的底噪。',
+        '“1998 年 11 月 14 日，晴，风力二级，丽江观测点。”',
+        '“22 点 40 分，把 150 毫米反射镜对准仙女座大星系。目镜里一切正常，梅西耶 31 的核球很清楚。”',
+        '“23 点 07 分，西北方出现一个不闪的亮点，速度比卫星慢，持续了将近四十秒。”',
+        '“它没有发出声音。我们三个人轮流看了目镜，确认不是镜片上的反光。”',
+        '“23 点 12 分，亮点消失在树线后面。那晚的记录就到这里。”',
+        '磁带背面用铅笔写着一行小字：『下次再见到它，记得记下来。』',
+      );
+    }
     for (const line of lines) {
       const paragraph = document.createElement('p');
       paragraph.className = 'laptop-note';
       paragraph.textContent = line;
       body.append(paragraph);
     }
+    if (newlyUnlocked.length > 0) {
+      const clue = tapeClueById(newlyUnlocked[0]);
+      if (clue) {
+        const unlockedNote = document.createElement('p');
+        unlockedNote.className = 'laptop-note';
+        unlockedNote.textContent = `已解锁旧磁带线索「${clue.title}」，可在电脑「旧磁带」里查看。`;
+        body.append(unlockedNote);
+      }
+    }
     const hint = document.createElement('p');
     hint.className = 'muted';
-    hint.textContent = '录音机红灯亮着，磁带还在沙沙转动……';
+    hint.textContent = endingDone
+      ? '磁带已经播完，录音机红灯慢慢暗了下去。'
+      : '录音机红灯亮着，磁带还在沙沙转动……';
     body.append(hint);
   });
 }
@@ -2316,7 +2497,10 @@ interface Interactable {
     | 'board'
     | 'notebook'
     | 'recorder'
-    | 'tram';
+    | 'tram'
+    | 'camp'
+    | 'campTent'
+    | 'charger';
   x: number;
   z: number;
   label(): string;
@@ -2324,6 +2508,8 @@ interface Interactable {
   rig?: Rig;
   /** 相机交互时指向具体那一台 */
   camera?: CameraUnit;
+  /** 露营地交互时指向具体营地 */
+  spotId?: string;
 }
 
 function rigLabel(rig: Rig): string {
@@ -2383,6 +2569,45 @@ function fieldInteractables(): Interactable[] {
       label: () => `上车 · ${TRAM_SPEC.name}`,
     });
   }
+
+  // 周边露营地：未扎营时可以扎营，扎营后可以煮茶或收起营地
+  for (const spot of CAMP_SPOTS[currentLocation] ?? []) {
+    if (activeCampSpot === spot.id) {
+      list.push({
+        kind: 'camp',
+        x: spot.x,
+        z: spot.z,
+        spotId: spot.id,
+        label: () => (campTeaBoiled ? '在篝火旁守夜' : '煮一壶热茶'),
+      });
+      list.push({
+        kind: 'campTent',
+        x: spot.x,
+        z: spot.z - 2.7,
+        label: () => '收起营地',
+      });
+    } else {
+      list.push({
+        kind: 'camp',
+        x: spot.x,
+        z: spot.z,
+        spotId: spot.id,
+        label: () => `在「${spot.name}」扎营`,
+      });
+    }
+  }
+
+  list.push({
+    kind: 'charger',
+    x: CHARGER_POS.x,
+    z: CHARGER_POS.z,
+    label: () =>
+      tramCharging
+        ? '充电中…'
+        : tramOwned()
+          ? `给电车充电（${Math.round(tram.rangeKm)} / ${TRAM_SPEC.rangeKm} km）`
+          : '充电桩（尚未购买电车）',
+  });
   return list;
 }
 
@@ -2494,6 +2719,20 @@ function interact(): void {
       break;
     case 'tram':
       enterTram();
+      break;
+    case 'camp': {
+      const spot = (CAMP_SPOTS[currentLocation] ?? []).find((item) => item.id === nearby?.spotId);
+      if (!spot) break;
+      if (activeCampSpot !== spot.id) startCamping(spot);
+      else if (!campTeaBoiled) boilCampTea();
+      else toast('篝火噼啪作响，茶还温着，坐下来守夜吧');
+      break;
+    }
+    case 'campTent':
+      packCamp();
+      break;
+    case 'charger':
+      useCharger();
       break;
   }
 }
@@ -2711,6 +2950,7 @@ function leaveRoom(): void {
       tramObstacle.x = tram.x;
       tramObstacle.z = tram.z;
     }
+    camp.group.visible = activeCampSpot !== null;
     if (sky) sky.group.visible = true;
     if (moon) moon.group.visible = true;
     if (sunView) sunView.group.visible = true;
@@ -2746,6 +2986,7 @@ function enterRoomNow(): void {
   exitBinocular(true);
   sceneMode = 'room';
   tram.group.visible = false;
+  camp.group.visible = false;
   room.group.visible = true;
   world.group.visible = false;
   if (sky) sky.group.visible = false;
@@ -2840,6 +3081,7 @@ function switchWorld(id: LocationId): void {
   state.longitude = info.longitude;
   world = worlds[id];
   world.group.visible = sceneMode === 'field';
+  resetCampForTravel();
   parkTram();
   auroraBoostUntil = 0;
   ambientTimer = 40 + Math.random() * 50;
@@ -3238,6 +3480,9 @@ function completeExposure(): void {
   }
 
   const messages: string[] = [];
+  if (fireballsTotal > 0 && session.unlockTapeClue('fireball')) {
+    messages.push('旧磁带线索「火流星底片」已解锁');
+  }
   if (session.complete('photo')) {
     refreshMissionBanner();
     messages.push('任务完成：第一张星空照片已存进日志');
@@ -4982,9 +5227,11 @@ function animate(): void {
       },
       sceneMode === 'room'
         ? room.obstacles
-        : tramOwned()
-          ? [...world.obstacles, tramObstacle]
-          : world.obstacles,
+        : [
+            ...world.obstacles,
+            ...(tramOwned() ? [tramObstacle] : []),
+            ...(activeCampSpot ? [campObstacle] : []),
+          ],
       sceneMode === 'room' ? [] : world.boxes,
     );
     player.applyTo(camera);
@@ -5118,6 +5365,27 @@ function animate(): void {
       tramObstacle.z = tram.z;
     }
     tram.setHeadlights(autopilot !== null && daylight < 0.65);
+  }
+
+  // 营地篝火与充电桩
+  if (camp.group.visible) camp.update(elapsed);
+  if (tramCharging) {
+    if (!tramOwned() || Math.hypot(tram.x - CHARGER_POS.x, tram.z - CHARGER_POS.z) > 16) {
+      tramCharging = false;
+    } else if (Math.abs(tram.speed) > 0.8) {
+      tramCharging = false;
+      toast('电车离开充电桩，停止充电');
+    } else if (tram.rangeKm < TRAM_SPEC.rangeKm) {
+      tram.rangeKm = Math.min(TRAM_SPEC.rangeKm, tram.rangeKm + 14 * dt);
+      if (tram.rangeKm >= TRAM_SPEC.rangeKm - 0.01) {
+        tram.rangeKm = TRAM_SPEC.rangeKm;
+        tramCharging = false;
+        toast('电车充电完成', true);
+        saveTramProgress();
+      }
+    } else {
+      tramCharging = false;
+    }
   }
 
   // 定期把电车里程与续航写进存档，刷新页面不会归零

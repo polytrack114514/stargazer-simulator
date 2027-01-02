@@ -221,6 +221,10 @@ interface SavedState {
   /** 电车累计里程（km）与剩余续航（km） */
   tramOdometerKm?: number;
   tramRangeKm?: number;
+  /** 旧磁带主线已经解锁的线索 id */
+  tapeClues?: string[];
+  /** 已经扎营过的露营地 id（地点:营地） */
+  campedSpots?: string[];
   /** 最近一次保存的时间戳（毫秒），用于存档槽位列表 */
   updatedAt?: number;
 }
@@ -262,6 +266,9 @@ export class Session {
   /** 电车累计里程（km）与剩余续航（km），刷新后保留 */
   tramOdometerKm = 0;
   tramRangeKm = -1;
+  /** 旧磁带主线线索与露营记录 */
+  readonly tapeClues = new Set<string>();
+  readonly campedSpots = new Set<string>();
   /** 当前所在地点，换地点后会写进存档 */
   location: LocationId = HOME_LOCATION;
   /** 累计观测记录条数，日志被裁剪后仍然保留 */
@@ -326,6 +333,8 @@ export class Session {
     if (typeof parsed.tramRangeKm === 'number' && Number.isFinite(parsed.tramRangeKm)) {
       this.tramRangeKm = Math.max(0, parsed.tramRangeKm);
     }
+    for (const id of ids(parsed.tapeClues)) this.tapeClues.add(id);
+    for (const id of ids(parsed.campedSpots)) this.campedSpots.add(id);
     if (Array.isArray(parsed.discovered)) {
       for (const id of ids(parsed.discovered)) this.discovered.add(id);
     } else {
@@ -379,6 +388,8 @@ export class Session {
       nightWatches: this.nightWatches,
       tramOdometerKm: this.tramOdometerKm,
       tramRangeKm: this.tramRangeKm,
+      tapeClues: [...this.tapeClues],
+      campedSpots: [...this.campedSpots],
       updatedAt: Date.now(),
     };
     try {
@@ -396,6 +407,26 @@ export class Session {
   spend(amount: number): boolean {
     if (this.money < amount) return false;
     this.money -= amount;
+    this.save();
+    return true;
+  }
+
+  hasTapeClue(id: string): boolean {
+    return this.tapeClues.has(id);
+  }
+
+  /** 解锁一条旧磁带线索，新解锁返回 true */
+  unlockTapeClue(id: string): boolean {
+    if (this.tapeClues.has(id)) return false;
+    this.tapeClues.add(id);
+    this.save();
+    return true;
+  }
+
+  /** 记录一次露营，首次到达该营地返回 true */
+  markCampedSpot(id: string): boolean {
+    if (this.campedSpots.has(id)) return false;
+    this.campedSpots.add(id);
     this.save();
     return true;
   }

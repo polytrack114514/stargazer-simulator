@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DEG } from '../core/astro';
 import { FIELD_RADIUS, type BoxObstacle, type Obstacle } from './player';
+import { CAMP_SPOTS, type CampSpot } from './locations';
 import { buildTelescopeModel, type TelescopeModelParts, type TelescopeSpec } from './telescopes';
 
 /** 场地上的一台望远镜（含脚架、赤道仪、镜筒） */
@@ -479,6 +480,81 @@ function buildObservatoryDomes(): THREE.Group {
   group.position.set(500, 0, -600);
   group.rotation.y = 0.35;
   group.scale.setScalar(1.9);
+  return group;
+}
+
+/** 营地充电桩：小屋旁给电车充电 */
+function buildChargerPost(): THREE.Group {
+  const group = new THREE.Group();
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x3a4048, roughness: 0.6, metalness: 0.5 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.12, 12), postMat);
+  base.position.y = 0.06;
+  group.add(base);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.15, 0.22), postMat);
+  body.position.y = 0.68;
+  group.add(body);
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.22, 0.16),
+    new THREE.MeshBasicMaterial({ color: 0x8fe3b4 }),
+  );
+  screen.position.set(0, 1.0, 0.115);
+  group.add(screen);
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, 0.06, 0.02),
+    new THREE.MeshBasicMaterial({ color: 0x7fb2ff }),
+  );
+  stripe.position.set(0, 0.78, 0.115);
+  group.add(stripe);
+  const cable = new THREE.Mesh(
+    new THREE.TorusGeometry(0.32, 0.035, 6, 16, Math.PI * 1.4),
+    new THREE.MeshStandardMaterial({ color: 0x14181e, roughness: 0.9 }),
+  );
+  cable.rotation.x = Math.PI / 2;
+  cable.position.set(0.28, 0.55, 0);
+  group.add(cable);
+  const plug = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 0.08), postMat);
+  plug.position.set(0.6, 0.85, 0);
+  group.add(plug);
+  return group;
+}
+
+/** 露营地标记：一块空地、石圈、原木长凳与木牌 */
+function buildCampSpotMarker(spot: CampSpot): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(spot.x, 0, spot.z);
+  const clearing = new THREE.Mesh(
+    new THREE.CircleGeometry(3.6, 24),
+    new THREE.MeshStandardMaterial({ color: 0x3a3328, roughness: 1 }),
+  );
+  clearing.rotation.x = -Math.PI / 2;
+  clearing.position.y = 0.012;
+  group.add(clearing);
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x4a4640, roughness: 1 });
+  for (let i = 0; i < 8; i += 1) {
+    const angle = (i / 8) * Math.PI * 2;
+    const stone = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), stoneMat);
+    stone.scale.set(1.2, 0.7, 1);
+    stone.position.set(Math.cos(angle) * 0.55, 0.07, Math.sin(angle) * 0.55);
+    group.add(stone);
+  }
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x4b3422, roughness: 0.95 });
+  for (const [lx, lz, rot] of [
+    [1.5, 0.6, 0.6],
+    [-1.4, 0.9, -0.5],
+  ] as const) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 1.25, 10), woodMat);
+    log.rotation.z = Math.PI / 2;
+    log.rotation.y = rot;
+    log.position.set(lx, 0.16, lz);
+    group.add(log);
+  }
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.3, 8), woodMat);
+  post.position.set(-2.1, 0.65, -1.5);
+  group.add(post);
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.32, 0.06), woodMat);
+  sign.position.set(-2.1, 1.25, -1.5);
+  sign.rotation.y = 0.5;
+  group.add(sign);
   return group;
 }
 
@@ -1317,6 +1393,16 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   group.add(headlamp);
 
   obstacles.push({ x: 3.1, z: 2.2, radius: 0.95 });
+
+  // 充电桩与周边露营地标记
+  const chargerPost = buildChargerPost();
+  chargerPost.position.set(4.2, 0, 13.5);
+  group.add(chargerPost);
+  obstacles.push({ x: 4.2, z: 13.5, radius: 0.5 });
+  for (const spot of CAMP_SPOTS[theme] ?? []) {
+    group.add(buildCampSpotMarker(spot));
+    obstacles.push({ x: spot.x, z: spot.z, radius: 0.85 });
+  }
 
   const boxes: BoxObstacle[] = [{ minX: -11.2, maxX: -6.0, minZ: 6.0, maxZ: 10.4 }];
 

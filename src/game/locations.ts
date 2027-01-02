@@ -102,3 +102,95 @@ export const LOCATIONS: Record<LocationId, LocationInfo> = {
 
 /** 家 / 起始地点 */
 export const HOME_LOCATION: LocationId = 'lijiang';
+
+/** 当前地点周边的露营地：开电车可以到达，能扎营、生篝火、煮茶守夜 */
+export interface CampSpot {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  description: string;
+}
+
+export const CAMP_SPOTS: Record<LocationId, CampSpot[]> = {
+  lijiang: [
+    {
+      id: 'ridge',
+      name: '东侧山脊营地',
+      x: 420,
+      z: -220,
+      description: '离营地约 470 米的草坡，视野开阔，银河从山脊后升起。',
+    },
+    {
+      id: 'grove',
+      name: '西侧松林空地',
+      x: -360,
+      z: 280,
+      description: '松林边背风的小空地，地面平整，适合搭帐篷。',
+    },
+  ],
+  greenland: [
+    {
+      id: 'ice',
+      name: '冰原边缘营地',
+      x: 440,
+      z: 160,
+      description: '苔原与残雪交界的平地，北天极光一览无余。',
+    },
+    {
+      id: 'aurora',
+      name: '极光观测坡',
+      x: -410,
+      z: -240,
+      description: '朝向北方的小坡，风大但视野极好。',
+    },
+  ],
+  desert: [
+    {
+      id: 'dune',
+      name: '沙丘背风营地',
+      x: -430,
+      z: 230,
+      description: '沙丘背后的避风处，夜里能听见细沙流动的声音。',
+    },
+    {
+      id: 'gobi',
+      name: '戈壁观星台',
+      x: 380,
+      z: -300,
+      description: '一片平坦的砾石滩，四周没有任何遮挡。',
+    },
+  ],
+  cherrysprings: [
+    {
+      id: 'meadow',
+      name: '林间草甸营地',
+      x: 400,
+      z: 260,
+      description: '被树林环绕的草甸空地，能听见远处的猫头鹰。',
+    },
+    {
+      id: 'appalachian',
+      name: '山脊营地',
+      x: -420,
+      z: -220,
+      description: '低缓山脊上的开阔地，地平线是一整片树林剪影。',
+    },
+  ],
+  maunakea: [
+    {
+      id: 'crater',
+      name: '火山口观景台',
+      x: 430,
+      z: -230,
+      description: '火山渣坡上的平台，远处天文台圆顶的灯光清晰可见。',
+    },
+    {
+      id: 'cloud',
+      name: '云海边缘营地',
+      x: -390,
+      z: 270,
+      description: '面向云海一侧的缓坡，夜里安静得只剩风声。',
+    },
+  ],
+};

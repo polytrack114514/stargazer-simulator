@@ -36,6 +36,7 @@ import {
   type AlbumPhoto,
 } from '../game/album';
 import { exifSummary } from '../game/exif';
+import { TAPE_CLUES, TAPE_REQUIRED_CLUES } from '../game/story';
 
 export type LaptopApp =
   | 'shop'
@@ -48,7 +49,8 @@ export type LaptopApp =
   | 'review'
   | 'album'
   | 'stats'
-  | 'saves';
+  | 'saves'
+  | 'tape';
 
 export interface PublishResult {
   likes: number;
@@ -211,6 +213,7 @@ export class Laptop {
       ['album', '相册'],
       ['stats', '观测统计'],
       ['achievements', '成就'],
+      ['tape', '旧磁带'],
       ['community', '天文社区'],
       ['locations', '地点'],
       ['commissions', '委托'],
@@ -270,7 +273,41 @@ export class Laptop {
     else if (this.app === 'commissions') this.renderCommissions();
     else if (this.app === 'saves') this.renderSaves();
     else if (this.app === 'stats') this.renderStats();
+    else if (this.app === 'tape') this.renderTape();
     else this.renderCodex();
+  }
+
+  /** 旧磁带主线：五条线索与进度 */
+  private renderTape(): void {
+    const unlocked = this.session.tapeClues;
+    const requiredDone = TAPE_REQUIRED_CLUES.every((id) => unlocked.has(id));
+    const endingDone = unlocked.has('ending');
+    const progress = TAPE_CLUES.filter((clue) => unlocked.has(clue.id)).length;
+    const summary = endingDone
+      ? '主线已完成：你替 1998 年的观测社把那晚的愿望许完了。'
+      : requiredDone
+        ? '四条线索已经集齐，回装备间重新播放旧磁带，听听 B 面。'
+        : '一盘 1998 年留下的旧磁带，还有几条线索散落在观测点和周边营地。集齐四条后回装备间重听磁带。';
+    this.content.append(
+      el('h3', 'laptop-title', `旧磁带 · 1998（${progress} / ${TAPE_CLUES.length}）`),
+      el('p', 'laptop-note', summary),
+    );
+
+    const list = el('div', 'shop-grid');
+    for (let i = 0; i < TAPE_CLUES.length; i += 1) {
+      const clue = TAPE_CLUES[i];
+      const got = unlocked.has(clue.id);
+      const card = el('article', `scope-card${got ? ' equipped' : ''}`);
+      const head = el('div', 'scope-head');
+      head.append(
+        el('strong', 'scope-name', got ? clue.title : `线索 ${i + 1} · 未解锁`),
+        el('span', 'scope-type', got ? '已解锁' : '线索'),
+      );
+      const desc = el('p', 'scope-desc', got ? clue.text : clue.hint);
+      card.append(head, desc);
+      list.append(card);
+    }
+    this.content.append(list);
   }
 
   /** 今晚观测计划：未来 12 小时内适合观测的目标与真实 ISS 过境 */
