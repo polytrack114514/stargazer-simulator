@@ -175,7 +175,7 @@ export async function decoratePhoto(
   ctx.globalAlpha = 1;
 
   // 曝光增益：曝光越久、堆栈越多，暗部稍微提亮，但保留夜空的黑位与反差
-  const gain = Math.min(1.14, 0.84 + Math.log2(1 + meta.seconds / 45) * 0.08 + (frames - 1) * 0.025);
+  const gain = Math.min(1.26, 0.88 + Math.log2(1 + meta.seconds / 45) * 0.1 + (frames - 1) * 0.03);
   // ISO 越高，画面里的传感器噪点越明显
   const isoValue = Number((meta.iso.match(/\d+/) ?? ['1600'])[0]) || 1600;
   const noiseScale = 0.55 + (isoValue / 1600) * 0.45;
@@ -185,9 +185,9 @@ export async function decoratePhoto(
     // 亮度和色度分开加噪，比单色噪点更接近真实传感器
     const luma = (Math.random() - 0.5) * (3.2 + frames * 0.35) * noiseScale;
     const chroma = (Math.random() - 0.5) * 1.8 * noiseScale;
-    pixels[i] = Math.min(255, Math.max(0, (pixels[i] - 4) * gain + luma + chroma));
-    pixels[i + 1] = Math.min(255, Math.max(0, (pixels[i + 1] - 4) * gain + luma - chroma * 0.35));
-    pixels[i + 2] = Math.min(255, Math.max(0, (pixels[i + 2] - 4) * gain + luma - chroma * 0.75));
+    pixels[i] = Math.min(255, Math.max(0, (pixels[i] - 3) * gain + luma + chroma));
+    pixels[i + 1] = Math.min(255, Math.max(0, (pixels[i + 1] - 3) * gain + luma - chroma * 0.35));
+    pixels[i + 2] = Math.min(255, Math.max(0, (pixels[i + 2] - 3) * gain + luma - chroma * 0.75));
   }
   ctx.putImageData(data, 0, 0);
 

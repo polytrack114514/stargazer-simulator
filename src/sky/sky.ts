@@ -112,8 +112,8 @@ const VERTEX_SHADER = /* glsl */ `
     float scotopic = 1.0 - clamp(aBv + 0.1, 0.0, 2.2) * 0.13 * uScotopic;
     vColor = visualColor * scotopic;
 
-    // 星点尽量小而锐利，只有真正的亮星才稍微大一点
-    float sizeBoost = 0.62 + 1.0 * brightness + 2.1 * pow(brightness, 7.0);
+    // 暗星保持一个像素左右的锐点，只有真正的亮星才长出光晕和星芒
+    float sizeBoost = 0.78 + 1.65 * brightness + 4.0 * pow(brightness, 7.0);
     gl_PointSize = brightness < 0.004 ? 0.0 : sizeBoost * aSize * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
@@ -137,16 +137,16 @@ const FRAGMENT_SHADER = /* glsl */ `
     float halo = 1.0 - smoothstep(0.0, 1.0, distance);
 
     // 最亮的几颗星带一点十字星芒，口径越小越像肉眼看到的样子
-    float spikeH = exp(-abs(offset.y) * 32.0) * exp(-abs(offset.x) * 4.5);
-    float spikeV = exp(-abs(offset.x) * 32.0) * exp(-abs(offset.y) * 4.5);
-    float spikes = (spikeH + spikeV) * pow(vAlpha, 3.2) * 0.35;
+    float spikeH = exp(-abs(offset.y) * 30.0) * exp(-abs(offset.x) * 4.2);
+    float spikeV = exp(-abs(offset.x) * 30.0) * exp(-abs(offset.y) * 4.2);
+    float spikes = (spikeH + spikeV) * pow(vAlpha, 3.0) * 0.5;
 
     // 靠近地平线的星被更厚的大气消光并偏红，目视时还会出现轻微色闪烁
     vec3 tinted = mix(vColor, vec3(1.0, 0.58, 0.38), vHorizon * (0.42 + 0.28 * (1.0 - uExposure)));
     float chroma = vHorizon * (1.0 - uExposure) * 0.12 * sin(uTime * 5.3 + vSeed);
     tinted.r *= 1.0 + chroma;
     tinted.b *= 1.0 - chroma;
-    float alpha = clamp(core + halo * halo * 0.18 + spikes, 0.0, 1.0) * vAlpha * (1.0 - 0.24 * vHorizon);
+    float alpha = clamp(core + halo * halo * 0.3 + spikes, 0.0, 1.0) * vAlpha * (1.0 - 0.24 * vHorizon);
     if (alpha < 0.004) discard;
 
     gl_FragColor = vec4(tinted * alpha, alpha);
@@ -161,15 +161,15 @@ function makeDomeTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const gradient = ctx.createLinearGradient(0, 0, 0, 512);
-    gradient.addColorStop(0, '#010205');
-    gradient.addColorStop(0.3, '#02040a');
-    gradient.addColorStop(0.44, '#04070e');
-    gradient.addColorStop(0.485, '#0a0b16');
-    gradient.addColorStop(0.497, '#0e0d1a');
-    gradient.addColorStop(0.51, '#08080e');
-    gradient.addColorStop(0.6, '#04050a');
-    gradient.addColorStop(0.8, '#020307');
-    gradient.addColorStop(1, '#010204');
+    gradient.addColorStop(0, '#02040a');
+    gradient.addColorStop(0.28, '#040812');
+    gradient.addColorStop(0.43, '#08101c');
+    gradient.addColorStop(0.485, '#0d1826');
+    gradient.addColorStop(0.497, '#101b22');
+    gradient.addColorStop(0.51, '#0a1014');
+    gradient.addColorStop(0.6, '#07090d');
+    gradient.addColorStop(0.8, '#040507');
+    gradient.addColorStop(1, '#030405');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 2, 512);
   }
@@ -723,7 +723,7 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
     float lum = dot(aColor, vec3(0.2126, 0.7152, 0.0722));
     vAlpha = brightness * horizonFade * 0.9 * twinkle;
     vColor = mix(vec3(lum), aColor, uColorSaturation);
-    gl_PointSize = brightness < 0.01 ? 0.0 : (0.58 + 0.78 * brightness) * uPixelRatio;
+    gl_PointSize = brightness < 0.01 ? 0.0 : (0.72 + 1.15 * brightness) * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
@@ -1281,11 +1281,11 @@ export class SkyRenderer {
       (1 - this.lightPollution * 0.32) *
       (1 - this.mist * 0.5) *
       visualGain;
-    (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.45 * dim;
-    (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.55 * dim;
-    (this.milkyWayClouds.material as THREE.PointsMaterial).opacity = value * 0.3 * dim;
+    (this.milkyWayGlow.material as THREE.MeshBasicMaterial).opacity = value * 0.75 * dim;
+    (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
+    (this.milkyWayClouds.material as THREE.PointsMaterial).opacity = value * 0.62 * dim;
     // 肉眼几乎看不出颜色，长时间曝光后粉红色星云逐渐显现
-    const emission = Math.max(0, (value - 0.42 + this.exposure * 0.18) * 1.4);
+    const emission = Math.max(0, (value - 0.92 + this.exposure * 0.16) * 2.2);
     for (const item of this.emissionSprites) {
       (item.sprite.material as THREE.SpriteMaterial).opacity = dim * emission * item.strength;
     }

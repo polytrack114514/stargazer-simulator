@@ -721,10 +721,10 @@ function observationProfile(): {
       ? Math.min(1, photo.elapsed / exposureSeconds())
       : photo.state === 'ready' ? 1 : 0;
     return {
-      saturation: 1.05,
+      saturation: 1.3,
       scotopic: 0,
       exposure: progress,
-      milkyWay: 0.28 + progress * 0.22,
+      milkyWay: 0.9 + progress * 0.35,
       colorGain: 0.7 + progress * 0.4,
       label: progress > 0 ? '长曝光 · 真实色彩' : '相机取景',
     };
@@ -821,8 +821,8 @@ function applySkyLimit(): void {
           ? 1
           : 0;
     const cameraLimit =
-      6.0 +
-      progress * 1.1 -
+      7.4 +
+      progress * 2.4 -
       glare * 1.8 -
       cloudOcclusion() * 2.2 -
       pointingExtinction * 0.6 -
