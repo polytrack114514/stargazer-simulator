@@ -161,6 +161,20 @@ const tramClockEl = must<HTMLSpanElement>('tram-clock');
 const tramGearEl = must<HTMLSpanElement>('tram-gear');
 const tramBatteryFill = must<HTMLDivElement>('tram-battery-fill');
 const tramLightEl = must<HTMLSpanElement>('tram-light');
+const tramHelpEl = must<HTMLDivElement>('tram-help');
+const mapPanelEl = must<HTMLDivElement>('map-panel');
+const mapCanvas = must<HTMLCanvasElement>('map-canvas');
+const mapTitleEl = must<HTMLElement>('map-title');
+const mapSubEl = must<HTMLSpanElement>('map-sub');
+const mapHintEl = must<HTMLDivElement>('map-hint');
+const mapInfoPlayerEl = must<HTMLElement>('map-info-player');
+const mapInfoTramEl = must<HTMLElement>('map-info-tram');
+const mapInfoScopesEl = must<HTMLElement>('map-info-scopes');
+const mapInfoHouseEl = must<HTMLElement>('map-info-house');
+const mapInfoDestEl = must<HTMLElement>('map-info-dest');
+const mapConfirmBtn = must<HTMLButtonElement>('map-confirm');
+const mapCancelBtn = must<HTMLButtonElement>('map-cancel');
+const mapCloseBtn = must<HTMLButtonElement>('map-close');
 
 /** 触屏设备：用虚拟摇杆和屏幕按钮代替键鼠 */
 const isTouchDevice =
@@ -254,6 +268,8 @@ tram.place(TRAM_PARK.x, TRAM_PARK.z, TRAM_PARK.yaw);
 tram.group.visible = false;
 scene.add(tram.group);
 const tramObstacle: Obstacle = { x: tram.x, z: tram.z, radius: 1.55 };
+/** 电车自动驾驶目标点；为 null 表示没有在自动驾驶 */
+let autopilot: { x: number; z: number } | null = null;
 function tramOwned(): boolean {
   return session.isOwned(TRAM_SPEC.id);
 }
@@ -265,6 +281,294 @@ function parkTram(): void {
   tramObstacle.x = tram.x;
   tramObstacle.z = tram.z;
 }
+
+/* ---------------------------------------------------------------- 地点地图与自动驾驶 */
+
+const MAP_SIZE = 420;
+const MAP_CENTER = MAP_SIZE / 2;
+const MAP_RADIUS_PX = MAP_SIZE / 2 - 18;
+const MAP_SCALE = MAP_RADIUS_PX / FIELD_RADIUS;
+let mapOpen = false;
+let mapMode: 'view' | 'autopilot' = 'view';
+let mapDestination: { x: number; z: number } | null = null;
+let mapRedrawTimer = 0;
+
+function worldToMap(x: number, z: number): { x: number; y: number } {
+  return { x: MAP_CENTER + x * MAP_SCALE, y: MAP_CENTER + z * MAP_SCALE };
+}
+
+function mapToWorld(px: number, py: number): { x: number; z: number } {
+  let x = (px - MAP_CENTER) / MAP_SCALE;
+  let z = (py - MAP_CENTER) / MAP_SCALE;
+  const distance = Math.hypot(x, z);
+  const limit = FIELD_RADIUS - 3;
+  if (distance > limit) {
+    x *= limit / distance;
+    z *= limit / distance;
+  }
+  return { x, z };
+}
+
+function syncMapControls(): void {
+  const owned = tramOwned();
+  const canGo = owned && mode === 'tram' && mapDestination !== null;
+  mapConfirmBtn.disabled = !canGo;
+  mapConfirmBtn.textContent = !owned
+    ? '未拥有电车'
+    : mode !== 'tram'
+      ? '需在车内'
+      : mapDestination
+        ? '确定前往'
+        : '请选择目的地';
+}
+
+function drawMap(): void {
+  const ctx = mapCanvas.getContext('2d');
+  if (!ctx) return;
+  const info = LOCATIONS[currentLocation];
+  mapTitleEl.textContent = `${info.name}观测点地图`;
+  mapSubEl.textContent = `${info.region} · 范围半径 ${FIELD_RADIUS} m`;
+
+  ctx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
+  ctx.fillStyle = '#070b11';
+  ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
+
+  // 场地圆与 50m / 100m 参考圈
+  ctx.beginPath();
+  ctx.arc(MAP_CENTER, MAP_CENTER, MAP_RADIUS_PX, 0, Math.PI * 2);
+  ctx.fillStyle = '#0c141c';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(127, 178, 255, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.setLineDash([4, 6]);
+  ctx.strokeStyle = 'rgba(127, 178, 255, 0.12)';
+  ctx.lineWidth = 1;
+  for (const r of [50, 100]) {
+    ctx.beginPath();
+    ctx.arc(MAP_CENTER, MAP_CENTER, r * MAP_SCALE, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // 指北
+  ctx.fillStyle = 'rgba(200, 220, 255, 0.75)';
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('N', MAP_CENTER, 11);
+
+  // 小屋
+  const house = world.boxes[0];
+  if (house) {
+    const a = worldToMap(house.minX, house.minZ);
+    const b = worldToMap(house.maxX, house.maxZ);
+    ctx.fillStyle = '#5b3f29';
+    ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    ctx.strokeStyle = '#d7a36a';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    ctx.fillStyle = '#f0d4ae';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText('小屋', (a.x + b.x) / 2, b.y + 10);
+  }
+
+  // 望远镜：编号圆点，对应右侧信息列表
+  ctx.font = '600 10px system-ui, sans-serif';
+  rigs.forEach((rig, index) => {
+    const p = worldToMap(rig.x, rig.z);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(127, 178, 255, 0.25)';
+    ctx.fill();
+    ctx.strokeStyle = '#7fb2ff';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#dbeaff';
+    ctx.fillText(String(index + 1), p.x, p.y + 0.5);
+  });
+
+  // 电车
+  if (tramOwned()) {
+    const p = worldToMap(tram.x, tram.z);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(-tram.yaw);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 8, 13, 0, 0, Math.PI * 2);
+    ctx.fillStyle = autopilot ? '#8fe3b4' : '#9aa2ab';
+    ctx.fill();
+    ctx.strokeStyle = '#dbeaff';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#16273f';
+    ctx.fillRect(-6, -9, 12, 7);
+    ctx.restore();
+    ctx.fillStyle = '#cfe4ff';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText('电车', p.x, p.y + 24);
+  }
+
+  // 玩家（在电车内时画在电车位置）
+  const inTram = mode === 'tram';
+  const px = inTram ? tram.x : player.position.x;
+  const pz = inTram ? tram.z : player.position.z;
+  const pyaw = inTram ? tram.yaw : player.yaw;
+  const pp = worldToMap(px, pz);
+  ctx.save();
+  ctx.translate(pp.x, pp.y);
+  ctx.rotate(-pyaw);
+  ctx.beginPath();
+  ctx.moveTo(0, -9);
+  ctx.lineTo(6.5, 7);
+  ctx.lineTo(0, 4);
+  ctx.lineTo(-6.5, 7);
+  ctx.closePath();
+  ctx.fillStyle = '#ffd27a';
+  ctx.fill();
+  ctx.strokeStyle = '#3a2a12';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#ffe4ad';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText(inTram ? '玩家（车内）' : '玩家', pp.x, pp.y + 20);
+
+  // 目的地与从电车出发的虚线
+  if (mapDestination) {
+    const d = worldToMap(mapDestination.x, mapDestination.z);
+    const from = worldToMap(tram.x, tram.z);
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = 'rgba(255, 190, 110, 0.75)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(d.x, d.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, 9, 0, Math.PI * 2);
+    ctx.strokeStyle = '#ffbe6e';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(d.x - 13, d.y);
+    ctx.lineTo(d.x + 13, d.y);
+    ctx.moveTo(d.x, d.y - 13);
+    ctx.lineTo(d.x, d.y + 13);
+    ctx.stroke();
+  }
+
+  // 信息栏
+  const yawNorm = ((pyaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const facing =
+    yawNorm < Math.PI / 4 || yawNorm >= (Math.PI * 7) / 4
+      ? '北'
+      : yawNorm < (Math.PI * 3) / 4
+        ? '西'
+        : yawNorm < (Math.PI * 5) / 4
+          ? '南'
+          : '东';
+  mapInfoPlayerEl.textContent =
+    `${inTram ? '车内' : '步行'} · (${px.toFixed(1)}, ${pz.toFixed(1)}) · 朝${facing}`;
+  const tramStatus = !tramOwned()
+    ? '未购买'
+    : autopilot
+      ? '自动驾驶中'
+      : Math.abs(tram.speed) > 0.3
+        ? '行驶中'
+        : '停驻';
+  mapInfoTramEl.textContent = tramOwned()
+    ? `${tramStatus} · (${tram.x.toFixed(1)}, ${tram.z.toFixed(1)}) · 续航 ${Math.round(tram.rangeKm)} km`
+    : '未购买（可在电脑商店购买）';
+  mapInfoScopesEl.textContent =
+    rigs.length > 0
+      ? `${rigs.length} 台：${rigs.map((rig, index) => `${index + 1}.${rig.spec.name}`).join('、')}`
+      : '暂无（按 3 放下铝箱取出）';
+  mapInfoHouseEl.textContent = house
+    ? `西侧 · 中心 (${((house.minX + house.maxX) / 2).toFixed(1)}, ${((house.minZ + house.maxZ) / 2).toFixed(1)})`
+    : '—';
+  if (mapDestination) {
+    const dist = Math.hypot(mapDestination.x - tram.x, mapDestination.z - tram.z);
+    mapInfoDestEl.textContent =
+      `(${mapDestination.x.toFixed(1)}, ${mapDestination.z.toFixed(1)}) · 距电车 ${Math.round(dist)} m`;
+  } else {
+    mapInfoDestEl.textContent = '点击地图选择';
+  }
+  syncMapControls();
+}
+
+function openMap(kind: 'view' | 'autopilot' = 'view'): void {
+  if (sceneMode !== 'field') {
+    toast('到户外再查看地图');
+    return;
+  }
+  if (kind === 'autopilot' && !tramOwned()) {
+    toast('还没有电车，无法启动自动驾驶');
+    return;
+  }
+  mapOpen = true;
+  mapMode = kind;
+  mapDestination = null;
+  mapPanelEl.hidden = false;
+  mapHintEl.textContent =
+    kind === 'autopilot'
+      ? '点击地图选择目的地，再点「确定前往」；视角会保持在车内'
+      : mode === 'tram'
+        ? '点击地图选择自动驾驶目的地，再点「确定前往」'
+        : '当前地点示意图：点击地图可预设目的地（需在电车内才能自动驾驶）';
+  keys.clear();
+  setJoystick(0, 0);
+  if (!isTouchDevice && isLocked()) document.exitPointerLock();
+  drawMap();
+  syncMapControls();
+}
+
+function closeMap(): void {
+  if (!mapOpen) return;
+  mapOpen = false;
+  mapPanelEl.hidden = true;
+  mapDestination = null;
+  updateStartOverlay();
+  if (sceneMode === 'field') requestLock();
+}
+
+/** 启动电车自动驾驶：关掉地图，由主循环平滑转向并开到目标点 */
+function startAutopilot(destination: { x: number; z: number }): void {
+  if (!tramOwned()) {
+    toast('还没有电车，先去商店购买');
+    return;
+  }
+  if (mode !== 'tram') {
+    toast('请先走近电车按 E 上车，再启动自动驾驶');
+    return;
+  }
+  const distance = Math.hypot(destination.x - tram.x, destination.z - tram.z);
+  if (distance < 3) {
+    toast('目的地就在电车旁边');
+    return;
+  }
+  autopilot = { x: destination.x, z: destination.z };
+  closeMap();
+  toast(`自动驾驶启动：前往目标点（约 ${Math.round(distance)} 米），按 F 可取消`, true);
+}
+
+mapCanvas.addEventListener('click', (event) => {
+  if (!mapOpen) return;
+  const rect = mapCanvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const px = ((event.clientX - rect.left) / rect.width) * MAP_SIZE;
+  const py = ((event.clientY - rect.top) / rect.height) * MAP_SIZE;
+  if (Math.hypot(px - MAP_CENTER, py - MAP_CENTER) > MAP_RADIUS_PX + 2) return;
+  mapDestination = mapToWorld(px, py);
+  drawMap();
+});
+
+mapConfirmBtn.addEventListener('click', () => {
+  if (mapDestination) startAutopilot(mapDestination);
+});
+mapCancelBtn.addEventListener('click', closeMap);
+mapCloseBtn.addEventListener('click', closeMap);
 
 /** 场地上的一台望远镜及其运行时状态 */
 interface Rig {
@@ -721,7 +1025,7 @@ function observationProfile(): {
       ? Math.min(1, photo.elapsed / exposureSeconds())
       : photo.state === 'ready' ? 1 : 0;
     return {
-      saturation: 1.3,
+      saturation: 1.05,
       scotopic: 0,
       exposure: progress,
       milkyWay: 0.9 + progress * 0.35,
@@ -812,23 +1116,10 @@ function applySkyLimit(): void {
     sky.setLimitMagnitude(binocularLimit());
   } else if (mode === 'scope') {
     sky.setLimitMagnitude(scopeLimit());
-  } else if (mode === 'camera') {
+  } else if (mode === 'camera' && photo.state === 'exposing') {
+    const progress = Math.min(1, photo.elapsed / exposureSeconds());
     // 相机传感器不受人眼暗适应影响，随曝光时间累积暗星
-    const progress =
-      photo.state === 'exposing'
-        ? Math.min(1, photo.elapsed / exposureSeconds())
-        : photo.state === 'ready'
-          ? 1
-          : 0;
-    const cameraLimit =
-      7.4 +
-      progress * 2.4 -
-      glare * 1.8 -
-      cloudOcclusion() * 2.2 -
-      pointingExtinction * 0.6 -
-      mist * 0.7 -
-      daylight * 16;
-    sky.setLimitMagnitude(Math.max(-3, cameraLimit));
+    sky.setLimitMagnitude(nakedLimit() + vision.magnitudePenalty + progress * 2.0);
   } else {
     sky.setLimitMagnitude(nakedLimit());
   }
@@ -1763,6 +2054,7 @@ function enterTram(): void {
 function exitTram(silent = false): void {
   if (mode !== 'tram') return;
   mode = 'walk';
+  autopilot = null;
   tram.setInterior(false);
   tram.setHeadlights(false);
   tram.lookPitch = 0;
@@ -1804,6 +2096,9 @@ function updateTramHud(dt = 0): void {
   tramGearEl.textContent =
     tram.speed < -0.3 ? 'R' : Math.abs(tram.speed) < 0.2 ? 'P' : 'D';
   tramLightEl.classList.toggle('off', daylight >= 0.65);
+  tramHelpEl.textContent = autopilot
+    ? '自动驾驶中 · F 取消 · E 下车'
+    : 'W / S 加速刹车 · A / D 转向 · 视角跟随车头 · F 自动驾驶 · E 下车';
 }
 
 /** 在玩家面前找一块空地立三脚架 */
@@ -3112,7 +3407,7 @@ const keys = new Set<string>();
 let touchActive = false;
 
 function isLocked(): boolean {
-  if (isTouchDevice) return touchActive && !isDialogOpen() && !laptop.isOpen();
+  if (isTouchDevice) return touchActive && !isDialogOpen() && !laptop.isOpen() && !mapOpen;
   return document.pointerLockElement === canvas;
 }
 
@@ -3131,7 +3426,7 @@ function requestLock(): void {
 
 function updateStartOverlay(): void {
   const locked = isLocked();
-  startOverlay.hidden = locked || isDialogOpen() || laptop.isOpen();
+  startOverlay.hidden = locked || isDialogOpen() || laptop.isOpen() || mapOpen;
   resumeButton.textContent = hasEntered ? '继续观测' : '进入观测点';
 }
 
@@ -3326,7 +3621,9 @@ let multiGesture = false;
 function isUiTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
-    Boolean(target.closest('button, input, select, textarea, #joystick, #start, #dialog, .laptop'))
+    Boolean(
+      target.closest('button, input, select, textarea, #joystick, #start, #dialog, .laptop, #map-panel'),
+    )
   );
 }
 
@@ -3438,6 +3735,17 @@ function primaryAction(): void {
 }
 
 window.addEventListener('keydown', (event) => {
+  if (mapOpen) {
+    if (
+      event.code === 'Escape' ||
+      event.code === 'KeyN' ||
+      (event.code === 'KeyF' && mapMode === 'autopilot')
+    ) {
+      closeMap();
+      event.preventDefault();
+    }
+    return;
+  }
   if (event.code === 'Escape') {
     if (binocularOn) {
       exitBinocular();
@@ -3466,6 +3774,17 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   } else if (event.code === 'KeyF' && mode === 'scope') {
     toggleFinder();
+  } else if (event.code === 'KeyF' && mode === 'tram') {
+    if (autopilot) {
+      autopilot = null;
+      toast('已取消自动驾驶');
+    } else {
+      openMap('autopilot');
+    }
+    event.preventDefault();
+  } else if (event.code === 'KeyN' && sceneMode === 'field' && (mode === 'walk' || mode === 'tram')) {
+    openMap(mode === 'tram' ? 'autopilot' : 'view');
+    event.preventDefault();
   } else if (event.code === 'KeyB' && mode === 'scope') {
     toggleBarlow();
   } else if (event.code === 'KeyT' && mode === 'scope') {
@@ -3623,6 +3942,10 @@ document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((button) =>
         break;
       case 'grid':
         if (mode === 'camera') togglePhotoGrid();
+        break;
+      case 'map':
+        if (mapOpen) closeMap();
+        else openMap(mode === 'tram' ? 'autopilot' : 'view');
         break;
       case 'shutter':
         if (photo.state === 'exposing') toast('曝光进行中，可以先离开相机去干别的');
@@ -4131,6 +4454,14 @@ function animate(): void {
   world.update(elapsed, dt);
   room.update(elapsed, dt);
 
+  if (mapOpen) {
+    mapRedrawTimer -= dt;
+    if (mapRedrawTimer <= 0) {
+      mapRedrawTimer = 0.1;
+      drawMap();
+    }
+  }
+
   if (rareSky) {
     rareSky.update(dt);
     rareSky.group.visible = sceneMode === 'field';
@@ -4265,6 +4596,61 @@ function animate(): void {
     if (isTouchDevice && locked) {
       if (Math.abs(touchMove.y) > 0.12) throttle = clamp(-touchMove.y, -1, 1);
       if (Math.abs(touchMove.x) > 0.12) steer = clamp(-touchMove.x, -1, 1);
+    }
+    if (autopilot) {
+      // 自动驾驶：朝目标点平滑转向并控制速度，到达后刹停
+      const dx = autopilot.x - tram.x;
+      const dz = autopilot.z - tram.z;
+      const distance = Math.hypot(dx, dz);
+      const stopDistance = 2.2 + Math.abs(tram.speed) * 0.18;
+      if (distance < stopDistance) {
+        throttle = tram.speed > 0.4 ? -0.4 : 0;
+        steer = 0;
+        if (Math.abs(tram.speed) < 0.35) {
+          autopilot = null;
+          toast('自动驾驶：已到达目的地', true);
+        }
+      } else {
+        // 简单的避障：目标方向叠加附近障碍物的排斥力，避免直接撞上小屋或脚架
+        let tx = dx;
+        let tz = dz;
+        for (const obstacle of world.obstacles) {
+          const ox = tram.x - obstacle.x;
+          const oz = tram.z - obstacle.z;
+          const od = Math.hypot(ox, oz);
+          const clear = obstacle.radius + 4.5;
+          if (od < clear && od > 0.01) {
+            const push = ((clear - od) / clear) * 6;
+            tx += (ox / od) * push;
+            tz += (oz / od) * push;
+          }
+        }
+        for (const box of world.boxes) {
+          const cx = (box.minX + box.maxX) / 2;
+          const cz = (box.minZ + box.maxZ) / 2;
+          const ox = tram.x - cx;
+          const oz = tram.z - cz;
+          const od = Math.hypot(ox, oz);
+          const clear = 8;
+          if (od < clear && od > 0.01) {
+            const push = ((clear - od) / clear) * 7;
+            tx += (ox / od) * push;
+            tz += (oz / od) * push;
+          }
+        }
+        const targetYaw = Math.atan2(-tx, -tz);
+        let error = targetYaw - tram.yaw;
+        error = Math.atan2(Math.sin(error), Math.cos(error));
+        steer = clamp(error * 2.2, -1, 1);
+        const cruise = Math.min(14, 3.2 + distance * 0.16);
+        const align = 1 - Math.min(1, Math.abs(error) / 2.4) * 0.6;
+        const desiredSpeed = Math.max(distance > 8 ? 2.2 : 0.9, cruise * align);
+        const diff = desiredSpeed - tram.speed;
+        throttle = diff > 0 ? clamp(diff * 0.45 + 0.12, 0, 1) : clamp(diff * 0.5, -0.6, 0);
+      }
+    } else if (mapOpen) {
+      throttle = 0;
+      steer = 0;
     }
     tram.update(dt, throttle, steer, FIELD_RADIUS, world.obstacles, world.boxes);
     tram.setHeadlights(daylight < 0.65);

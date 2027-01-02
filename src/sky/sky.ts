@@ -37,13 +37,13 @@ const EMISSION_NEBULAE: ReadonlyArray<{
   color: number;
   strength: number;
 }> = [
-  { l: 6.0, b: -1.2, sizeDeg: 2.4, color: 0xff8a96, strength: 0.5 }, // 礁湖星云 M8
-  { l: 17.0, b: 0.8, sizeDeg: 1.7, color: 0xff9a8e, strength: 0.38 }, // 鹰状星云 M16
-  { l: 15.0, b: -0.7, sizeDeg: 1.7, color: 0xff9088, strength: 0.4 }, // 欧米茄星云 M17
-  { l: 84.0, b: -0.5, sizeDeg: 3.0, color: 0xff8a9c, strength: 0.42 }, // 北美洲星云 NGC 7000
-  { l: 78.0, b: 1.6, sizeDeg: 2.6, color: 0xff96a0, strength: 0.3 }, // 天鹅座 γ 星云 IC 1318
-  { l: 160.0, b: -8.0, sizeDeg: 2.8, color: 0xff8e84, strength: 0.32 }, // 加利福尼亚星云 NGC 1499
-  { l: 209.0, b: -19.0, sizeDeg: 8.0, color: 0xff7f88, strength: 0.28 }, // 猎户座巴纳德环
+  { l: 6.0, b: -1.2, sizeDeg: 4.2, color: 0xff7280, strength: 0.75 }, // 礁湖星云 M8
+  { l: 17.0, b: 0.8, sizeDeg: 3.2, color: 0xff8a7c, strength: 0.55 }, // 鹰状星云 M16
+  { l: 15.0, b: -0.7, sizeDeg: 3.0, color: 0xff7f74, strength: 0.6 }, // 欧米茄星云 M17
+  { l: 84.0, b: -0.5, sizeDeg: 5.2, color: 0xff6f86, strength: 0.6 }, // 北美洲星云 NGC 7000
+  { l: 78.0, b: 1.6, sizeDeg: 4.4, color: 0xff8088, strength: 0.4 }, // 天鹅座 γ 星云 IC 1318
+  { l: 160.0, b: -8.0, sizeDeg: 4.2, color: 0xff796f, strength: 0.45 }, // 加利福尼亚星云 NGC 1499
+  { l: 209.0, b: -19.0, sizeDeg: 13.0, color: 0xff6a70, strength: 0.42 }, // 猎户座巴纳德环
 ];
 
 /**
@@ -94,8 +94,8 @@ const VERTEX_SHADER = /* glsl */ `
       : 30.0;
     float extinction = clamp(uExtinctionScale * (airmass - 1.0), 0.0, 2.2);
     float t = clamp((uLimitMagnitude - (aMag + extinction)) / 6.5, 0.0, 1.0);
-    // 稍陡的亮度曲线：亮星明显更亮、暗星更暗，避免整片星空像均匀的白点
-    float brightness = pow(t, 0.72);
+    // 曲线压得比线性平，贴近极限星等的星也能看清，而不是一片黑
+    float brightness = pow(t, 0.52);
 
     // 视宁度越差、高度越低，闪烁越剧烈；相机长曝光几乎不闪烁
     float lowAlt = 1.0 - smoothstep(0.0, 0.55, altitude);
@@ -113,7 +113,7 @@ const VERTEX_SHADER = /* glsl */ `
     vColor = visualColor * scotopic;
 
     // 暗星保持一个像素左右的锐点，只有真正的亮星才长出光晕和星芒
-    float sizeBoost = 0.78 + 1.65 * brightness + 4.0 * pow(brightness, 7.0);
+    float sizeBoost = 1.05 + 2.0 * brightness + 3.2 * pow(brightness, 5.0);
     gl_PointSize = brightness < 0.004 ? 0.0 : sizeBoost * aSize * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
@@ -137,9 +137,9 @@ const FRAGMENT_SHADER = /* glsl */ `
     float halo = 1.0 - smoothstep(0.0, 1.0, distance);
 
     // 最亮的几颗星带一点十字星芒，口径越小越像肉眼看到的样子
-    float spikeH = exp(-abs(offset.y) * 30.0) * exp(-abs(offset.x) * 4.2);
-    float spikeV = exp(-abs(offset.x) * 30.0) * exp(-abs(offset.y) * 4.2);
-    float spikes = (spikeH + spikeV) * pow(vAlpha, 3.0) * 0.5;
+    float spikeH = exp(-abs(offset.y) * 26.0) * exp(-abs(offset.x) * 4.0);
+    float spikeV = exp(-abs(offset.x) * 26.0) * exp(-abs(offset.y) * 4.0);
+    float spikes = (spikeH + spikeV) * pow(vAlpha, 2.5) * 0.6;
 
     // 靠近地平线的星被更厚的大气消光并偏红，目视时还会出现轻微色闪烁
     vec3 tinted = mix(vColor, vec3(1.0, 0.58, 0.38), vHorizon * (0.42 + 0.28 * (1.0 - uExposure)));
@@ -161,15 +161,14 @@ function makeDomeTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const gradient = ctx.createLinearGradient(0, 0, 0, 512);
-    gradient.addColorStop(0, '#02040a');
-    gradient.addColorStop(0.28, '#040812');
-    gradient.addColorStop(0.43, '#08101c');
-    gradient.addColorStop(0.485, '#0d1826');
-    gradient.addColorStop(0.497, '#101b22');
-    gradient.addColorStop(0.51, '#0a1014');
-    gradient.addColorStop(0.6, '#07090d');
-    gradient.addColorStop(0.8, '#040507');
-    gradient.addColorStop(1, '#030405');
+    gradient.addColorStop(0, '#04070e');
+    gradient.addColorStop(0.3, '#070c15');
+    gradient.addColorStop(0.44, '#0c1421');
+    gradient.addColorStop(0.492, '#172433');
+    gradient.addColorStop(0.52, '#181b1e');
+    gradient.addColorStop(0.62, '#0f1317');
+    gradient.addColorStop(0.74, '#0a0c10');
+    gradient.addColorStop(1, '#050608');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 2, 512);
   }
@@ -213,6 +212,21 @@ const STAR_CLOUDS: ReadonlyArray<{ l: number; b: number; spread: number; strengt
   { l: 5.55, b: 0.02, spread: 0.15, strength: 0.55 },
 ];
 
+/** 大裂谷等暗尘带：沿着银道面把银河切开 */
+const DARK_RIFTS: ReadonlyArray<{
+  l: number;
+  b: number;
+  spreadL: number;
+  spreadB: number;
+  strength: number;
+}> = [
+  { l: 0.18, b: 0.015, spreadL: 0.3, spreadB: 0.04, strength: 0.78 },
+  { l: 0.78, b: -0.02, spreadL: 0.3, spreadB: 0.035, strength: 0.62 },
+  { l: 1.45, b: 0.015, spreadL: 0.32, spreadB: 0.035, strength: 0.68 },
+  { l: 2.15, b: 0.02, spreadL: 0.3, spreadB: 0.036, strength: 0.72 },
+  { l: 5.6, b: -0.015, spreadL: 0.36, spreadB: 0.032, strength: 0.48 },
+];
+
 function wrapLongitude(delta: number): number {
   if (delta > Math.PI) return delta - Math.PI * 2;
   if (delta < -Math.PI) return delta + Math.PI * 2;
@@ -230,117 +244,21 @@ function starCloudDensity(longitude: number, latitude: number): number {
   return sum;
 }
 
-/** 3D 值噪声：给银河云团和暗尘带提供不规则的分形结构，避免规则条纹 */
-function hash3(x: number, y: number, z: number): number {
-  let h = Math.imul(x | 0, 374_761_393);
-  h = Math.imul(h ^ (y | 0), 668_265_263);
-  h = Math.imul(h ^ (z | 0), 1_274_126_177);
-  h ^= h >>> 15;
-  h = Math.imul(h, 2_246_822_519);
-  h ^= h >>> 13;
-  return (h >>> 0) / 4_294_967_295;
-}
-
-function valueNoise3(x: number, y: number, z: number): number {
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
-  const z0 = Math.floor(z);
-  const fx = x - x0;
-  const fy = y - y0;
-  const fz = z - z0;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-  const uz = fz * fz * (3 - 2 * fz);
-  const c000 = hash3(x0, y0, z0);
-  const c100 = hash3(x0 + 1, y0, z0);
-  const c010 = hash3(x0, y0 + 1, z0);
-  const c110 = hash3(x0 + 1, y0 + 1, z0);
-  const c001 = hash3(x0, y0, z0 + 1);
-  const c101 = hash3(x0 + 1, y0, z0 + 1);
-  const c011 = hash3(x0, y0 + 1, z0 + 1);
-  const c111 = hash3(x0 + 1, y0 + 1, z0 + 1);
-  const x00 = c000 + (c100 - c000) * ux;
-  const x10 = c010 + (c110 - c010) * ux;
-  const x01 = c001 + (c101 - c001) * ux;
-  const x11 = c011 + (c111 - c011) * ux;
-  const y0v = x00 + (x10 - x00) * uy;
-  const y1v = x01 + (x11 - x01) * uy;
-  return y0v + (y1v - y0v) * uz;
-}
-
-function fbm3(x: number, y: number, z: number, octaves = 5): number {
-  let sum = 0;
-  let amplitude = 0.5;
-  let frequency = 1;
-  let norm = 0;
-  for (let i = 0; i < octaves; i += 1) {
-    sum += amplitude * valueNoise3(x * frequency, y * frequency, z * frequency);
-    norm += amplitude;
-    amplitude *= 0.5;
-    frequency *= 2.07;
+/** 暗尘带遮挡系数：0 全黑，1 无遮挡 */
+function darkRiftFactor(longitude: number, latitude: number): number {
+  let factor = 1;
+  for (const rift of DARK_RIFTS) {
+    const dl = wrapLongitude(longitude - rift.l) / rift.spreadL;
+    const db = (latitude - rift.b) / rift.spreadB;
+    factor *= 1 - rift.strength * Math.exp(-(dl * dl + db * db) * 0.5);
   }
-  return sum / norm;
+  return Math.max(0, factor);
 }
 
-/**
- * 银河在给定银道坐标上的亮度与暗尘遮挡：
- * 用分形噪声生成成团的星云和断续分叉的暗尘带，比规则正弦条纹自然得多。
- */
-function milkyWaySample(longitude: number, latitude: number): { density: number; dust: number } {
-  const cx = Math.cos(longitude);
-  const sx = Math.sin(longitude);
-  const towardsCenter = Math.max(0, cx);
-  const core = Math.pow(towardsCenter, 5);
-  const wobble = 0.075 * Math.sin(longitude * 2 + 0.5) + 0.03 * Math.sin(longitude * 5 + 1.9);
-  const offset = latitude - wobble;
-
-  // 暗尘带：主暗带贴着银道面，被噪声扭曲成断续的暗云
-  const warp = (fbm3(cx * 4.2 + 11, sx * 4.2 - 7, latitude * 6 + 3, 3) - 0.5) * 0.06;
-  const mainCenter = 0.018 * Math.sin(longitude * 3 + 0.9) + warp;
-  const mainWidth = 0.024 + 0.014 * fbm3(cx * 2.6 - 5, sx * 2.6 + 9, latitude * 3 + 1, 2);
-  const mainMask = Math.exp(-Math.pow((offset - mainCenter) / mainWidth, 2));
-  const mainNoise = fbm3(cx * 8.5 + 3, sx * 8.5 - 5, latitude * 10 + 2, 4);
-  let dust = 1 - 0.9 * mainMask * Math.max(0, mainNoise * 1.7 - 0.32);
-
-  // 外侧更淡、更宽的一条暗带
-  const outerCenter = 0.05 + 0.035 * Math.sin(longitude * 2 + 2.4) + warp * 0.7;
-  const outerMask = Math.exp(-Math.pow((offset - outerCenter) / 0.052, 2));
-  const outerNoise = fbm3(cx * 5.5 - 9, sx * 5.5 + 4, latitude * 7 - 3, 3);
-  dust *= 1 - 0.5 * outerMask * Math.max(0, outerNoise * 1.5 - 0.34);
-
-  // 人马-天鹅方向的大裂谷：朝向银心一侧更明显
-  const coreSide = Math.max(0, Math.cos(longitude - 0.35));
-  const riftNoise = fbm3(cx * 3.1 + 5, sx * 3.1 + 8, latitude * 4.2 + 1, 3);
-  const riftMask = Math.exp(-Math.pow((offset + 0.012) / 0.05, 2));
-  dust *= 1 - 0.6 * riftMask * Math.max(0, riftNoise * 1.6 - 0.42) * (0.35 + 0.65 * coreSide);
-  dust = Math.max(0, Math.min(1, dust));
-
-  // 亮带与银心亮团
-  const bandWidth = 0.068 + 0.045 * towardsCenter + 0.018 * core;
-  const narrow = Math.exp(-(offset * offset) / (2 * bandWidth * bandWidth));
-  const wide = Math.exp(-(offset * offset) / (2 * (bandWidth * 2.8) ** 2)) * 0.32;
-  const dl = wrapLongitude(longitude);
-  const bulge =
-    Math.exp(-(dl * dl) / (2 * 0.2 * 0.2) - (latitude * latitude) / (2 * 0.07 * 0.07)) * 1.25;
-
-  // 分形云团：大尺度团块 + 细碎颗粒，让银河看起来像一片星云而不是一条光带
-  const cloudNoise = fbm3(cx * 3.3 + 2, sx * 3.3 - 4, latitude * 4.6 + 7, 4);
-  const fineNoise = fbm3(cx * 9.5 - 3, sx * 9.5 + 6, latitude * 12 + 1, 3);
-  const cloudBoost = 0.55 + 0.35 * Math.min(1.4, starCloudDensity(longitude, latitude));
-  let density =
-    (narrow * 0.55 + wide + bulge) *
-    cloudBoost *
-    (0.4 + 0.95 * cloudNoise) *
-    (0.78 + 0.34 * fineNoise);
-  density *= 0.42 + 0.58 * Math.pow(towardsCenter, 0.55);
-  density *= dust;
-  return { density: Math.max(0, density), dust };
-}
-
-/** 银河的弥散底光：核心亮团、分形星云与暗尘带。 */
+/** 银河的弥散底光：核心亮团、宽窄两层光带和几道暗尘带。 */
 function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
-  const width = 768;
-  const height = 384;
+  const width = 1024;
+  const height = 512;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -359,14 +277,47 @@ function makeMilkyWayGlowTexture(): THREE.CanvasTexture {
       const longitude = (x / width) * Math.PI * 2;
       const towardsCenter = Math.max(0, Math.cos(longitude));
       const core = Math.pow(towardsCenter, 5);
-      const { density, dust } = milkyWaySample(longitude, latitude);
-      const alpha = Math.max(0, Math.min(1, density * 0.62));
+
+      const wobble = 0.075 * Math.sin(longitude * 2 + 0.5) + 0.03 * Math.sin(longitude * 5 + 1.9);
+      const bandWidth = 0.08 + 0.045 * towardsCenter;
+      const offset = latitude - wobble;
+
+      // 窄的亮带 + 很宽的暗晕，避免整条银河像一根均匀的荧光灯管
+      const narrow = Math.exp(-(offset * offset) / (2 * bandWidth * bandWidth));
+      const wide = Math.exp(-(offset * offset) / (2 * (bandWidth * 2.7) ** 2)) * 0.34;
+      // 人马座方向的银心亮团
+      const bulge = Math.exp(-(offset * offset) / (2 * 0.075 * 0.075)) * core * 1.35;
+
+      // 沿银经的星云团块：用真实星云团的位置叠加，再带一点细碎起伏
+      const cloudDensity = starCloudDensity(longitude, latitude);
+      const cloudBoost = 0.5 + 0.58 * Math.min(2.5, cloudDensity);
+      const fine =
+        0.55 +
+        0.28 * Math.sin(longitude * 4.3 + 1.1) * Math.sin(longitude * 7.7 + 2.3) +
+        0.17 * Math.sin(longitude * 13.1 + 0.4);
+
+      let intensity = (narrow * 0.6 + wide + bulge) * cloudBoost * (0.55 + 0.45 * fine);
+      intensity *= 0.5 + 0.5 * towardsCenter;
+
+      // 高处的丝状结构：很轻的一层，让光带不是完全平滑的色块
+      const grain =
+        Math.sin(longitude * 37 + latitude * 21 + 0.7) *
+        Math.sin(longitude * 19 - latitude * 33 + 1.9);
+      intensity *= 0.9 + 0.1 * grain;
+
+      // 两道暗尘带：大裂谷 + 外侧一条更淡的暗带
+      intensity *= darkRiftFactor(longitude, latitude);
+      const lane1 = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
+      const lane2 = 0.035 + 0.055 * Math.sin(longitude * 2 + 2.4);
+      intensity *= 1 - 0.55 * Math.exp(-Math.pow((offset - lane1) / 0.024, 2));
+      intensity *= 1 - 0.28 * Math.exp(-Math.pow((offset - lane2) / 0.04, 2));
+
+      const alpha = Math.max(0, Math.min(1, intensity)) * 0.7;
       const index = (y * width + x) * 4;
-      // 银心偏暖（奶油黄），外围偏冷（蓝白），被暗尘遮住的地方略微偏红
-      const reddening = (1 - dust) * 14;
-      data[index] = 198 + 54 * core + reddening;
-      data[index + 1] = 210 + 26 * core + reddening * 0.35;
-      data[index + 2] = 248 - 46 * core - reddening * 0.9;
+      // 银心偏暖（奶油黄），外围偏冷（蓝白），星点云的冷色压在上面
+      data[index] = 198 + 58 * core;
+      data[index + 1] = 208 + 32 * core;
+      data[index + 2] = 246 - 42 * core;
       data[index + 3] = alpha * 255;
     }
   }
@@ -467,42 +418,6 @@ function makeRingBandGeometry(innerDeg: number, outerDeg: number, segments = 96)
   return geometry;
 }
 
-/** 发射星云的云絮贴图：不规则分形云团，避免看起来像失焦的红色圆斑 */
-function makeNebulaTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  if (!ctx) return texture;
-  const image = ctx.createImageData(size, size);
-  const data = image.data;
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const nx = ((x + 0.5) / size) * 2 - 1;
-      const ny = ((y + 0.5) / size) * 2 - 1;
-      const radius = Math.hypot(nx, ny);
-      const index = (y * size + x) * 4;
-      if (radius >= 1) {
-        data[index + 3] = 0;
-        continue;
-      }
-      const cloud = fbm3(nx * 2.6 + 7.3, ny * 2.6 - 3.1, 1.7, 4);
-      const wisps = fbm3(nx * 5.4 - 2.2, ny * 5.4 + 4.6, 4.2, 3);
-      const radial = Math.pow(Math.max(0, 1 - radius), 1.55);
-      const alpha = Math.min(1, radial * (0.22 + 1.15 * cloud) * (0.68 + 0.62 * wisps));
-      data[index] = 255;
-      data[index + 1] = 255;
-      data[index + 2] = 255;
-      data[index + 3] = alpha * 255;
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-  return texture;
-}
-
 /** 发射星云的柔光贴图：白色中心，边缘透明，用 sprite 颜色染成粉红 */
 function makeEmissionTexture(): THREE.CanvasTexture {
   const size = 64;
@@ -541,18 +456,30 @@ export function buildMilkyWayPoints(count = 86_000): THREE.Points {
 
   let written = 0;
   let guard = 0;
-  while (written < count && guard < count * 40) {
+  while (written < count && guard < count * 24) {
     guard += 1;
     const longitude = random() * Math.PI * 2;
-    const towardsCenter = Math.max(0, Math.cos(longitude));
-    const core = Math.pow(towardsCenter, 5);
+    const towardsCenter = Math.cos(longitude);
+    const core = Math.pow(Math.max(0, towardsCenter), 5);
 
     const wobble = 0.075 * Math.sin(longitude * 2 + 0.5) + 0.03 * Math.sin(longitude * 5 + 1.9);
-    const bandWidth = 0.075 + 0.05 * towardsCenter + 0.02 * core;
-    const latitude = wobble + (random() + random() + random() - 1.5) * bandWidth;
-    const sample = milkyWaySample(longitude, latitude);
-    // 星点密度跟着银河亮度和暗尘走，暗缝里自然稀疏
-    if (random() > Math.min(1, sample.density * 1.35)) continue;
+    const bandWidth = 0.085 + 0.05 * Math.max(0, towardsCenter) + 0.02 * core;
+    const offset = (random() + random() + random() - 1.5) * bandWidth;
+    const latitude = wobble + offset;
+
+    // 主暗尘带：贴近带中心的暗缝，大部分星点被吃掉
+    const lane = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
+    if (Math.abs(latitude - lane) < 0.026 && random() < 0.9) continue;
+    // 外侧一条更淡的暗带
+    const outerLane = 0.035 + 0.055 * Math.sin(longitude * 2 + 2.4);
+    if (Math.abs(latitude - outerLane) < 0.012 && random() < 0.55) continue;
+    // 大裂谷等暗尘带按位置遮挡
+    if (random() > 0.12 + 0.88 * darkRiftFactor(longitude, latitude)) continue;
+
+    // 沿银经的星云团块：用真实星云团的位置，让光带一坨一坨地亮
+    const cloudDensity = starCloudDensity(longitude, latitude);
+    const accept = 0.16 + 0.5 * Math.min(1.4, cloudDensity) + 0.35 * core;
+    if (random() > accept) continue;
 
     const cosLat = Math.cos(latitude);
     const radius = 96.5;
@@ -561,9 +488,9 @@ export function buildMilkyWayPoints(count = 86_000): THREE.Points {
     positions[index + 1] = cosLat * Math.sin(longitude) * radius;
     positions[index + 2] = Math.sin(latitude) * radius;
 
-    const warm = towardsCenter;
+    const warm = Math.max(0, towardsCenter);
     const brightness =
-      (0.14 + 0.86 * Math.pow(random(), 1.9)) * (0.45 + 0.55 * Math.min(1, sample.density));
+      (0.16 + 0.84 * Math.pow(random(), 1.9)) * (0.55 + 0.45 * Math.min(1, cloudDensity));
     // 银心方向偏奶油黄，外臂偏蓝白，再掺入少量橙巨星和蓝白星
     const tint = random();
     let r = 0.84 + 0.16 * warm;
@@ -621,19 +548,24 @@ function buildMilkyWayClouds(): THREE.Points {
 
   let written = 0;
   let guard = 0;
-  while (written < count && guard < count * 40) {
+  while (written < count && guard < count * 30) {
     guard += 1;
     const longitude = random() * Math.PI * 2;
-    const towardsCenter = Math.max(0, Math.cos(longitude));
-    const core = Math.pow(towardsCenter, 5);
+    const towardsCenter = Math.cos(longitude);
+    const core = Math.pow(Math.max(0, towardsCenter), 5);
 
     const wobble = 0.075 * Math.sin(longitude * 2 + 0.5) + 0.03 * Math.sin(longitude * 5 + 1.9);
-    const bandWidth = 0.068 + 0.05 * towardsCenter + 0.02 * core;
+    const bandWidth = 0.075 + 0.05 * Math.max(0, towardsCenter) + 0.02 * core;
     const latitude = wobble + (random() + random() + random() - 1.5) * bandWidth;
-    const sample = milkyWaySample(longitude, latitude);
+
     // 避开暗尘带，别让团块长在缝里
-    if (sample.dust < 0.35) continue;
-    if (random() > Math.min(1, sample.density * 1.05)) continue;
+    const lane = 0.032 * Math.sin(longitude * 3 + 0.9) + 0.018 * Math.sin(longitude * 8 + 2.2);
+    if (Math.abs(latitude - lane) < 0.028) continue;
+    if (random() > 0.1 + 0.9 * darkRiftFactor(longitude, latitude)) continue;
+
+    const cloudDensity = starCloudDensity(longitude, latitude);
+    const accept = 0.12 + 0.58 * Math.min(1.5, cloudDensity) + 0.55 * core;
+    if (random() > accept) continue;
 
     const cosLat = Math.cos(latitude);
     const radius = 96.0;
@@ -642,9 +574,9 @@ function buildMilkyWayClouds(): THREE.Points {
     positions[index + 1] = cosLat * Math.sin(longitude) * radius;
     positions[index + 2] = Math.sin(latitude) * radius;
 
-    const warm = towardsCenter;
+    const warm = Math.max(0, towardsCenter);
     const brightness =
-      (0.26 + 0.74 * Math.pow(random(), 1.5)) * (0.45 + 0.55 * Math.min(1, sample.density));
+      (0.3 + 0.7 * Math.pow(random(), 1.5)) * (0.55 + 0.45 * Math.min(1, cloudDensity));
     const tint = random();
     const r = tint < 0.1 ? 1.0 : 0.86 + 0.14 * warm;
     const g = tint < 0.1 ? 0.84 : 0.88 + 0.08 * warm;
@@ -712,7 +644,7 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
       : 30.0;
     float extinction = clamp(uExtinctionScale * (airmass - 1.0), 0.0, 2.2);
     float t = clamp((uLimitMagnitude - (aMag + extinction)) / 2.2, 0.0, 1.0);
-    float brightness = pow(t, 0.72);
+    float brightness = pow(t, 0.65);
 
     // 暗星闪烁更明显，视宁度差和低空都会放大抖动
     float low = 1.0 - smoothstep(0.02, 0.5, altitude);
@@ -723,7 +655,7 @@ const FAINT_VERTEX_SHADER = /* glsl */ `
     float lum = dot(aColor, vec3(0.2126, 0.7152, 0.0722));
     vAlpha = brightness * horizonFade * 0.9 * twinkle;
     vColor = mix(vec3(lum), aColor, uColorSaturation);
-    gl_PointSize = brightness < 0.01 ? 0.0 : (0.72 + 1.15 * brightness) * uPixelRatio;
+    gl_PointSize = brightness < 0.01 ? 0.0 : (0.95 + 1.9 * brightness) * uPixelRatio;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
@@ -994,17 +926,16 @@ export class SkyRenderer {
     this.milkyWay.add(this.milkyWayGlow, this.milkyWayPoints, this.milkyWayClouds);
     this.group.add(this.milkyWay);
 
-    // 真实发射星云的粉红色云絮，长曝光和目镜里更明显
-    const nebulaTexture = makeNebulaTexture();
-    EMISSION_NEBULAE.forEach((nebula, index) => {
+    // 真实发射星云的粉红色光斑，长曝光和目镜里更明显
+    const emissionTexture = makeEmissionTexture();
+    for (const nebula of EMISSION_NEBULAE) {
       const material = new THREE.SpriteMaterial({
-        map: nebulaTexture,
+        map: emissionTexture,
         color: nebula.color,
         transparent: true,
         opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        rotation: (index * 1.73) % (Math.PI * 2),
       });
       const sprite = new THREE.Sprite(material);
       const l = nebula.l * DEG;
@@ -1015,12 +946,11 @@ export class SkyRenderer {
         Math.cos(b) * Math.sin(l) * radius,
         Math.sin(b) * radius,
       );
-      const width = radius * nebula.sizeDeg * DEG;
-      sprite.scale.set(width, width * (0.66 + (index % 3) * 0.1), 1);
+      sprite.scale.setScalar(radius * nebula.sizeDeg * DEG);
       sprite.renderOrder = -79;
       this.milkyWay.add(sprite);
       this.emissionSprites.push({ sprite, strength: nebula.strength });
-    });
+    }
 
     // 环境细节：黄道光与对日照沿黄道面铺开，地影与金星带只在暮光时出现在反日方向
     const envTexture = makeSoftOvalTexture();
@@ -1175,8 +1105,8 @@ export class SkyRenderer {
   setPixelRatio(ratio: number): void {
     this.material.uniforms.uPixelRatio.value = ratio;
     this.faintMaterial.uniforms.uPixelRatio.value = ratio;
-    (this.milkyWayPoints.material as THREE.PointsMaterial).size = 1.7 * ratio;
-    (this.milkyWayClouds.material as THREE.PointsMaterial).size = 3.2 * ratio;
+    (this.milkyWayPoints.material as THREE.PointsMaterial).size = 2.0 * ratio;
+    (this.milkyWayClouds.material as THREE.PointsMaterial).size = 3.8 * ratio;
   }
 
   /** 当前观测设备能看到的极限星等。 */
@@ -1285,7 +1215,7 @@ export class SkyRenderer {
     (this.milkyWayPoints.material as THREE.PointsMaterial).opacity = value * 0.97 * dim;
     (this.milkyWayClouds.material as THREE.PointsMaterial).opacity = value * 0.62 * dim;
     // 肉眼几乎看不出颜色，长时间曝光后粉红色星云逐渐显现
-    const emission = Math.max(0, (value - 0.92 + this.exposure * 0.16) * 2.2);
+    const emission = Math.max(0, (value - 0.86 + this.exposure * 0.22) * 3.5);
     for (const item of this.emissionSprites) {
       (item.sprite.material as THREE.SpriteMaterial).opacity = dim * emission * item.strength;
     }
