@@ -1,0 +1,26 @@
+{
+  "name": "Stargazer Simulator · 天文爱好者模拟器",
+  "short_name": "Stargazer",
+  "description": "第一人称天文观测与天文摄影模拟器：真实星表、月球、行星、深空天体、天气与光污染。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05070c",
+  "theme_color": "#05070c",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
