@@ -476,9 +476,9 @@ function buildObservatoryDomes(): THREE.Group {
     win.position.set(x, y + 1.2, z + radius * 0.98);
     group.add(win);
   }
-  group.position.set(270, 0, -320);
+  group.position.set(500, 0, -600);
   group.rotation.y = 0.35;
-  group.scale.setScalar(1.4);
+  group.scale.setScalar(1.9);
   return group;
 }
 
@@ -583,7 +583,7 @@ function makeGrassTexture(): THREE.CanvasTexture {
 }
 
 /** 撒在场地上的草，用实例化，一次 draw call。 */
-function buildGrass(count = 18000): THREE.InstancedMesh {
+function buildGrass(count = 25000): THREE.InstancedMesh {
   const geometry = new THREE.PlaneGeometry(0.26, 0.2);
   geometry.translate(0, 0.1, 0);
   const material = new THREE.MeshStandardMaterial({
@@ -614,7 +614,7 @@ function buildGrass(count = 18000): THREE.InstancedMesh {
     guard += 1;
     const angle = random() * Math.PI * 2;
     // 越靠近营地草越密，远处逐渐稀疏，避免把实例全撒在看不见的地方
-    const radius = 2.4 + random() * 235;
+    const radius = 2.4 + random() * random() * 620;
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
     // 避开房子
@@ -676,7 +676,7 @@ function buildTreeLine(count = 160, radiusBase = 168, radiusSpread = 48): THREE.
   for (let i = 0; i < count; i += 1) {
     const angle = random() * Math.PI * 2;
     const radius = radiusBase + random() * radiusSpread;
-    const size = 1.7 + random() * 2.0;
+    const size = 4.0 + random() * 4.0;
     const heightScale = size * (0.85 + random() * 0.75);
     position.set(
       Math.cos(angle) * radius,
@@ -750,10 +750,10 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
         : makeGroundTexture();
   groundTexture.wrapS = THREE.RepeatWrapping;
   groundTexture.wrapT = THREE.RepeatWrapping;
-  const groundRepeat = desert || greenland || volcanic ? 470 : 570;
+  const groundRepeat = desert || greenland || volcanic ? 1560 : 1900;
   groundTexture.repeat.set(groundRepeat, groundRepeat);
   const ground = new THREE.Mesh(
-    new THREE.CircleGeometry(720, 128),
+    new THREE.CircleGeometry(2400, 128),
     new THREE.MeshStandardMaterial({
       color: desert
         ? 0xd9c29e
@@ -788,23 +788,23 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
 
   // 两层山脊，远的更暗，形成剪影层次；观测范围扩大后山脊也推到远处
   const farRidge = desert
-    ? buildRidge(640, 36, 0x2c2419)
+    ? buildRidge(2200, 124, 0x2c2419)
     : greenland
-      ? buildRidge(640, 78, 0x1b2733)
+      ? buildRidge(2200, 268, 0x1b2733)
       : volcanic
-        ? buildRidge(640, 31, 0x15110f)
+        ? buildRidge(2200, 107, 0x15110f)
         : meadow
-          ? buildRidge(640, 22, 0x0b1420)
-          : buildRidge(640, 49, 0x070b13);
+          ? buildRidge(2200, 76, 0x0b1420)
+          : buildRidge(2200, 169, 0x070b13);
   const nearRidge = desert
-    ? buildRidge(450, 17, 0x3c3021)
+    ? buildRidge(1500, 57, 0x3c3021)
     : greenland
-      ? buildRidge(450, 35, 0x273543)
+      ? buildRidge(1500, 117, 0x273543)
       : volcanic
-        ? buildRidge(450, 14, 0x1e1714)
+        ? buildRidge(1500, 47, 0x1e1714)
         : meadow
-          ? buildRidge(450, 10, 0x101a22)
-          : buildRidge(450, 21, 0x0a1018);
+          ? buildRidge(1500, 33, 0x101a22)
+          : buildRidge(1500, 70, 0x0a1018);
   group.add(farRidge, nearRidge);
 
   if (greenland) {
@@ -817,15 +817,15 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
     // 冒纳凯阿火山顶：火山渣、砾石、零星残雪与远处天文台圆顶
     group.add(buildSnowFields(22), buildBoulders(90, 0x3a3029), buildObservatoryDomes());
   } else {
-    group.add(buildGrass(meadow ? 20000 : 18000));
+    group.add(buildGrass(meadow ? 28000 : 25000));
     if (meadow) {
       // 缓坡草丘：让开阔草甸的轮廓像乡间牧场
       const hillMaterial = new THREE.MeshStandardMaterial({ color: 0x26361f, roughness: 1 });
       const hill = new THREE.Mesh(
-        new THREE.SphereGeometry(120, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.SphereGeometry(200, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2),
         hillMaterial,
       );
-      hill.position.set(380, -3, -110);
+      hill.position.set(880, -5, -280);
       hill.scale.y = 0.13;
       group.add(hill);
     }
@@ -834,8 +834,8 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
     greenland || desert || volcanic
       ? null
       : meadow
-        ? buildTreeLine(700, 242, 78)
-        : buildTreeLine(600, 250, 70);
+        ? buildTreeLine(1050, 640, 130)
+        : buildTreeLine(900, 650, 120);
   if (treeLine) group.add(treeLine);
 
   const obstacles: Obstacle[] = [];

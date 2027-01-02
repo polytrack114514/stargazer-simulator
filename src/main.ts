@@ -174,6 +174,7 @@ const mapInfoHouseEl = must<HTMLElement>('map-info-house');
 const mapInfoDestEl = must<HTMLElement>('map-info-dest');
 const mapConfirmBtn = must<HTMLButtonElement>('map-confirm');
 const mapCallBtn = must<HTMLButtonElement>('map-call');
+const mapZoomBtn = must<HTMLButtonElement>('map-zoom');
 const mapCancelBtn = must<HTMLButtonElement>('map-cancel');
 const mapCloseBtn = must<HTMLButtonElement>('map-close');
 
@@ -220,7 +221,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x03060c);
 
-const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 400);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 4000);
 camera.rotation.order = 'YXZ';
 
 // 手电筒挂在相机上，跟着视角走
@@ -282,6 +283,12 @@ interface AutopilotState {
   index: number;
   replanTimer: number;
   stuckTimer: number;
+  /** 目标在车后时改为倒车靠近 */
+  reversing: boolean;
+  /** 卡住后短暂倒车脱困 */
+  recoverTimer: number;
+  recoverSteer: number;
+  recoveries: number;
 }
 /** 电车自动驾驶状态；为 null 表示没有在自动驾驶 */
 let autopilot: AutopilotState | null = null;
@@ -315,19 +322,26 @@ function parkTram(): void {
 const MAP_SIZE = 420;
 const MAP_CENTER = MAP_SIZE / 2;
 const MAP_RADIUS_PX = MAP_SIZE / 2 - 18;
-const MAP_SCALE = MAP_RADIUS_PX / FIELD_RADIUS;
+const MAP_CAMP_RADIUS = Math.min(90, FIELD_RADIUS);
+let mapViewRadius = FIELD_RADIUS;
 let mapOpen = false;
 let mapMode: 'view' | 'autopilot' = 'view';
 let mapDestination: { x: number; z: number } | null = null;
 let mapRedrawTimer = 0;
 
+function mapScale(): number {
+  return MAP_RADIUS_PX / mapViewRadius;
+}
+
 function worldToMap(x: number, z: number): { x: number; y: number } {
-  return { x: MAP_CENTER + x * MAP_SCALE, y: MAP_CENTER + z * MAP_SCALE };
+  const scale = mapScale();
+  return { x: MAP_CENTER + x * scale, y: MAP_CENTER + z * scale };
 }
 
 function mapToWorld(px: number, py: number): { x: number; z: number } {
-  let x = (px - MAP_CENTER) / MAP_SCALE;
-  let z = (py - MAP_CENTER) / MAP_SCALE;
+  const scale = mapScale();
+  let x = (px - MAP_CENTER) / scale;
+  let z = (py - MAP_CENTER) / scale;
   const distance = Math.hypot(x, z);
   const limit = FIELD_RADIUS - 3;
   if (distance > limit) {
@@ -363,27 +377,32 @@ function drawMap(): void {
   const ctx = mapCanvas.getContext('2d');
   if (!ctx) return;
   const info = LOCATIONS[currentLocation];
+  const scale = mapScale();
   mapTitleEl.textContent = `${info.name}观测点地图`;
-  mapSubEl.textContent = `${info.region} · 范围半径 ${FIELD_RADIUS} m`;
+  mapSubEl.textContent = `${info.region} · 视野半径 ${Math.round(mapViewRadius)} m（观测范围 ${FIELD_RADIUS} m）`;
+  mapZoomBtn.textContent = mapViewRadius >= FIELD_RADIUS - 1 ? '聚焦营地' : '显示全图';
 
   ctx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
   ctx.fillStyle = '#070b11';
   ctx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
 
-  // 场地圆与 50m / 100m 参考圈
+  // 场地圆与参考圈
+  const fieldPx = FIELD_RADIUS * scale;
   ctx.beginPath();
-  ctx.arc(MAP_CENTER, MAP_CENTER, MAP_RADIUS_PX, 0, Math.PI * 2);
+  ctx.arc(MAP_CENTER, MAP_CENTER, fieldPx, 0, Math.PI * 2);
   ctx.fillStyle = '#0c141c';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(127, 178, 255, 0.35)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
+  if (fieldPx <= MAP_RADIUS_PX + 2) {
+    ctx.strokeStyle = 'rgba(127, 178, 255, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
   ctx.setLineDash([4, 6]);
   ctx.strokeStyle = 'rgba(127, 178, 255, 0.12)';
   ctx.lineWidth = 1;
-  for (const r of [50, 100, 150, 200]) {
+  for (let i = 1; i <= 3; i += 1) {
     ctx.beginPath();
-    ctx.arc(MAP_CENTER, MAP_CENTER, r * MAP_SCALE, 0, Math.PI * 2);
+    ctx.arc(MAP_CENTER, MAP_CENTER, mapViewRadius * (i / 4) * scale, 0, Math.PI * 2);
     ctx.stroke();
   }
   ctx.setLineDash([]);
@@ -571,6 +590,7 @@ function openMap(kind: 'view' | 'autopilot' = 'view'): void {
   mapOpen = true;
   mapMode = kind;
   mapDestination = null;
+  mapViewRadius = kind === 'autopilot' ? FIELD_RADIUS : MAP_CAMP_RADIUS;
   mapPanelEl.hidden = false;
   mapHintEl.textContent =
     kind === 'autopilot'
@@ -596,7 +616,8 @@ function closeMap(): void {
 
 /* ------------------------------------------------ 电车路径规划（A* 网格） */
 
-const NAV_CELL = 2.5;
+const NAV_CELL = Math.max(2.5, FIELD_RADIUS / 90);
+const NAV_MARGIN = NAV_CELL * 0.55;
 const NAV_HALF = FIELD_RADIUS + 6;
 const NAV_SIZE = Math.ceil((NAV_HALF * 2) / NAV_CELL);
 let navGridCache: { world: World; count: number; grid: Uint8Array } | null = null;
@@ -622,7 +643,7 @@ function buildNavGrid(): Uint8Array {
       let blocked = Math.hypot(x, z) > FIELD_RADIUS - 2.5;
       if (!blocked) {
         for (const obstacle of world.obstacles) {
-          if (Math.hypot(x - obstacle.x, z - obstacle.z) < obstacle.radius + 1.9) {
+          if (Math.hypot(x - obstacle.x, z - obstacle.z) < obstacle.radius + NAV_MARGIN) {
             blocked = true;
             break;
           }
@@ -631,10 +652,10 @@ function buildNavGrid(): Uint8Array {
       if (!blocked) {
         for (const box of world.boxes) {
           if (
-            x > box.minX - 2.1 &&
-            x < box.maxX + 2.1 &&
-            z > box.minZ - 2.1 &&
-            z < box.maxZ + 2.1
+            x > box.minX - NAV_MARGIN &&
+            x < box.maxX + NAV_MARGIN &&
+            z > box.minZ - NAV_MARGIN &&
+            z < box.maxZ + NAV_MARGIN
           ) {
             blocked = true;
             break;
@@ -832,6 +853,18 @@ function updateAutopilot(dt: number): { throttle: number; steer: number } {
   const targetZ = state.followPlayer ? player.position.z : state.z;
   state.x = targetX;
   state.z = targetZ;
+
+  // 脱困：先短暂倒车离开障碍，再重新规划路线
+  if (state.recoverTimer > 0) {
+    state.recoverTimer -= dt;
+    if (state.recoverTimer <= 0) {
+      state.path = [];
+      state.replanTimer = 0;
+      state.index = 0;
+    }
+    return { throttle: -0.85, steer: state.recoverSteer };
+  }
+
   state.replanTimer -= dt;
   if (state.path.length === 0 || state.replanTimer <= 0) {
     state.path = findTramPath(tram.x, tram.z, targetX, targetZ);
@@ -843,10 +876,13 @@ function updateAutopilot(dt: number): { throttle: number; steer: number } {
   const lastPoint = state.path[state.path.length - 1] ?? { x: targetX, z: targetZ };
   const remainingToEnd = Math.hypot(lastPoint.x - tram.x, lastPoint.z - tram.z);
   const stopDistance = state.followPlayer ? 3.8 : 2.2 + Math.abs(tram.speed) * 0.18;
-  const nearEnd = state.followPlayer ? distance < stopDistance : remainingToEnd < stopDistance;
+  const nearEnd = state.followPlayer
+    ? distance < stopDistance || (remainingToEnd < 1.8 && distance < 9)
+    : remainingToEnd < stopDistance;
   if (nearEnd) {
     state.stuckTimer = 0;
-    const throttle = tram.speed > 0.4 ? -0.4 : 0;
+    state.reversing = false;
+    const throttle = tram.speed > 0.4 ? -0.4 : tram.speed < -0.4 ? 0.4 : 0;
     if (Math.abs(tram.speed) < 0.35) {
       const message = state.followPlayer ? '电车已到达你身边' : '自动驾驶：已到达目的地';
       autopilot = null;
@@ -855,13 +891,23 @@ function updateAutopilot(dt: number): { throttle: number; steer: number } {
     return { throttle, steer: 0 };
   }
 
-  if (Math.abs(tram.speed) < 0.2) state.stuckTimer += dt;
+  // 卡住时不要直接放弃：先倒车脱困再继续开
+  if (Math.abs(tram.speed) < 0.25) state.stuckTimer += dt;
   else state.stuckTimer = 0;
-  if (state.stuckTimer > 2.6) {
-    autopilot = null;
-    toast('自动驾驶受阻，已停下', true);
-    return { throttle: 0, steer: 0 };
+  if (state.stuckTimer > 0.9) {
+    state.stuckTimer = 0;
+    state.recoveries += 1;
+    if (state.recoveries > 4) {
+      autopilot = null;
+      toast('自动驾驶受阻，已停下', true);
+      return { throttle: 0, steer: 0 };
+    }
+    state.recoverTimer = 1.4;
+    state.recoverSteer = Math.sin(tram.x * 0.7 + tram.z * 0.9) > 0 ? 0.35 : -0.35;
+    state.reversing = false;
+    return { throttle: -0.85, steer: state.recoverSteer };
   }
+  if (Math.abs(tram.speed) > 1.5) state.recoveries = 0;
 
   while (state.index < state.path.length - 1) {
     const waypoint = state.path[state.index];
@@ -877,9 +923,22 @@ function updateAutopilot(dt: number): { throttle: number; steer: number } {
   const targetYaw = Math.atan2(-wx, -wz);
   let error = targetYaw - tram.yaw;
   error = Math.atan2(Math.sin(error), Math.cos(error));
+  const absError = Math.abs(error);
+
+  // 目标在车后时直接倒车靠近（自动来车时也会倒着来找玩家）
+  if (!state.reversing && absError > 2.0) state.reversing = true;
+  else if (state.reversing && absError < 1.15) state.reversing = false;
+  if (state.reversing) {
+    const desiredReverse = Math.min(8, 2.6 + distance * 0.08);
+    const diff = -desiredReverse - tram.speed;
+    const throttle = clamp(diff * 0.45, -1, 1);
+    const steer = clamp(-error * 1.4, -1, 1) * 0.45;
+    return { throttle, steer };
+  }
+
   const steer = clamp(error * 2.2, -1, 1);
   const cruise = Math.min(13, 3.2 + distance * 0.15);
-  const align = 1 - Math.min(1, Math.abs(error) / 2.2) * 0.65;
+  const align = 1 - Math.min(1, absError / 2.2) * 0.65;
   const desiredSpeed = Math.max(distance > 8 ? 2.0 : 0.8, cruise * align);
   const diff = desiredSpeed - tram.speed;
   const throttle = diff > 0 ? clamp(diff * 0.45 + 0.12, 0, 1) : clamp(diff * 0.5, -0.6, 0);
@@ -909,6 +968,10 @@ function startAutopilot(destination: { x: number; z: number }): void {
     index: 0,
     replanTimer: 0,
     stuckTimer: 0,
+    reversing: false,
+    recoverTimer: 0,
+    recoverSteer: 0,
+    recoveries: 0,
   };
   closeMap();
   toast(`自动驾驶启动：前往目标点（约 ${Math.round(distance)} 米），按 F 可取消`, true);
@@ -937,6 +1000,10 @@ function callTramToPlayer(): void {
     index: 0,
     replanTimer: 0,
     stuckTimer: 0,
+    reversing: false,
+    recoverTimer: 0,
+    recoverSteer: 0,
+    recoveries: 0,
   };
   closeMap();
   toast('已召唤电车，正在自动驶来…', true);
@@ -964,6 +1031,10 @@ mapCallBtn.addEventListener('click', () => {
     return;
   }
   callTramToPlayer();
+});
+mapZoomBtn.addEventListener('click', () => {
+  mapViewRadius = mapViewRadius >= FIELD_RADIUS - 1 ? MAP_CAMP_RADIUS : FIELD_RADIUS;
+  drawMap();
 });
 mapCancelBtn.addEventListener('click', closeMap);
 mapCloseBtn.addEventListener('click', closeMap);

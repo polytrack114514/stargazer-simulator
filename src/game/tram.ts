@@ -163,27 +163,27 @@ export class Tram {
       this.exterior.add(beltTrim);
     }
     const frontSplitter = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.06, 0.16), darkMaterial);
-    frontSplitter.position.set(0, 0.34, -1.97);
+    frontSplitter.position.set(0, 0.34, -1.86);
     this.exterior.add(frontSplitter);
     const rearDiffuser = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.14), darkMaterial);
-    rearDiffuser.position.set(0, 0.38, 1.98);
+    rearDiffuser.position.set(0, 0.38, 1.86);
     this.exterior.add(rearDiffuser);
 
     // 前脸：黑色下格栅、日行灯带与两盏前灯
     const frontMaterial = new THREE.MeshBasicMaterial({ color: 0xfff4d6 });
     const drlMaterial = new THREE.MeshBasicMaterial({ color: 0xdfe8ff });
     const intake = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.14, 0.05), darkMaterial);
-    intake.position.set(0, 0.56, -2.03);
+    intake.position.set(0, 0.56, -2.035);
     this.exterior.add(intake);
     const drl = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.03, 0.045), drlMaterial);
-    drl.position.set(0, 0.7, -2.03);
+    drl.position.set(0, 0.7, -2.06);
     this.exterior.add(drl);
     const noseStrip = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.04), darkMaterial);
-    noseStrip.position.set(0, 0.84, -2.03);
+    noseStrip.position.set(0, 0.84, -2.02);
     this.exterior.add(noseStrip);
     for (const lx of [-0.55, 0.55]) {
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.075, 0.05), frontMaterial);
-      lamp.position.set(lx, 0.84, -2.03);
+      lamp.position.set(lx, 0.84, -2.02);
       this.exterior.add(lamp);
     }
 
@@ -194,19 +194,19 @@ export class Tram {
       emissiveIntensity: 0.9,
       roughness: 0.4,
     });
-    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.07, 0.05), this.tailMaterial);
-    tailBar.position.set(0, 0.88, 2.04);
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.06, 0.04), this.tailMaterial);
+    tailBar.position.set(0, 0.82, 1.965);
     this.exterior.add(tailBar);
-    for (const lx of [-0.68, 0.68]) {
-      const corner = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.05), this.tailMaterial);
-      corner.position.set(lx, 0.88, 2.035);
+    for (const lx of [-0.58, 0.58]) {
+      const corner = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.2, 0.04), this.tailMaterial);
+      corner.position.set(lx, 0.82, 1.955);
       this.exterior.add(corner);
     }
     const plate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.12, 0.03),
+      new THREE.BoxGeometry(0.4, 0.11, 0.03),
       new THREE.MeshStandardMaterial({ color: 0xd8e0ea, roughness: 0.5 }),
     );
-    plate.position.set(0, 0.62, 2.055);
+    plate.position.set(0, 0.6, 2.015);
     this.exterior.add(plate);
 
     // 后视镜（带支杆与镜面）、门把手与车顶天线
@@ -233,7 +233,7 @@ export class Tram {
 
     // 前灯光束：聚光灯 + 两片淡淡的可见光锥
     this.headlight = new THREE.SpotLight(0xfff0cf, 0, 58, 0.46, 0.75, 1.35);
-    this.headlight.position.set(0, 0.88, -1.95);
+    this.headlight.position.set(0, 0.88, -2.02);
     const target = new THREE.Object3D();
     target.position.set(0, 0.15, -18);
     this.group.add(this.headlight, target);
@@ -252,7 +252,7 @@ export class Tram {
       const cone = new THREE.Mesh(coneGeometry, this.coneMaterial);
       // 锥尖朝车头，锥底朝前方
       cone.rotation.x = Math.PI / 2;
-      cone.position.set(lx, 0.76, -6.45);
+      cone.position.set(lx, 0.76, -6.52);
       cone.visible = false;
       this.exterior.add(cone);
       this.cones.push(cone);
