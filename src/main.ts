@@ -522,6 +522,17 @@ function drawMap(): void {
     ctx.fillText('小屋', cx, cy + h / 2 + 10);
   }
 
+  // 瞭望塔（小屋旁）
+  const towerMap = worldToMap(-3.6, 12.4);
+  ctx.fillStyle = '#7a5a3a';
+  ctx.fillRect(towerMap.x - 5, towerMap.y - 5, 10, 10);
+  ctx.strokeStyle = '#e0b07a';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(towerMap.x - 5, towerMap.y - 5, 10, 10);
+  ctx.fillStyle = '#e8c69c';
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.fillText('瞭望塔', towerMap.x, towerMap.y - 12);
+
   // 周边露营地与充电桩
   const campSpots = CAMP_SPOTS[currentLocation] ?? [];
   for (const spot of campSpots) {

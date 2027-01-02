@@ -558,6 +558,116 @@ function buildCampSpotMarker(spot: CampSpot): THREE.Group {
   return group;
 }
 
+/** 小屋旁的木质瞭望塔：四脚支架、平台、护栏、梯子与尖顶，夜里挂一盏暖灯 */
+function buildWatchtower(): THREE.Group {
+  const group = new THREE.Group();
+  const towerWood = new THREE.MeshStandardMaterial({ color: 0x5c4128, roughness: 0.9 });
+  const towerDark = new THREE.MeshStandardMaterial({ color: 0x3d2c1c, roughness: 0.95 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.9 });
+  const deckMat = new THREE.MeshStandardMaterial({ color: 0x6b4d30, roughness: 0.88 });
+  const platformY = 3.6;
+
+  // 四根立柱
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, platformY, 0.2), towerWood);
+      leg.position.set(sx * 1.05, platformY / 2, sz * 1.05);
+      group.add(leg);
+    }
+  }
+
+  // 四面交叉斜撑
+  for (const [ax, az, bx, bz] of [
+    [-1.05, -1.05, 1.05, 1.05],
+    [1.05, -1.05, -1.05, 1.05],
+    [-1.05, 1.05, 1.05, -1.05],
+    [1.05, 1.05, -1.05, -1.05],
+  ] as const) {
+    const brace = strut(
+      new THREE.Vector3(ax, 0.25, az),
+      new THREE.Vector3(bx, platformY - 0.35, bz),
+      0.06,
+      towerDark,
+    );
+    group.add(brace);
+  }
+  // 中层横梁
+  for (const [x, z, w, d] of [
+    [0, 1.05, 2.3, 0.12],
+    [0, -1.05, 2.3, 0.12],
+    [1.05, 0, 0.12, 2.3],
+    [-1.05, 0, 0.12, 2.3],
+  ] as const) {
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, d), towerWood);
+    beam.position.set(x, 1.9, z);
+    group.add(beam);
+  }
+
+  // 平台与护栏
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.16, 2.8), deckMat);
+  deck.position.y = platformY;
+  group.add(deck);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const railPost = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.05, 0.11), towerWood);
+      railPost.position.set(sx * 1.24, platformY + 0.55, sz * 1.24);
+      group.add(railPost);
+    }
+  }
+  for (const [x, z, w, d] of [
+    [0, 1.24, 2.6, 0.08],
+    [0, -1.24, 2.6, 0.08],
+    [1.24, 0, 0.08, 2.6],
+    [-1.24, 0, 0.08, 2.6],
+  ] as const) {
+    for (const h of [0.55, 0.98]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.07, d), towerWood);
+      rail.position.set(x, platformY + h, z);
+      group.add(rail);
+    }
+  }
+
+  // 四坡尖顶
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(2.15, 1.25, 4), roofMat);
+  roof.rotation.y = Math.PI / 4;
+  roof.position.y = platformY + 2.15;
+  group.add(roof);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.8, 0.1), towerWood);
+      post.position.set(sx * 1.24, platformY + 1.4, sz * 1.24);
+      group.add(post);
+    }
+  }
+
+  // 朝向营地的木梯
+  const ladderX = 1.08;
+  for (const lz of [-0.28, 0.28]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, platformY + 0.15, 0.08), towerDark);
+    rail.position.set(ladderX, (platformY + 0.15) / 2, lz);
+    group.add(rail);
+  }
+  for (let i = 0; i < 9; i += 1) {
+    const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.56, 6), towerWood);
+    rung.rotation.x = Math.PI / 2;
+    rung.position.set(ladderX, 0.32 + i * 0.4, 0);
+    group.add(rung);
+  }
+
+  // 平台下的暖色营灯
+  const lantern = new THREE.Mesh(
+    new THREE.SphereGeometry(0.1, 10, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffc98a }),
+  );
+  lantern.position.set(0, platformY - 0.45, 0);
+  group.add(lantern);
+  const lanternLight = new THREE.PointLight(0xffb066, 3.2, 11, 2);
+  lanternLight.position.set(0, platformY - 0.35, 0);
+  group.add(lanternLight);
+
+  return group;
+}
+
 /** 沙丘：场地外围一圈低矮的沙丘轮廓 */
 function buildDunes(count = 16): THREE.Group {
   const group = new THREE.Group();
@@ -1122,6 +1232,12 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
   house.add(windowGlow);
   group.add(house);
 
+  // 小屋旁的木质瞭望塔
+  const watchtower = buildWatchtower();
+  watchtower.position.set(-3.6, 0, 12.4);
+  watchtower.rotation.y = -0.35;
+  group.add(watchtower);
+
   // 几块石头，纯装饰，提供空间参照
   const rockMaterial = new THREE.MeshStandardMaterial({
     color: desert ? 0x5a4634 : 0x1b232e,
@@ -1404,7 +1520,10 @@ export function buildWorld(theme: WorldTheme = 'lijiang'): World {
     obstacles.push({ x: spot.x, z: spot.z, radius: 0.85 });
   }
 
-  const boxes: BoxObstacle[] = [{ minX: -11.2, maxX: -6.0, minZ: 6.0, maxZ: 10.4 }];
+  const boxes: BoxObstacle[] = [
+    { minX: -11.2, maxX: -6.0, minZ: 6.0, maxZ: 10.4 },
+    { minX: -4.9, maxX: -2.3, minZ: 11.1, maxZ: 13.7 },
+  ];
 
   const setRigStage = (id: string, stage: number): void => {
     const rig = rigs.get(id);
